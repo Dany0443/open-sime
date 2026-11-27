@@ -18,6 +18,12 @@ pub struct LocalDate {
     day: u8,
 }
 
+impl LocalDate {
+    pub(crate) fn compact(self) -> String {
+        format!("{:04}{:02}{:02}", self.year, self.month, self.day)
+    }
+}
+
 impl FromStr for LocalDate {
     type Err = CalendarError;
 
@@ -69,6 +75,10 @@ impl CalendarRange {
             return Err(CalendarError::InvalidRange);
         }
         Ok(Self { first, last })
+    }
+
+    pub(crate) fn bounds(self) -> (LocalDate, LocalDate) {
+        (self.first, self.last)
     }
 
     fn contains(self, date: LocalDate) -> bool {

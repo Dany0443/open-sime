@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+pub mod apex;
+
 #[derive(Clone, Copy)]
 pub enum Role {
     Student,
