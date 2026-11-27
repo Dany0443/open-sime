@@ -25,6 +25,62 @@ pub enum Grade {
     Other,
 }
 
+pub struct GradeToken<'a> {
+    pub value: Grade,
+    pub label: &'a str,
+}
+
+/// Parses one extracted grade token. The caller supplies its date, semester,
+/// and assessment classification independently of the displayed value.
+pub fn parse_token(raw: &str) -> Option<GradeToken<'_>> {
+    let label = raw.trim();
+    if matches!(label, "" | "-" | "–" | "—") {
+        return None;
+    }
+    let value = if let Some(score) = parse_hundredths(label) {
+        Grade::Numeric(score)
+    } else {
+        let key = label
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
+        match key.as_str() {
+            "fb" | "f.b" | "f.b." | "foarte bine" => Grade::Qualitative(Qualifier::VeryGood),
+            "b" | "bine" => Grade::Qualitative(Qualifier::Good),
+            "s" | "suficient" => Grade::Qualitative(Qualifier::Sufficient),
+            "i" | "insuficient" => Grade::Qualitative(Qualifier::Insufficient),
+            _ => Grade::Other,
+        }
+    };
+    Some(GradeToken { value, label })
+}
+
+fn parse_hundredths(label: &str) -> Option<u16> {
+    let (whole, fraction) = match label.split_once(['.', ',']) {
+        Some((whole, fraction)) if !fraction.is_empty() => (whole, fraction),
+        Some(_) => return None,
+        None => (label, ""),
+    };
+    if !whole.bytes().all(|digit| digit.is_ascii_digit())
+        || !fraction.bytes().all(|digit| digit.is_ascii_digit())
+    {
+        return None;
+    }
+    let whole: u16 = whole.parse().ok()?;
+    if !(1..=10).contains(&whole) {
+        return None;
+    }
+    let mut digits = fraction.bytes();
+    let tenths = u16::from(digits.next().unwrap_or(b'0') - b'0');
+    let hundredths = u16::from(digits.next().unwrap_or(b'0') - b'0');
+    if digits.any(|digit| digit != b'0') {
+        return None;
+    }
+    let score = whole * 100 + tenths * 10 + hundredths;
+    (score <= 1000).then_some(score)
+}
+
 #[derive(Clone, Copy)]
 pub struct Mark<'a> {
     pub id: &'a str,
