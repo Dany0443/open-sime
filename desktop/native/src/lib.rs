@@ -12,6 +12,7 @@ pub mod worker;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LoadError {
     Busy,
+    RateLimited { retry_after: std::time::Duration },
     Network,
     Incomplete,
     SessionExpired,

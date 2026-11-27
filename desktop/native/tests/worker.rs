@@ -58,6 +58,11 @@ impl AgendaTransport for Fake {
     fn load(&mut self, page: &String, query: u8) -> Result<String, SessionError> {
         self.entered.send(page.clone()).unwrap();
         self.release.recv().unwrap();
+        if query == 3 {
+            return Err(SessionError::RateLimited {
+                retry_after: Duration::from_secs(30),
+            });
+        }
         if query == 2 {
             return Err(SessionError::Expired);
         }
@@ -252,4 +257,89 @@ fn application_drives_sign_in_refresh_and_logout() {
     assert_eq!(app.account_state(), AccountState::SignedOut);
     assert!(matches!(app.data(&0), View::Idle));
     assert!(app.students().is_empty());
+}
+
+#[test]
+fn portal_cooldown_blocks_queued_reads_and_survives_logout() {
+    use open_sime_native::{LoadError, app::App};
+    let (entered_tx, entered) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel();
+    let (notified_tx, notified) = mpsc::channel();
+    let mut app = App::<Fake>::default();
+    app.sign_in(
+        move || {
+            Ok(Fake {
+                entered: entered_tx,
+                release,
+            })
+        },
+        Role::Parent,
+        "synthetic-user".into(),
+        "synthetic-password".into(),
+        move || {
+            let _ = notified_tx.send(());
+        },
+    )
+    .unwrap();
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+    assert!(app.refresh(3));
+    assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "a");
+    assert!(app.refresh(0));
+    release_tx.send(()).unwrap();
+    for _ in 0..2 {
+        notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    }
+    app.poll();
+    assert!(matches!(
+        app.data(&0),
+        View::Unavailable {
+            error: LoadError::RateLimited { .. },
+            ..
+        }
+    ));
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert!(app.retry_after() > Duration::ZERO);
+
+    app.logout();
+    assert!(app.retry_after() > Duration::ZERO);
+    assert_eq!(
+        app.sign_in(
+            || panic!("cooldown must prevent connection"),
+            Role::Parent,
+            "synthetic-user".into(),
+            "synthetic-password".into(),
+            || {}
+        )
+        .unwrap_err()
+        .kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn a_rate_limited_login_leaves_the_app_signed_out_and_sets_cooldown() {
+    use open_sime_native::app::{AccountState, App};
+    let (notified_tx, notified) = mpsc::channel();
+    let mut app = App::<Fake>::default();
+    let retry_after = Duration::from_secs(42);
+    app.sign_in(
+        move || Err(LoginError::RateLimited { retry_after }),
+        Role::Parent,
+        "synthetic-user".into(),
+        "synthetic-password".into(),
+        move || {
+            let _ = notified_tx.send(());
+        },
+    )
+    .unwrap();
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+    assert_eq!(
+        app.account_state(),
+        AccountState::SignInFailed(LoginError::RateLimited { retry_after })
+    );
+    assert!(app.students().is_empty());
+    assert!(app.retry_after() > Duration::ZERO);
+    assert!(!app.refresh(0));
 }

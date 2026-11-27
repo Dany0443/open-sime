@@ -1,11 +1,11 @@
 //! UI-facing state for the native desktop session.
 
-use std::{collections::HashMap, hash::Hash, io, sync::mpsc::TryRecvError};
+use std::{collections::HashMap, hash::Hash, io, sync::mpsc::TryRecvError, time::Duration};
 
 use crate::{
     LoadError, StudentData, View,
     portal::{Role, login::LoginError},
-    worker::{AgendaTransport, Event, Worker},
+    worker::{AgendaTransport, Cooldown, Event, Worker},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,6 +19,7 @@ pub enum AccountState {
 
 pub struct App<T: AgendaTransport> {
     account: AccountState,
+    cooldown: Cooldown,
     worker: Option<Worker<T>>,
     students: Vec<String>,
     selected: Option<String>,
@@ -29,6 +30,7 @@ impl<T: AgendaTransport> Default for App<T> {
     fn default() -> Self {
         Self {
             account: AccountState::SignedOut,
+            cooldown: Cooldown::default(),
             worker: None,
             students: Vec::new(),
             selected: None,
@@ -58,13 +60,27 @@ where
                 "one worker per account",
             ));
         }
-        self.worker = Some(Worker::start(transport, role, username, password, notify)?);
+        if !self.retry_after().is_zero() {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "portal cooldown"));
+        }
+        self.worker = Some(Worker::start_with_cooldown(
+            transport,
+            role,
+            username,
+            password,
+            notify,
+            self.cooldown.clone(),
+        )?);
         self.account = AccountState::SigningIn;
         Ok(())
     }
 
     pub fn logout(&mut self) {
-        *self = Self::default();
+        self.worker = None;
+        self.students.clear();
+        self.selected = None;
+        self.data.clear();
+        self.account = AccountState::SignedOut;
     }
 
     pub fn poll(&mut self) {
@@ -102,6 +118,10 @@ where
                 }
             }
         }
+    }
+
+    pub fn retry_after(&self) -> Duration {
+        self.cooldown.remaining()
     }
 
     pub fn account_state(&self) -> AccountState {

@@ -18,6 +18,7 @@ pub enum SessionError {
     IncompleteDashboard,
     Expired,
     Unavailable,
+    RateLimited { retry_after: std::time::Duration },
 }
 
 pub struct Dashboard<P> {
