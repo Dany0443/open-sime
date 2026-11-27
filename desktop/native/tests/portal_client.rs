@@ -1,3 +1,11 @@
+use open_sime_native::{
+    portal::{
+        apex::AjaxRequest,
+        client::{CalendarDocuments, CalendarFields},
+    },
+    timetable::{CalendarRange, Lesson},
+    worker::AgendaTransport,
+};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 use open_sime_native::portal::{
@@ -57,6 +65,31 @@ impl PortalHttp for Script {
                 .any(|(key, value)| *key == "p_json" && value.contains("synthetic-user"))
         );
         self.respond("POST", url)
+    }
+    fn post_ajax(
+        &mut self,
+        request: &AjaxRequest,
+        referer: &PortalUrl,
+    ) -> Result<Response, HttpError> {
+        let payload = request.field("p_json").unwrap();
+        assert_eq!(request.field("x01"), Some("GET"));
+        assert_eq!(request.field("x02"), Some("20261123000000"));
+        assert_eq!(request.field("x03"), Some("20261129235959"));
+        if referer.as_str().ends_with(LANDING) {
+            assert_eq!(
+                request.field("p_request"),
+                Some("PLUGIN=SYNTHETIC_CALENDAR_A")
+            );
+            assert!(payload.contains(r#""v":"ID_101","ck":"synthetic-checksum-a""#));
+        } else {
+            assert!(referer.as_str().ends_with(SWITCH_B));
+            assert_eq!(
+                request.field("p_request"),
+                Some("PLUGIN=SYNTHETIC_CALENDAR_B")
+            );
+            assert!(payload.contains(r#""v":"ID_201","ck":"synthetic-checksum-b""#));
+        }
+        self.respond("POST", request.endpoint())
     }
 }
 
@@ -177,6 +210,78 @@ fn untrusted_form_action_cannot_receive_a_credential_submission() {
     assert!(matches!(
         sign_in(portal, Role::Parent, "synthetic-user", "test-password"),
         Err(LoginError::UnexpectedResponse)
+    ));
+    assert!(expected.borrow().is_empty());
+}
+
+impl CalendarDocuments for Documents {
+    fn calendar_fields(&self, dashboard: &str) -> Result<CalendarFields, SessionError> {
+        let (student, key, plugin) = match dashboard {
+            "a" => ("ID_101", "synthetic-checksum-a", "SYNTHETIC_CALENDAR_A"),
+            "b" => ("ID_201", "synthetic-checksum-b", "SYNTHETIC_CALENDAR_B"),
+            _ => return Err(SessionError::IncompleteDashboard),
+        };
+        Ok(CalendarFields {
+            raw_student: student.into(),
+            checksum: key.into(),
+            salt: "synthetic-salt".into(),
+            protected: "synthetic-protected".into(),
+            flow: "104".into(),
+            step: "1".into(),
+            plugin: plugin.into(),
+        })
+    }
+
+    fn calendar_rows(&self, body: &str) -> Result<Vec<Option<Lesson>>, SessionError> {
+        match body {
+            "complete calendar" => Ok(vec![Some(Lesson {
+                day: "2026-11-24".parse().unwrap(),
+                start_minute: 480,
+                end_minute: 525,
+                subject: "Synthetic mathematics".into(),
+                teacher: None,
+                room: None,
+            })]),
+            "partial calendar" => Ok(vec![None]),
+            "[]" => Ok(vec![]),
+            _ => Err(SessionError::IncompleteDashboard),
+        }
+    }
+}
+
+#[test]
+fn calendar_reads_use_verified_dashboard_fields_and_reject_partial_results() {
+    const AJAX: &str = "/ords/wwv_flow.ajax?p_context=main/main-page/999999";
+    let expected = Rc::new(RefCell::new(VecDeque::from([
+        ("GET", PUBLIC, "public"),
+        ("GET", DIALOG, "form"),
+        ("POST", ACCEPT, "login accepted"),
+        ("GET", LANDING, "a"),
+        ("POST", AJAX, "complete calendar"),
+        ("GET", SWITCH_B, "b"),
+        ("POST", AJAX, "partial calendar"),
+    ])));
+    let portal = PortalClient::new(
+        Script {
+            expected: expected.clone(),
+        },
+        Documents {
+            action: "wwv_flow.accept",
+        },
+    );
+    let mut signed = sign_in(portal, Role::Parent, "synthetic-user", "test-password").unwrap();
+    let date = "2026-11-24".parse().unwrap();
+    let week = CalendarRange::school_week(date).unwrap();
+    let first = signed
+        .session
+        .read("id_101", |portal, page| portal.load(page, week))
+        .unwrap();
+    assert_eq!(first.day(date).unwrap()[0].subject, "Synthetic mathematics");
+    assert!(matches!(
+        signed
+            .session
+            .read("id_601", |portal, page| portal.load(page, week)),
+        Err(SessionError::IncompleteDashboard)
     ));
     assert!(expected.borrow().is_empty());
 }

@@ -2,8 +2,14 @@
 
 use std::{collections::HashMap, time::Duration};
 
+use crate::{
+    timetable::{CalendarRange, Lesson, Timetable},
+    worker::AgendaTransport,
+};
+
 use super::{
     Dashboard, PortalTransport, Role, SessionError,
+    apex::{AjaxKind, AjaxRequest, DashboardFields},
     destination::PortalUrl,
     identity::StudentIdentity,
     login::{
@@ -34,6 +40,11 @@ pub trait PortalHttp {
         referer: &PortalUrl,
         form: &LoginForm,
     ) -> Result<Response, HttpError>;
+    fn post_ajax(
+        &mut self,
+        request: &AjaxRequest,
+        referer: &PortalUrl,
+    ) -> Result<Response, HttpError>;
 }
 
 pub struct NavigationLink {
@@ -59,6 +70,25 @@ pub trait PortalDocuments {
     ) -> Result<(String, LoginForm), LoginError>;
     fn redirect_field(&self, response: &str) -> Result<String, LoginError>;
     fn dashboard(&self, body: &str) -> Result<ParsedDashboard, SessionError>;
+}
+
+/// Calendar evidence parsed from the checked student dashboard.
+pub struct CalendarFields {
+    pub raw_student: String,
+    pub checksum: String,
+    pub salt: String,
+    pub protected: String,
+    pub flow: String,
+    pub step: String,
+    pub plugin: String,
+}
+
+pub trait CalendarDocuments {
+    fn calendar_fields(&self, dashboard: &str) -> Result<CalendarFields, SessionError>;
+
+    /// A recognized response array can be empty. Invalid rows stay present
+    /// as `None` so a discarded row can never imply a verified empty day.
+    fn calendar_rows(&self, body: &str) -> Result<Vec<Option<Lesson>>, SessionError>;
 }
 
 pub struct StudentPage {
@@ -237,6 +267,46 @@ impl<H: PortalHttp, D: PortalDocuments> PortalTransport for PortalClient<H, D> {
             student: Some(owner),
             page,
         })
+    }
+}
+
+impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments> AgendaTransport for PortalClient<H, D> {
+    type Query = CalendarRange;
+    type Data = Timetable;
+
+    fn load(&mut self, page: &StudentPage, week: CalendarRange) -> Result<Timetable, SessionError> {
+        if CalendarRange::school_week(week.bounds().0) != Ok(week) {
+            return Err(SessionError::IncompleteDashboard);
+        }
+        let active = self.active.as_ref().ok_or(SessionError::Expired)?;
+        if active.current.as_deref() != Some(page.student.as_str()) {
+            return Err(SessionError::StudentMismatch);
+        }
+        let fields = self.documents.calendar_fields(&page.response.body)?;
+        if fields.raw_student != page.raw_student {
+            return Err(SessionError::StudentMismatch);
+        }
+        let request = DashboardFields {
+            owner: &page.student,
+            raw_id: &fields.raw_student,
+            checksum: &fields.checksum,
+            salt: &fields.salt,
+            protected: &fields.protected,
+            flow: &fields.flow,
+            step: &fields.step,
+        }
+        .ajax(
+            &page.student,
+            active.redirect.session(),
+            &fields.plugin,
+            AjaxKind::Calendar(week),
+        )?;
+        let response = self
+            .http
+            .post_ajax(&request, &page.response.destination)
+            .map_err(session_error)?;
+        let rows = self.documents.calendar_rows(&response.body)?;
+        Timetable::verify(week, rows).map_err(|_| SessionError::IncompleteDashboard)
     }
 }
 
