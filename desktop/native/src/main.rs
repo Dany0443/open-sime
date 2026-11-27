@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use eframe::egui::{self, Color32, RichText};
+mod appearance;
+
+use appearance::Palette;
+use eframe::egui::{self, RichText};
 use open_sime_native::{
     View,
     app::{AccountState, App},
@@ -17,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type Agenda = App<PortalClient<Https, Documents>>;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Hash, PartialEq)]
 enum Section {
     Home,
     Timetable,
@@ -54,6 +57,8 @@ struct Desktop {
     username: String,
     password: String,
     parent: bool,
+    password_visible: bool,
+    settings: bool,
     section: Section,
     day: LocalDate,
     period: Period,
@@ -67,6 +72,8 @@ impl Desktop {
             username: String::new(),
             password: String::new(),
             parent: false,
+            password_visible: false,
+            settings: false,
             section: Section::Home,
             day: today(),
             period: Period::First,
@@ -84,106 +91,429 @@ impl Desktop {
     }
 
     fn login(&mut self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| {
-            ui.add_space((ui.available_height() * 0.15).max(24.0));
-            ui.heading(RichText::new("Open SIME").size(36.0));
-            ui.label("Agenda școlară");
-            ui.add_space(24.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(284.0, 36.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    if ui
-                        .add_sized(
-                            [135.0, 34.0],
-                            egui::Button::selectable(!self.parent, "Elev"),
-                        )
-                        .clicked()
-                    {
-                        self.parent = false;
-                    }
-                    if ui
-                        .add_sized(
-                            [135.0, 34.0],
-                            egui::Button::selectable(self.parent, "Părinte"),
-                        )
-                        .clicked()
-                    {
-                        self.parent = true;
-                    }
-                },
-            );
-            let busy = self.agenda.account_state() == AccountState::SigningIn;
-            let wait = self.agenda.retry_after();
-            ui.add_enabled_ui(!busy, |ui| {
-                ui.label("Nume de utilizator");
-                ui.add_sized(
-                    [284.0, 36.0],
-                    egui::TextEdit::singleline(&mut self.username)
-                        .char_limit(128)
-                        .hint_text("Nume de utilizator"),
-                );
-                ui.label("Parolă");
-                let password = ui.add_sized(
-                    [284.0, 36.0],
-                    egui::TextEdit::singleline(&mut self.password)
-                        .password(true)
-                        .char_limit(256)
-                        .hint_text("Parolă"),
-                );
-                let ready =
-                    !self.username.trim().is_empty() && !self.password.is_empty() && wait.is_zero();
-                let submit = ui.add_enabled(
-                    ready,
-                    egui::Button::new("Autentificare").min_size(egui::vec2(284.0, 38.0)),
-                );
-                if ready
-                    && (submit.clicked()
-                        || (password.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+        let p = Palette::current(ui.ctx());
+        let bounds = ui.max_rect();
+        appearance::scallop(
+            ui.painter(),
+            bounds.left_top() + egui::vec2(80.0, 100.0),
+            272.0,
+            p.primary_container,
+        );
+        appearance::scallop(
+            ui.painter(),
+            bounds.right_bottom() - egui::vec2(70.0, 60.0),
+            224.0,
+            p.tertiary_container,
+        );
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(((bounds.height() - 514.0) * 0.5).max(20.0));
+                ui.vertical_centered(|ui| {
+                    let width = (ui.available_width() - 40.0).clamp(280.0, 458.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(width);
+                            egui::Frame::new()
+                                .fill(p.low)
+                                .corner_radius(44)
+                                .inner_margin(egui::Margin::symmetric(28, 32))
+                                .show(ui, |ui| {
+                                    ui.set_width(width - 56.0);
+                                    self.login_card(ui, p);
+                                });
+                        },
+                    );
+                });
+                ui.add_space(20.0);
+            });
+    }
+
+    fn login_card(&mut self, ui: &mut egui::Ui, p: Palette) {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(46.0), egui::Sense::hover());
+            appearance::scallop(ui.painter(), rect.center(), 18.0, p.primary);
+            ui.label(appearance::display("Open SIME", 22.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_sized(
+                        [48.0, 48.0],
+                        egui::Button::new(RichText::new("⚙").size(23.0).color(p.muted))
+                            .frame(false),
+                    )
+                    .on_hover_text("Setări")
+                    .clicked()
                 {
-                    let ctx = ui.ctx().clone();
-                    let role = if self.parent {
-                        Role::Parent
-                    } else {
-                        Role::Student
-                    };
-                    self.error = self
-                        .agenda
-                        .sign_in(
-                            || Https::new().map(|http| PortalClient::new(http, Documents)),
-                            role,
-                            self.username.clone(),
-                            std::mem::take(&mut self.password),
-                            move || ctx.request_repaint(),
-                        )
-                        .err()
-                        .map(|_| "Autentificarea nu a putut porni.");
+                    self.settings = true;
                 }
             });
-            if busy {
-                ui.spinner();
-            }
-            if !wait.is_zero() {
-                ui.label(format!(
-                    "Încearcă din nou peste {} s.",
-                    wait.as_secs().saturating_add(1)
-                ));
-                ui.ctx().request_repaint_after(Duration::from_secs(1));
-            }
-            let state_message = match self.agenda.account_state() {
-                AccountState::SignInFailed(
-                    open_sime_native::portal::login::LoginError::Rejected,
-                ) => Some("Nume de utilizator sau parolă incorectă."),
-                AccountState::SignInFailed(_) if wait.is_zero() => {
-                    Some("Autentificarea nu a reușit. Încearcă din nou.")
+        });
+        ui.add_space(20.0);
+        ui.label(appearance::display("Autentificare", 36.0));
+        ui.label(
+            RichText::new("Folosește contul tău de pe agenda.sime.md.")
+                .size(16.0)
+                .color(p.muted),
+        );
+        ui.add_space(20.0);
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+            for (parent, title) in [(false, "Elev"), (true, "Părinte")] {
+                let active = self.parent == parent;
+                let background = if active { p.primary } else { p.high };
+                let text = RichText::new(title).strong().color(if active {
+                    p.on_primary
+                } else {
+                    p.muted
+                });
+                if ui
+                    .add_sized(
+                        [width, 48.0],
+                        appearance::pill(text, background, if active { 16 } else { 24 }),
+                    )
+                    .clicked()
+                {
+                    self.parent = parent;
                 }
-                AccountState::SessionExpired => Some("Sesiunea a expirat. Autentifică-te din nou."),
-                _ => None,
-            };
-            if let Some(error) = self.error.or(state_message) {
-                ui.label(error);
             }
         });
+        ui.add_space(10.0);
+        let busy = self.agenda.account_state() == AccountState::SigningIn;
+        let wait = self.agenda.retry_after();
+        ui.add_enabled_ui(!busy, |ui| {
+            let width = ui.available_width();
+            ui.add_sized(
+                [width, 60.0],
+                egui::TextEdit::singleline(&mut self.username)
+                    .char_limit(128)
+                    .hint_text("Nume de utilizator")
+                    .margin(egui::Margin::same(16)),
+            );
+            ui.add_space(10.0);
+            let password = egui::Frame::new()
+                .fill(p.input)
+                .corner_radius(16)
+                .stroke(egui::Stroke::new(1.0_f32, p.outline))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.horizontal(|ui| {
+                        let pass = ui.add_sized(
+                            [width - 51.0, 60.0],
+                            egui::TextEdit::singleline(&mut self.password)
+                                .password(!self.password_visible)
+                                .char_limit(256)
+                                .hint_text("Parolă")
+                                .frame(false)
+                                .margin(egui::Margin::same(16)),
+                        );
+                        let label = if self.password_visible {
+                            "Ascunde parola"
+                        } else {
+                            "Arată parola"
+                        };
+                        let (rect, toggle) =
+                            ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+                        toggle.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
+                        });
+                        let center = rect.center();
+                        let stroke = egui::Stroke::new(2.0_f32, p.muted);
+                        ui.painter().add(egui::Shape::closed_line(
+                            vec![
+                                center + egui::vec2(-10.0, 0.0),
+                                center + egui::vec2(-5.0, -5.0),
+                                center + egui::vec2(0.0, -6.0),
+                                center + egui::vec2(5.0, -5.0),
+                                center + egui::vec2(10.0, 0.0),
+                                center + egui::vec2(5.0, 5.0),
+                                center + egui::vec2(0.0, 6.0),
+                                center + egui::vec2(-5.0, 5.0),
+                            ],
+                            stroke,
+                        ));
+                        ui.painter().circle_filled(center, 3.0, p.muted);
+                        if self.password_visible {
+                            ui.painter().line_segment(
+                                [
+                                    center + egui::vec2(-8.0, -8.0),
+                                    center + egui::vec2(8.0, 8.0),
+                                ],
+                                stroke,
+                            );
+                        }
+                        if toggle.has_focus() {
+                            ui.painter().circle_stroke(
+                                center,
+                                17.0,
+                                egui::Stroke::new(2.0_f32, p.primary),
+                            );
+                        }
+                        if toggle.on_hover_text(label).clicked() {
+                            self.password_visible = !self.password_visible;
+                        }
+                        pass
+                    })
+                    .inner
+                })
+                .inner;
+            ui.add_space(10.0);
+            let submit = ui
+                .vertical_centered(|ui| {
+                    ui.add_enabled(
+                        wait.is_zero(),
+                        appearance::pill(
+                            appearance::display(
+                                if busy {
+                                    "Se verifică…"
+                                } else {
+                                    "Intră în cont"
+                                },
+                                15.0,
+                            )
+                            .color(p.on_primary),
+                            p.primary,
+                            25,
+                        )
+                        .min_size(egui::vec2(width, 50.0)),
+                    )
+                })
+                .inner;
+            if wait.is_zero()
+                && (submit.clicked()
+                    || (password.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+            {
+                if self.username.trim().is_empty() || self.password.is_empty() {
+                    self.error = Some("Completează numele de utilizator și parola.");
+                    return;
+                }
+                self.password_visible = false;
+                let ctx = ui.ctx().clone();
+                let role = if self.parent {
+                    Role::Parent
+                } else {
+                    Role::Student
+                };
+                self.error = self
+                    .agenda
+                    .sign_in(
+                        || Https::new().map(|http| PortalClient::new(http, Documents)),
+                        role,
+                        self.username.clone(),
+                        std::mem::take(&mut self.password),
+                        move || ctx.request_repaint(),
+                    )
+                    .err()
+                    .map(|_| "Autentificarea nu a putut porni.");
+            }
+        });
+        if busy {
+            ui.spinner();
+        }
+        if !wait.is_zero() {
+            ui.label(format!(
+                "Încearcă din nou peste {} s.",
+                wait.as_secs().saturating_add(1)
+            ));
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        let state_message = match self.agenda.account_state() {
+            AccountState::SignInFailed(open_sime_native::portal::login::LoginError::Rejected) => {
+                Some("Nume de utilizator sau parolă incorectă.")
+            }
+            AccountState::SignInFailed(_) if wait.is_zero() => {
+                Some("Autentificarea nu a reușit. Încearcă din nou.")
+            }
+            AccountState::SessionExpired => Some("Sesiunea a expirat. Autentifică-te din nou."),
+            _ => None,
+        };
+        if let Some(error) = self.error.or(state_message) {
+            ui.label(error);
+        }
+    }
+
+    fn navigation(&mut self, ctx: &egui::Context) {
+        let p = Palette::current(ctx);
+        let width = ctx.content_rect().width();
+        if width >= 600.0 {
+            let wide = width >= 840.0;
+            let rail_width = if wide { 280.0 } else { 80.0 };
+            egui::SidePanel::left("primary-navigation")
+                .exact_width(rail_width)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.surface)
+                        .stroke(egui::Stroke::new(1.0_f32, p.divider))
+                        .inner_margin(egui::Margin::symmetric(11, 19)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(if wide { 12.0 } else { 8.0 });
+                        appearance::brand_icon(ui, 40.0);
+                        if wide {
+                            ui.label(RichText::new("Open SIME").strong().size(22.0));
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.separator();
+                    for section in Section::ALL
+                        .into_iter()
+                        .filter(|section| *section != Section::Profile)
+                    {
+                        self.nav_button(ui, section, wide, p);
+                    }
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 56.0],
+                                egui::Button::new("Setări").frame(false),
+                            )
+                            .clicked()
+                        {
+                            self.settings = true;
+                        }
+                        self.nav_button(ui, Section::Profile, wide, p);
+                        ui.separator();
+                    });
+                });
+        } else {
+            egui::TopBottomPanel::bottom("primary-navigation")
+                .exact_height(80.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.low)
+                        .inner_margin(egui::Margin::same(4)),
+                )
+                .show(ctx, |ui| {
+                    ui.columns(Section::ALL.len(), |columns| {
+                        for (column, section) in columns.iter_mut().zip(Section::ALL) {
+                            self.nav_button(column, section, false, p);
+                        }
+                    });
+                });
+        }
+    }
+
+    fn nav_button(&mut self, ui: &mut egui::Ui, section: Section, wide: bool, p: Palette) {
+        let active = section == self.section;
+        let icon = match section {
+            Section::Home => "⌂",
+            Section::Timetable => "▦",
+            Section::Grades => "★",
+            Section::Attendance => "◷",
+            Section::Homework => "▤",
+            Section::Profile => "●",
+        };
+        let title = if wide {
+            format!("{icon}    {}", section.title())
+        } else {
+            format!("{icon}\n{}", section.title())
+        };
+        let fill = if active {
+            p.secondary_container
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, section.title())
+        });
+        let fill = if response.hovered() && !active {
+            p.high
+        } else {
+            fill
+        };
+        ui.painter().rect_filled(rect, 24, fill);
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                rect.shrink(1.0),
+                24,
+                egui::Stroke::new(2.0_f32, p.primary),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let (position, alignment) = if wide {
+            (
+                rect.left_center() + egui::vec2(16.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+            )
+        } else {
+            (rect.center(), egui::Align2::CENTER_CENTER)
+        };
+        ui.painter().text(
+            position,
+            alignment,
+            title,
+            egui::FontId::proportional(if wide { 14.0 } else { 12.0 }),
+            if active { p.text } else { p.muted },
+        );
+        if response.clicked() {
+            self.section = section;
+        }
+    }
+
+    fn settings(&mut self, ctx: &egui::Context) {
+        if !self.settings {
+            return;
+        }
+        let p = Palette::current(ctx);
+        let mut theme = ctx.options(|options| options.theme_preference);
+        let modal = egui::Modal::new(egui::Id::new("settings"))
+            .backdrop_color(egui::Color32::from_black_alpha(115))
+            .frame(
+                egui::Frame::new()
+                    .fill(p.high)
+                    .corner_radius(32)
+                    .stroke(egui::Stroke::new(1.0_f32, p.divider))
+                    .inner_margin(24),
+            )
+            .show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 80.0).clamp(220.0, 470.0));
+                ui.horizontal(|ui| {
+                    ui.label(appearance::display("Setări", 24.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_sized([48.0, 48.0], egui::Button::new("×").frame(false))
+                            .on_hover_text("Închide")
+                            .clicked()
+                        {
+                            ui.close();
+                        }
+                    });
+                });
+                ui.separator();
+                ui.label(appearance::display("Temă", 16.0));
+                ui.horizontal(|ui| {
+                    let dark = ctx.theme() == egui::Theme::Dark;
+                    for (is_dark, value, label) in [
+                        (false, egui::ThemePreference::Light, "Luminoasă"),
+                        (true, egui::ThemePreference::Dark, "Întunecată"),
+                    ] {
+                        let selected = is_dark == dark;
+                        let fill = if selected { p.primary } else { p.highest };
+                        let text = RichText::new(label).color(if selected {
+                            p.on_primary
+                        } else {
+                            p.text
+                        });
+                        if ui
+                            .add_sized([110.0, 48.0], appearance::pill(text, fill, 24))
+                            .clicked()
+                        {
+                            theme = value;
+                        }
+                    }
+                });
+            });
+        if modal.should_close() {
+            self.settings = false;
+        }
+        if theme != ctx.options(|options| options.theme_preference) {
+            ctx.set_theme(theme);
+        }
     }
 
     fn signed_in(&mut self, ui: &mut egui::Ui) {
@@ -192,47 +522,86 @@ impl Desktop {
             .selected_student()
             .unwrap_or_default()
             .to_owned();
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Open SIME");
-            if self.agenda.students().len() > 1 {
-                let name = self
-                    .agenda
-                    .students()
-                    .iter()
-                    .find(|item| item.id == student)
-                    .and_then(|item| item.name.as_deref())
-                    .unwrap_or("Elev");
-                egui::ComboBox::from_id_salt("student")
-                    .selected_text(name)
-                    .show_ui(ui, |ui| {
+        let selected = self
+            .agenda
+            .students()
+            .iter()
+            .find(|item| item.id == student);
+        let name = selected
+            .and_then(|entry| entry.name.as_deref())
+            .unwrap_or("Elev");
+        let initials: String = name
+            .split_whitespace()
+            .take(2)
+            .filter_map(|part| part.chars().next())
+            .flat_map(char::to_uppercase)
+            .collect();
+        let p = Palette::current(ui.ctx());
+        let mut logout = false;
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(appearance::display(self.section.title(), 26.0));
+                if let Some(student) = selected.and_then(|entry| entry.name.as_deref()) {
+                    ui.label(RichText::new(student).color(p.muted).size(13.0));
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button(appearance::display(initials, 15.0), |ui| {
+                    if ui.button("Profil și profesori").clicked() {
+                        self.section = Section::Profile;
+                        ui.close();
+                    }
+                    if self.agenda.students().len() > 1 {
+                        ui.separator();
                         for (index, entry) in self.agenda.students().iter().enumerate() {
                             let name = entry
                                 .name
                                 .clone()
                                 .unwrap_or_else(|| format!("Elev {}", index + 1));
-                            ui.selectable_value(&mut student, entry.id.clone(), name);
+                            if ui
+                                .selectable_value(&mut student, entry.id.clone(), name)
+                                .clicked()
+                            {
+                                ui.close();
+                            }
                         }
+                    }
+                    ui.separator();
+                    if ui.button("Deconectare").clicked() {
+                        logout = true;
+                        ui.close();
+                    }
+                })
+                .response
+                .on_hover_text("Cont utilizator");
+                if ui.button("⚙").on_hover_text("Setări").clicked() {
+                    self.settings = true;
+                }
+                let dark = ui.ctx().theme() == egui::Theme::Dark;
+                if ui
+                    .button(if dark { "☀" } else { "☾" })
+                    .on_hover_text("Schimbă tema")
+                    .clicked()
+                {
+                    ui.ctx().set_theme(if dark {
+                        egui::ThemePreference::Light
+                    } else {
+                        egui::ThemePreference::Dark
                     });
-            }
-            if ui.button("Deconectare").clicked() {
-                self.agenda.logout();
-                self.username.clear();
-                self.section = Section::Home;
-            }
+                }
+            });
         });
+        if logout {
+            self.agenda.logout();
+            self.username.clear();
+            self.section = Section::Home;
+        }
         if self.agenda.account_state() != AccountState::SignedIn {
             return;
         }
         self.agenda.select_student(&student);
         ui.separator();
         ui.horizontal_wrapped(|ui| {
-            for section in Section::ALL {
-                ui.selectable_value(&mut self.section, section, section.title());
-            }
-        });
-        ui.add_space(16.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.heading(self.section.title());
             if self.section == Section::Timetable {
                 if ui.button("Ziua anterioară").clicked()
                     && let Some(day) = self.day.shift_days(-1)
@@ -518,13 +887,29 @@ fn show_homework(ui: &mut egui::Ui, rows: Option<&[open_sime_native::subject::Ho
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.agenda.poll();
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if self.agenda.account_state() == AccountState::SignedIn {
-                self.signed_in(ui);
-            } else {
-                self.login(ui);
-            }
-        });
+        let signed_in = self.agenda.account_state() == AccountState::SignedIn;
+        if signed_in {
+            self.navigation(ctx);
+        }
+        let p = Palette::current(ctx);
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(p.surface)
+                    .inner_margin(if signed_in {
+                        egui::Margin::symmetric(24, 12)
+                    } else {
+                        egui::Margin::ZERO
+                    }),
+            )
+            .show(ctx, |ui| {
+                if self.agenda.account_state() == AccountState::SignedIn {
+                    self.signed_in(ui);
+                } else {
+                    self.login(ui);
+                }
+            });
+        self.settings(ctx);
     }
 }
 
@@ -596,14 +981,7 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         Box::new(|cc| {
-            let mut style = (*cc.egui_ctx.style()).clone();
-            style.spacing.item_spacing = egui::vec2(10.0, 9.0);
-            cc.egui_ctx.set_style(style);
-            cc.egui_ctx
-                .options_mut(|options| options.theme_preference = egui::ThemePreference::System);
-            let mut dark = egui::Visuals::dark();
-            dark.selection.bg_fill = Color32::from_rgb(62, 74, 134);
-            cc.egui_ctx.set_visuals_of(egui::Theme::Dark, dark);
+            appearance::apply(&cc.egui_ctx);
             Ok(Box::new(Desktop::new()))
         }),
     )

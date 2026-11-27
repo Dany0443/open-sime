@@ -1,0 +1,188 @@
+//! Native rendering of the desktop web client's Material 3 tokens.
+
+use eframe::egui::{self, Color32, Stroke};
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub surface: Color32,
+    pub low: Color32,
+    pub high: Color32,
+    pub highest: Color32,
+    pub input: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub primary: Color32,
+    pub on_primary: Color32,
+    pub primary_container: Color32,
+    pub tertiary_container: Color32,
+    pub outline: Color32,
+    pub divider: Color32,
+    pub secondary_container: Color32,
+}
+
+impl Palette {
+    pub fn at(dark: bool) -> Self {
+        let rgb = |hex: u32| Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+        let color = |light, night| rgb(if dark { night } else { light });
+        Self {
+            surface: color(0xfbf8ff, 0x121318),
+            low: color(0xf5f2fa, 0x1b1b21),
+            high: color(0xe9e7ef, 0x292a2f),
+            highest: color(0xe3e1e9, 0x34343a),
+            input: color(0xffffff, 0x0d0e13),
+            text: color(0x1b1b1f, 0xe4e1e9),
+            muted: color(0x46464f, 0xc7c5d0),
+            primary: color(0x4355b9, 0xbac3ff),
+            on_primary: color(0xffffff, 0x08218a),
+            primary_container: color(0xdee0ff, 0x293ca0),
+            tertiary_container: color(0xffdbcd, 0x7b2f0a),
+            outline: color(0x777680, 0x918f9a),
+            divider: color(0xc7c5d0, 0x46464f),
+            secondary_container: color(0xdfe1f9, 0x424659),
+        }
+    }
+
+    pub fn current(ctx: &egui::Context) -> Self {
+        Self::at(ctx.theme() == egui::Theme::Dark)
+    }
+}
+
+pub fn apply(ctx: &egui::Context) {
+    // Use the same first available desktop typeface as the web UI when it is
+    // installed locally. The bundled egui fonts cover other installations.
+    let mut fonts = egui::FontDefinitions::default();
+    let strong = egui::FontFamily::Name("display".into());
+    fonts.families.insert(
+        strong.clone(),
+        fonts.families[&egui::FontFamily::Proportional].clone(),
+    );
+    #[cfg(target_os = "linux")]
+    for (name, filename, family) in [
+        (
+            "Roboto",
+            "Roboto-Regular.ttf",
+            egui::FontFamily::Proportional,
+        ),
+        ("Roboto Bold", "Roboto-Bold.ttf", strong),
+    ] {
+        if let Ok(font) = std::fs::read(format!("/usr/share/fonts/truetype/{filename}")) {
+            fonts
+                .font_data
+                .insert(name.into(), egui::FontData::from_owned(font).into());
+            fonts
+                .families
+                .entry(family)
+                .or_default()
+                .insert(0, name.into());
+        }
+    }
+    ctx.set_fonts(fonts);
+
+    for mode in [egui::Theme::Light, egui::Theme::Dark] {
+        let dark = mode == egui::Theme::Dark;
+        let p = Palette::at(dark);
+        let mut style = if dark {
+            egui::Style {
+                visuals: egui::Visuals::dark(),
+                ..Default::default()
+            }
+        } else {
+            egui::Style::default()
+        };
+        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.spacing.interact_size.y = 40.0;
+        for (style_key, size) in [
+            (egui::TextStyle::Body, 15.0),
+            (egui::TextStyle::Button, 14.0),
+            (egui::TextStyle::Heading, 26.0),
+        ] {
+            style
+                .text_styles
+                .insert(style_key, egui::FontId::proportional(size));
+        }
+        let v = &mut style.visuals;
+        v.panel_fill = p.surface;
+        v.window_fill = p.low;
+        v.override_text_color = Some(p.text);
+        v.extreme_bg_color = p.input;
+        v.faint_bg_color = p.low;
+        v.selection.bg_fill = p.secondary_container;
+        v.selection.stroke = Stroke::new(2.0_f32, p.primary);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.outline);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.divider);
+        for (state, fill) in [
+            (&mut v.widgets.inactive, p.high),
+            (&mut v.widgets.hovered, p.highest),
+            (&mut v.widgets.active, p.secondary_container),
+        ] {
+            state.bg_fill = fill;
+            state.weak_bg_fill = fill;
+            state.fg_stroke = Stroke::new(1.0_f32, p.text);
+            state.corner_radius = 16.into();
+        }
+        ctx.set_style_of(mode, style);
+    }
+}
+
+/// The same two-tone graduation cap as web/public/assets/favicon.svg.
+pub fn brand_icon(ui: &mut egui::Ui, side: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
+    let paint = ui.painter();
+    paint.rect_filled(rect, side * 18.0 / 64.0, Color32::from_rgb(58, 91, 169));
+    let points = |points: &[(f32, f32)]| {
+        points
+            .iter()
+            .map(|&(x, y)| rect.min + egui::vec2(x, y) * side / 64.0)
+            .collect()
+    };
+    paint.add(egui::Shape::convex_polygon(
+        points(&[(14.0, 24.0), (32.0, 15.0), (50.0, 24.0), (32.0, 33.0)]),
+        Color32::from_rgb(217, 226, 255),
+        Stroke::NONE,
+    ));
+    paint.add(egui::Shape::convex_polygon(
+        points(&[
+            (22.0, 31.0),
+            (32.0, 36.0),
+            (42.0, 31.0),
+            (42.0, 41.0),
+            (39.0, 45.0),
+            (32.0, 47.0),
+            (25.0, 45.0),
+            (22.0, 41.0),
+        ]),
+        Color32::from_rgb(176, 198, 255),
+        Stroke::NONE,
+    ));
+}
+
+pub fn scallop(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color32) {
+    const STEPS: u32 = 120;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, color);
+    for index in 0..STEPS {
+        let angle = index as f32 * std::f32::consts::TAU / STEPS as f32;
+        let size = radius * (1.0 + 0.07 * (10.0 * angle).cos()) / 1.07;
+        mesh.colored_vertex(center + egui::Vec2::angled(angle) * size, color);
+        mesh.add_triangle(0, index + 1, (index + 1) % STEPS + 1);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+pub fn pill(
+    title: impl Into<egui::WidgetText>,
+    fill: Color32,
+    radius: u8,
+) -> egui::Button<'static> {
+    egui::Button::new(title)
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .corner_radius(radius)
+}
+
+pub fn display(text: impl Into<String>, size: f32) -> egui::RichText {
+    egui::RichText::new(text).font(egui::FontId::new(
+        size,
+        egui::FontFamily::Name("display".into()),
+    ))
+}
