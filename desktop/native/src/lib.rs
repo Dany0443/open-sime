@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 pub mod grades;
 pub mod portal;
+pub mod timetable;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LoadError {
