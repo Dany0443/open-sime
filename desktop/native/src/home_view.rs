@@ -244,7 +244,11 @@ fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p:
                                 appearance::display(hour(lesson.start_minute), 15.0).color(text),
                             );
                             ui.add_space(8.0);
-                            if let Some(room) = &lesson.room {
+                            if let Some(room) = lesson
+                                .room
+                                .as_ref()
+                                .filter(|_| !appearance::options(ui.ctx()).simple)
+                            {
                                 let room_space = (ui.available_width() * 0.2).clamp(18.0, 56.0);
                                 let width = (ui.available_width() - room_space - 12.0).max(0.0);
                                 ui.allocate_ui_with_layout(
@@ -299,7 +303,8 @@ fn lesson_header(
 
 fn lesson_body(ui: &mut egui::Ui, lesson: &Lesson, size: f32, text: Color32) {
     ui.label(appearance::display(&lesson.subject, size).color(text));
-    if lesson.room.is_some() || lesson.teacher.is_some() {
+    if !appearance::options(ui.ctx()).simple && (lesson.room.is_some() || lesson.teacher.is_some())
+    {
         ui.horizontal_wrapped(|ui| {
             if let Some(room) = &lesson.room {
                 schedule_view::meta(ui, room, true, text);
@@ -364,9 +369,11 @@ fn metrics(
             20,
             |ui| {
                 ui.set_min_height(height);
-                // Static decoration keeps the dashboard at rest when idle.
-                let at = ui.max_rect().right_top() + egui::vec2(-55.0, 47.0);
-                appearance::scallop(ui.painter(), at, 55.0, p.primary.gamma_multiply(0.16));
+                if !appearance::options(ui.ctx()).simple {
+                    // Static decoration keeps the dashboard at rest when idle.
+                    let at = ui.max_rect().right_top() + egui::vec2(-55.0, 47.0);
+                    appearance::scallop(ui.painter(), at, 55.0, p.primary.gamma_multiply(0.16));
+                }
                 ui.label(
                     appearance::display("Media generală (estimată)", 14.0)
                         .color(p.on_primary_container),
@@ -537,6 +544,7 @@ fn panel<R>(
 ) -> R {
     egui::Frame::new()
         .fill(fill)
+        .stroke(Palette::current(ui.ctx()).control_border())
         .corner_radius(radius)
         .inner_margin(padding)
         .show(ui, |ui| {

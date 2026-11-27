@@ -31,6 +31,7 @@ pub struct Palette {
     pub error_container: Color32,
     pub on_error_container: Color32,
     pub secondary_container: Color32,
+    high_contrast: bool,
 }
 
 impl Palette {
@@ -65,12 +66,45 @@ impl Palette {
             error_container: color(0xffdad6, 0x93000a),
             on_error_container: color(0x410002, 0xffdad6),
             secondary_container: color(0xdfe1f9, 0x424659),
+            high_contrast: false,
         }
     }
 
     pub fn current(ctx: &egui::Context) -> Self {
-        Self::at(ctx.theme() == egui::Theme::Dark)
+        Self::at(ctx.theme() == egui::Theme::Dark).with_contrast(options(ctx).high_contrast)
     }
+
+    fn with_contrast(mut self, high_contrast: bool) -> Self {
+        if high_contrast {
+            self.outline = self.text;
+            self.divider = self.text;
+            self.muted = self.text;
+        }
+        self.high_contrast = high_contrast;
+        self
+    }
+
+    pub fn control_border(self) -> Stroke {
+        if self.high_contrast {
+            Stroke::new(2.0_f32, self.outline)
+        } else {
+            Stroke::NONE
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct AppearanceOptions {
+    pub high_contrast: bool,
+    pub reduce_motion: bool,
+    pub simple: bool,
+}
+
+pub fn options(ctx: &egui::Context) -> AppearanceOptions {
+    ctx.data_mut(|data| {
+        data.get_temp(egui::Id::new("appearance"))
+            .unwrap_or_default()
+    })
 }
 
 pub fn apply(ctx: &egui::Context) {
@@ -103,10 +137,14 @@ pub fn apply(ctx: &egui::Context) {
         }
     }
     ctx.set_fonts(fonts);
+    configure(ctx, AppearanceOptions::default());
+}
 
+pub fn configure(ctx: &egui::Context, options: AppearanceOptions) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new("appearance"), options));
     for mode in [egui::Theme::Light, egui::Theme::Dark] {
         let dark = mode == egui::Theme::Dark;
-        let p = Palette::at(dark);
+        let p = Palette::at(dark).with_contrast(options.high_contrast);
         let mut style = if dark {
             egui::Style {
                 visuals: egui::Visuals::dark(),
@@ -116,7 +154,11 @@ pub fn apply(ctx: &egui::Context) {
             egui::Style::default()
         };
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        style.spacing.interact_size.y = 40.0;
+        style.spacing.interact_size.y = if options.simple { 48.0 } else { 40.0 };
+        if options.reduce_motion {
+            style.animation_time = 0.0;
+            style.scroll_animation = egui::style::ScrollAnimation::none();
+        }
         for (style_key, size) in [
             (egui::TextStyle::Body, 15.0),
             (egui::TextStyle::Button, 14.0),
@@ -133,7 +175,14 @@ pub fn apply(ctx: &egui::Context) {
         v.extreme_bg_color = p.input;
         v.faint_bg_color = p.low;
         v.selection.bg_fill = p.secondary_container;
-        v.selection.stroke = Stroke::new(2.0_f32, p.primary);
+        v.selection.stroke = Stroke::new(
+            if options.high_contrast {
+                4.0_f32
+            } else {
+                2.0_f32
+            },
+            p.primary,
+        );
         v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.outline);
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.divider);
         for (state, fill) in [
@@ -141,6 +190,9 @@ pub fn apply(ctx: &egui::Context) {
             (&mut v.widgets.hovered, p.highest),
             (&mut v.widgets.active, p.secondary_container),
         ] {
+            if options.high_contrast {
+                state.bg_stroke = p.control_border();
+            }
             state.bg_fill = fill;
             state.weak_bg_fill = fill;
             state.fg_stroke = Stroke::new(1.0_f32, p.text);
@@ -211,4 +263,12 @@ pub fn display(text: impl Into<String>, size: f32) -> egui::RichText {
         size,
         egui::FontFamily::Name("display".into()),
     ))
+}
+
+pub fn spinner(ui: &mut egui::Ui) {
+    if options(ui.ctx()).reduce_motion {
+        ui.label("…");
+    } else {
+        ui.spinner();
+    }
 }

@@ -106,13 +106,15 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
         egui::vec2(ui.available_width(), 64.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
+            let compact = ui.available_width() < 340.0;
+            let arrow_width = if compact { 40.0 } else { 48.0 };
             let gap = if ui.available_width() < 370.0 {
                 3.0
             } else {
                 6.0
             };
             ui.spacing_mut().item_spacing.x = gap;
-            let width = ((ui.available_width() - 96.0 - 6.0 * gap) / 5.0).max(40.0);
+            let width = ((ui.available_width() - 2.0 * arrow_width - 6.0 * gap) / 5.0).max(0.0);
             let previous = week.step(*selected, -1);
             let next = week.step(*selected, 1);
             let arrow = |ui: &mut egui::Ui, target: Option<LocalDate>, glyph, title| {
@@ -124,7 +126,8 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
                             p.secondary_container,
                             24,
                         )
-                        .min_size(egui::vec2(48.0, 48.0)),
+                        .stroke(p.control_border())
+                        .min_size(egui::vec2(arrow_width, 48.0)),
                     )
                     .on_hover_text(title);
                 response.widget_info(|| {
@@ -150,7 +153,9 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
                 } else {
                     (p.high, p.muted, 28)
                 };
-                let button = appearance::pill("", fill, radius).min_size(egui::vec2(width, 64.0));
+                let button = appearance::pill("", fill, radius)
+                    .stroke(p.control_border())
+                    .min_size(egui::vec2(width, 64.0));
                 let response = ui.add(button).on_hover_text(&full_date);
                 let center = response.rect.center();
                 let display =
@@ -251,7 +256,7 @@ pub fn notice(ui: &mut egui::Ui, view: &View<'_, PortalData>, verified: bool) {
     match (view, verified) {
         (View::Idle | View::Loading { .. }, false) => {
             ui.horizontal(|ui| {
-                ui.spinner();
+                appearance::spinner(ui);
                 ui.label("Se încarcă orarul…");
             });
         }
@@ -363,6 +368,7 @@ fn lesson_card(
     };
     egui::Frame::new()
         .fill(fill)
+        .stroke(p.control_border())
         .corner_radius(radius)
         .inner_margin(16)
         .show(ui, |ui| {
@@ -410,7 +416,9 @@ fn lesson_card(
                             }
                         }
                     });
-                    if lesson.room.is_some() || lesson.teacher.is_some() {
+                    if !appearance::options(ui.ctx()).simple
+                        && (lesson.room.is_some() || lesson.teacher.is_some())
+                    {
                         ui.horizontal_wrapped(|ui| {
                             if let Some(room) = &lesson.room {
                                 meta(ui, room, true, subdued);

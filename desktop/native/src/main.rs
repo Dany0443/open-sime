@@ -4,6 +4,7 @@ mod appearance;
 mod grade_view;
 mod home_view;
 mod schedule_view;
+mod settings;
 
 use appearance::Palette;
 use eframe::egui::{self, RichText};
@@ -61,7 +62,7 @@ struct Desktop {
     password: String,
     parent: bool,
     password_visible: bool,
-    settings: bool,
+    settings: settings::Settings,
     subject_details: Option<(String, String, egui::Id)>,
     restore_subject_focus: Option<egui::Id>,
     home_schedule_refresh: bool,
@@ -72,14 +73,14 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn new() -> Self {
+    fn new(ctx: &egui::Context) -> Self {
         Self {
             agenda: Agenda::default(),
             username: String::new(),
             password: String::new(),
             parent: false,
             password_visible: false,
-            settings: false,
+            settings: settings::Settings::load(ctx),
             subject_details: None,
             restore_subject_focus: None,
             home_schedule_refresh: false,
@@ -102,18 +103,20 @@ impl Desktop {
     fn login(&mut self, ui: &mut egui::Ui) {
         let p = Palette::current(ui.ctx());
         let bounds = ui.max_rect();
-        appearance::scallop(
-            ui.painter(),
-            bounds.left_top() + egui::vec2(80.0, 100.0),
-            272.0,
-            p.primary_container,
-        );
-        appearance::scallop(
-            ui.painter(),
-            bounds.right_bottom() - egui::vec2(70.0, 60.0),
-            224.0,
-            p.tertiary_container,
-        );
+        if !appearance::options(ui.ctx()).simple {
+            appearance::scallop(
+                ui.painter(),
+                bounds.left_top() + egui::vec2(80.0, 100.0),
+                272.0,
+                p.primary_container,
+            );
+            appearance::scallop(
+                ui.painter(),
+                bounds.right_bottom() - egui::vec2(70.0, 60.0),
+                224.0,
+                p.tertiary_container,
+            );
+        }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -146,16 +149,15 @@ impl Desktop {
             appearance::scallop(ui.painter(), rect.center(), 18.0, p.primary);
             ui.label(appearance::display("Open SIME", 22.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
+                let settings = ui
                     .add_sized(
                         [48.0, 48.0],
                         egui::Button::new(RichText::new("⚙").size(23.0).color(p.muted))
                             .frame(false),
                     )
-                    .on_hover_text("Setări")
-                    .clicked()
-                {
-                    self.settings = true;
+                    .on_hover_text("Setări");
+                if settings.clicked() {
+                    self.settings.open(settings.id);
                 }
             });
         });
@@ -180,7 +182,8 @@ impl Desktop {
                 if ui
                     .add_sized(
                         [width, 48.0],
-                        appearance::pill(text, background, if active { 16 } else { 24 }),
+                        appearance::pill(text, background, if active { 16 } else { 24 })
+                            .stroke(p.control_border()),
                     )
                     .clicked()
                 {
@@ -191,6 +194,7 @@ impl Desktop {
         ui.add_space(10.0);
         let busy = self.agenda.account_state() == AccountState::SigningIn;
         let wait = self.agenda.retry_after();
+        let simple = appearance::options(ui.ctx()).simple;
         ui.add_enabled_ui(!busy, |ui| {
             let width = ui.available_width();
             ui.add_sized(
@@ -285,7 +289,8 @@ impl Desktop {
                             p.primary,
                             25,
                         )
-                        .min_size(egui::vec2(width, 50.0)),
+                        .stroke(p.control_border())
+                        .min_size(egui::vec2(width, if simple { 64.0 } else { 50.0 })),
                     )
                 })
                 .inner;
@@ -318,7 +323,7 @@ impl Desktop {
             }
         });
         if busy {
-            ui.spinner();
+            appearance::spinner(ui);
         }
         if !wait.is_zero() {
             ui.label(format!(
@@ -374,14 +379,12 @@ impl Desktop {
                         self.nav_button(ui, section, wide, p);
                     }
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), 56.0],
-                                egui::Button::new("Setări").frame(false),
-                            )
-                            .clicked()
-                        {
-                            self.settings = true;
+                        let settings = ui.add_sized(
+                            [ui.available_width(), 56.0],
+                            egui::Button::new("Setări").frame(false),
+                        );
+                        if settings.clicked() {
+                            self.settings.open(settings.id);
                         }
                         self.nav_button(ui, Section::Profile, wide, p);
                         ui.separator();
@@ -464,67 +467,6 @@ impl Desktop {
         }
     }
 
-    fn settings(&mut self, ctx: &egui::Context) {
-        if !self.settings {
-            return;
-        }
-        let p = Palette::current(ctx);
-        let mut theme = ctx.options(|options| options.theme_preference);
-        let modal = egui::Modal::new(egui::Id::new("settings"))
-            .backdrop_color(egui::Color32::from_black_alpha(115))
-            .frame(
-                egui::Frame::new()
-                    .fill(p.high)
-                    .corner_radius(32)
-                    .stroke(egui::Stroke::new(1.0_f32, p.divider))
-                    .inner_margin(24),
-            )
-            .show(ctx, |ui| {
-                ui.set_width((ctx.content_rect().width() - 80.0).clamp(220.0, 470.0));
-                ui.horizontal(|ui| {
-                    ui.label(appearance::display("Setări", 24.0));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_sized([48.0, 48.0], egui::Button::new("×").frame(false))
-                            .on_hover_text("Închide")
-                            .clicked()
-                        {
-                            ui.close();
-                        }
-                    });
-                });
-                ui.separator();
-                ui.label(appearance::display("Temă", 16.0));
-                ui.horizontal(|ui| {
-                    let dark = ctx.theme() == egui::Theme::Dark;
-                    for (is_dark, value, label) in [
-                        (false, egui::ThemePreference::Light, "Luminoasă"),
-                        (true, egui::ThemePreference::Dark, "Întunecată"),
-                    ] {
-                        let selected = is_dark == dark;
-                        let fill = if selected { p.primary } else { p.highest };
-                        let text = RichText::new(label).color(if selected {
-                            p.on_primary
-                        } else {
-                            p.text
-                        });
-                        if ui
-                            .add_sized([110.0, 48.0], appearance::pill(text, fill, 24))
-                            .clicked()
-                        {
-                            theme = value;
-                        }
-                    }
-                });
-            });
-        if modal.should_close() {
-            self.settings = false;
-        }
-        if theme != ctx.options(|options| options.theme_preference) {
-            ctx.set_theme(theme);
-        }
-    }
-
     fn signed_in(&mut self, ui: &mut egui::Ui) {
         let mut student = self
             .agenda
@@ -583,8 +525,9 @@ impl Desktop {
                 })
                 .response
                 .on_hover_text("Cont utilizator");
-                if ui.button("⚙").on_hover_text("Setări").clicked() {
-                    self.settings = true;
+                let settings = ui.button("⚙").on_hover_text("Setări");
+                if settings.clicked() {
+                    self.settings.open(settings.id);
                 }
                 let dark = ui.ctx().theme() == egui::Theme::Dark;
                 if ui
@@ -592,11 +535,7 @@ impl Desktop {
                     .on_hover_text("Schimbă tema")
                     .clicked()
                 {
-                    ui.ctx().set_theme(if dark {
-                        egui::ThemePreference::Light
-                    } else {
-                        egui::ThemePreference::Dark
-                    });
+                    self.settings.toggle_theme(ui.ctx());
                 }
             });
         });
@@ -720,7 +659,7 @@ impl Desktop {
                         None
                     }
                     View::Loading { previous } => {
-                        ui.spinner();
+                        appearance::spinner(ui);
                         previous
                     }
                     View::Unavailable { previous, .. } => {
@@ -889,7 +828,7 @@ impl eframe::App for Desktop {
                 }
             });
         self.subject_sheet(ctx);
-        self.settings(ctx);
+        self.settings.show(ctx);
     }
 }
 
@@ -967,7 +906,7 @@ fn main() -> eframe::Result {
         },
         Box::new(|cc| {
             appearance::apply(&cc.egui_ctx);
-            Ok(Box::new(Desktop::new()))
+            Ok(Box::new(Desktop::new(&cc.egui_ctx)))
         }),
     )
 }

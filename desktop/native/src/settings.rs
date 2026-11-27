@@ -1,0 +1,371 @@
+//! Local appearance preferences and the native Settings dialog.
+
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+use eframe::egui::{self, RichText};
+use serde::{Deserialize, Serialize};
+
+use crate::appearance::{self, AppearanceOptions, Palette};
+
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum TextSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+    ExtraLarge,
+}
+
+impl TextSize {
+    fn scale(self) -> f32 {
+        match self {
+            Self::Small => 0.875,
+            Self::Medium => 1.0,
+            Self::Large => 1.125,
+            Self::ExtraLarge => 1.25,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Preferences {
+    dark: Option<bool>,
+    text_size: TextSize,
+    high_contrast: bool,
+    reduce_motion: bool,
+    simple: bool,
+}
+
+pub struct Settings {
+    preferences: Preferences,
+    file: Option<PathBuf>,
+    save_failed: bool,
+    trigger: Option<egui::Id>,
+    restore_focus: Option<egui::Id>,
+    opening: bool,
+}
+
+impl Settings {
+    pub fn load(ctx: &egui::Context) -> Self {
+        let file = preferences_path();
+        let preferences = file.as_deref().map(read_preferences).unwrap_or_default();
+        let settings = Self {
+            preferences,
+            file,
+            save_failed: false,
+            trigger: None,
+            restore_focus: None,
+            opening: false,
+        };
+        settings.apply(ctx);
+        settings
+    }
+
+    pub fn open(&mut self, trigger: egui::Id) {
+        self.trigger = Some(trigger);
+        self.opening = true;
+    }
+
+    pub fn toggle_theme(&mut self, ctx: &egui::Context) {
+        self.preferences.dark = Some(ctx.theme() != egui::Theme::Dark);
+        self.update(ctx);
+    }
+
+    fn apply(&self, ctx: &egui::Context) {
+        let preferences = self.preferences;
+        ctx.set_theme(match preferences.dark {
+            Some(true) => egui::ThemePreference::Dark,
+            Some(false) => egui::ThemePreference::Light,
+            None => egui::ThemePreference::System,
+        });
+        ctx.set_zoom_factor(if preferences.simple {
+            1.125
+        } else {
+            preferences.text_size.scale()
+        });
+        appearance::configure(
+            ctx,
+            AppearanceOptions {
+                high_contrast: preferences.high_contrast,
+                reduce_motion: preferences.reduce_motion,
+                simple: preferences.simple,
+            },
+        );
+    }
+
+    fn update(&mut self, ctx: &egui::Context) {
+        self.apply(ctx);
+        self.save_failed = self
+            .file
+            .as_deref()
+            .is_none_or(|file| write_preferences(file, &self.preferences).is_err());
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) {
+        if let Some(trigger) = self.restore_focus {
+            // The underlying widgets remain blocked until the dialog layer is gone.
+            if ctx.memory(|memory| memory.top_modal_layer().is_none()) {
+                ctx.memory_mut(|memory| memory.request_focus(trigger));
+                self.restore_focus = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+        let Some(trigger) = self.trigger else {
+            return;
+        };
+        let mut draft = self.preferences;
+        let opening = std::mem::take(&mut self.opening);
+        let p = Palette::current(ctx);
+        let max = ctx.content_rect().size();
+        let id = egui::Id::new("settings");
+        let width = (max.x - 76.0).clamp(180.0, 480.0);
+        let content_height = (max.y - 120.0).max(120.0);
+        let modal = egui::Modal::new(id)
+            .area(egui::Modal::default_area(id).default_size(egui::vec2(width + 40.0, content_height + 80.0)))
+            .backdrop_color(egui::Color32::from_black_alpha(115))
+            .frame(
+                egui::Frame::new().fill(p.high).corner_radius(32)
+                    .stroke(egui::Stroke::new(if draft.high_contrast { 2.0_f32 } else { 1.0_f32 }, p.divider))
+                    .inner_margin(egui::Margin::symmetric(20, 16)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.set_max_height(content_height + 64.0);
+                let close = ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 48.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(appearance::display("Setări", 20.0));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let response = ui.add_sized([48.0, 48.0],
+                                egui::Button::new(RichText::new("×").size(24.0).color(p.muted)).frame(false),
+                            ).on_hover_text("Închide");
+                            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Închide"));
+                            if opening { response.request_focus(); }
+                            response.clicked()
+                        }).inner
+                    },
+                ).inner;
+                ui.separator();
+                let mut body = egui::ScrollArea::vertical().max_height(content_height);
+                if opening { body = body.vertical_scroll_offset(0.0); }
+                body.show(ui, |ui| {
+                    ui.add_space(6.0);
+                    heading(ui, "Mărime text", p);
+                    choices(ui, &mut draft.text_size, [
+                        (TextSize::Small, "Mică (S)"), (TextSize::Medium, "Normală (M)"),
+                        (TextSize::Large, "Mare (L)"), (TextSize::ExtraLarge, "Foarte mare (XL)"),
+                    ], p);
+                    ui.add_space(12.0);
+                    heading(ui, "Temă", p);
+                    let mut dark = draft.dark.unwrap_or(ctx.theme() == egui::Theme::Dark);
+                    let current = dark;
+                    choices(ui, &mut dark, [(false, "Luminoasă"), (true, "Întunecată")], p);
+                    if dark != current {
+                        draft.dark = Some(dark);
+                    }
+                    ui.add_space(12.0);
+                    heading(ui, "Opțiuni accesibilitate", p);
+                    toggle(ui, &mut draft.simple, "Mod simplificat", "Mai puține detalii și butoane mai mari.", p);
+                    ui.separator();
+                    toggle(ui, &mut draft.high_contrast, "Contrast sporit", "Borduri accentuate și contrast ridicat", p);
+                    ui.separator();
+                    toggle(ui, &mut draft.reduce_motion, "Reducere animații", "Dezactivează animațiile și efectele de tranziție", p);
+                    ui.add_space(12.0);
+                    heading(ui, "Dispozitiv", p);
+                    ui.label(RichText::new("Această versiune păstrează sesiunea doar cât timp aplicația este deschisă.").color(p.muted));
+                    if self.save_failed {
+                        ui.label(RichText::new("Setările nu au putut fi salvate pe acest dispozitiv.").color(p.error));
+                    }
+                });
+                close
+            });
+        if modal.inner || modal.should_close() {
+            self.trigger = None;
+            self.restore_focus = Some(trigger);
+            ctx.request_repaint();
+        }
+        if draft != self.preferences {
+            self.preferences = draft;
+            self.update(ctx);
+        }
+    }
+}
+
+fn heading(ui: &mut egui::Ui, title: &str, p: Palette) {
+    ui.label(appearance::display(title.to_uppercase(), 14.0).color(p.primary));
+}
+
+fn choices<T: Copy + PartialEq, const N: usize>(
+    ui: &mut egui::Ui,
+    selection: &mut T,
+    choices: [(T, &str); N],
+    p: Palette,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let width = ((ui.available_width() - 6.0 * (N - 1) as f32) / N as f32).max(92.0);
+        for (value, label) in choices {
+            let active = value == *selection;
+            let (fill, text, radius) = if active {
+                (p.primary, p.on_primary, 16)
+            } else {
+                (p.highest, p.text, 24)
+            };
+            let response = ui.add(
+                appearance::pill(appearance::display(label, 14.0).color(text), fill, radius)
+                    .stroke(p.control_border())
+                    .min_size(egui::vec2(width, 48.0))
+                    .wrap(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, label)
+            });
+            if response.clicked() {
+                *selection = value;
+            }
+        }
+    });
+}
+
+fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: Palette) {
+    let mut label = egui::text::LayoutJob::default();
+    let format = |size, color| egui::TextFormat {
+        font_id: egui::FontId::proportional(size),
+        color,
+        ..Default::default()
+    };
+    label.append(
+        title,
+        0.0,
+        egui::TextFormat {
+            font_id: egui::FontId::new(15.0, egui::FontFamily::Name("display".into())),
+            color: p.text,
+            ..Default::default()
+        },
+    );
+    label.append("\n", 0.0, format(4.0, p.muted));
+    label.append(detail, 0.0, format(13.0, p.muted));
+    let height = if appearance::options(ui.ctx()).simple {
+        56.0
+    } else {
+        48.0
+    };
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = height;
+        ui.add(egui::Checkbox::new(checked, label));
+    });
+}
+
+fn preferences_path() -> Option<PathBuf> {
+    let home = || {
+        env::var_os("HOME")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+    };
+    let root = if cfg!(target_os = "windows") {
+        env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        home().map(|path| path.join("Library/Application Support"))
+    } else {
+        env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| home().map(|path| path.join(".config")))
+    }?;
+    root.is_absolute()
+        .then(|| root.join("open-sime-native").join("preferences.json"))
+}
+
+fn read_preferences(path: &Path) -> Preferences {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn write_preferences(path: &Path, preferences: &Preferences) -> io::Result<()> {
+    let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(directory)?;
+    let serialized = serde_json::to_vec(preferences).map_err(io::Error::other)?;
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
+    let write_result = file.write_all(&serialized);
+    drop(file);
+    if let Err(error) = write_result.and_then(|()| fs::rename(&temporary, path)) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preferences_round_trip_and_recover_from_corrupt_data() {
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = env::temp_dir()
+            .join(format!("sime-preferences-{}-{id}", std::process::id()))
+            .join("preferences.json");
+        assert!(read_preferences(&path) == Preferences::default());
+        let preferences = Preferences {
+            dark: Some(true),
+            text_size: TextSize::ExtraLarge,
+            high_contrast: true,
+            reduce_motion: true,
+            simple: true,
+        };
+        write_preferences(&path, &preferences).unwrap();
+        assert!(read_preferences(&path) == preferences);
+        write_preferences(
+            &path,
+            &Preferences {
+                simple: false,
+                ..preferences
+            },
+        )
+        .unwrap();
+        assert!(!read_preferences(&path).simple);
+        fs::write(&path, b"{").unwrap();
+        assert!(read_preferences(&path) == Preferences::default());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn accessibility_changes_both_theme_styles_without_writing_preferences() {
+        let ctx = egui::Context::default();
+        appearance::configure(
+            &ctx,
+            AppearanceOptions {
+                high_contrast: true,
+                reduce_motion: true,
+                simple: true,
+            },
+        );
+        for mode in [egui::Theme::Light, egui::Theme::Dark] {
+            ctx.set_theme(mode);
+            let p = Palette::current(&ctx);
+            assert_eq!(p.muted, p.text);
+            assert_eq!(p.control_border().width, 2.0);
+            let style = ctx.style();
+            assert_eq!(style.animation_time, 0.0);
+            assert_eq!(style.scroll_animation, egui::style::ScrollAnimation::none());
+            assert_eq!(style.spacing.interact_size.y, 48.0);
+        }
+    }
+}

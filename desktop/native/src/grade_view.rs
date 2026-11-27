@@ -234,7 +234,11 @@ fn grade_pills(ui: &mut egui::Ui, row: &SubjectRow<'_>, period: Period, p: Palet
 }
 
 pub fn badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
-    grade_badge(ui, mark, p, [24.0, 32.0], 15.0);
+    if appearance::options(ui.ctx()).simple {
+        grade_badge(ui, mark, p, [32.0, 40.0], 20.0);
+    } else {
+        grade_badge(ui, mark, p, [24.0, 32.0], 15.0);
+    }
 }
 
 pub fn large_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
@@ -262,7 +266,9 @@ fn grade_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, size: [f32; 2
         }
         Grade::Other => (p.highest, p.muted, 12),
     };
-    let outline = if mark.thesis {
+    let outline = if p.control_border() != Stroke::NONE {
+        p.control_border()
+    } else if mark.thesis {
         Stroke::new(2.0_f32, color(0x9a4521, 0xffb596))
     } else {
         Stroke::NONE
