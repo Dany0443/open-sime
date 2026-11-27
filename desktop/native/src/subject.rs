@@ -8,6 +8,7 @@ use crate::{
     timetable::{Lesson, LocalDate, Timetable},
 };
 
+#[derive(Clone)]
 pub struct RecordedMark {
     pub id: String,
     pub value: Grade,

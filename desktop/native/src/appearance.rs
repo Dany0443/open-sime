@@ -6,6 +6,7 @@ use eframe::egui::{self, Color32, Stroke};
 pub struct Palette {
     pub surface: Color32,
     pub low: Color32,
+    pub container: Color32,
     pub high: Color32,
     pub highest: Color32,
     pub input: Color32,
@@ -27,6 +28,7 @@ impl Palette {
         Self {
             surface: color(0xfbf8ff, 0x121318),
             low: color(0xf5f2fa, 0x1b1b21),
+            container: color(0xefedf4, 0x1f1f25),
             high: color(0xe9e7ef, 0x292a2f),
             highest: color(0xe3e1e9, 0x34343a),
             input: color(0xffffff, 0x0d0e13),

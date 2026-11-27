@@ -1,13 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appearance;
+mod grade_view;
 
 use appearance::Palette;
 use eframe::egui::{self, RichText};
 use open_sime_native::{
     View,
     app::{AccountState, App},
-    grades::{self, Estimate, Mark, Period},
+    grades::Period,
     portal::{
         Role,
         client::{PortalClient, PortalData, PortalQuery},
@@ -59,6 +60,8 @@ struct Desktop {
     parent: bool,
     password_visible: bool,
     settings: bool,
+    subject_details: Option<(String, String, egui::Id)>,
+    restore_subject_focus: Option<egui::Id>,
     section: Section,
     day: LocalDate,
     period: Period,
@@ -74,6 +77,8 @@ impl Desktop {
             parent: false,
             password_visible: false,
             settings: false,
+            subject_details: None,
+            restore_subject_focus: None,
             section: Section::Home,
             day: today(),
             period: Period::First,
@@ -653,7 +658,7 @@ impl Desktop {
             }
         }
         ui.separator();
-        egui::ScrollArea::vertical()
+        let selected = egui::ScrollArea::vertical()
             .id_salt((query, &student))
             .show(ui, |ui| {
                 if self.section == Section::Home {
@@ -678,10 +683,52 @@ impl Desktop {
                     }
                     View::Ready(data) => Some(data),
                 };
-                if let Some(data) = data {
-                    self.show_data(ui, data);
+                match data {
+                    Some(PortalData::Grades(book)) => grade_view::grades(ui, book),
+                    Some(data) => {
+                        self.show_data(ui, data);
+                        None
+                    }
+                    None => None,
                 }
-            });
+            })
+            .inner;
+        if let Some((label, trigger)) = selected {
+            self.subject_details = Some((student, label, trigger));
+        }
+    }
+
+    fn subject_sheet(&mut self, ctx: &egui::Context) {
+        let Some((student, label, trigger)) = &self.subject_details else {
+            return;
+        };
+        if self.agenda.account_state() != AccountState::SignedIn
+            || self.section != Section::Grades
+            || self.agenda.selected_student() != Some(student.as_str())
+        {
+            self.subject_details = None;
+            return;
+        }
+        let Some(PortalData::Grades(book)) = verified(self.agenda.data(&PortalQuery::Grades))
+        else {
+            self.subject_details = None;
+            return;
+        };
+        let overview = match verified(self.agenda.data(&PortalQuery::Overview)) {
+            Some(PortalData::Overview(data)) => Some(data.as_ref()),
+            _ => None,
+        };
+        let timetable = CalendarRange::school_week(today()).ok().and_then(|range| {
+            match verified(self.agenda.data(&PortalQuery::Timetable(range))) {
+                Some(PortalData::Timetable(data)) => Some(data),
+                _ => None,
+            }
+        });
+        if grade_view::details(ctx, student, label, book, overview, timetable) {
+            self.restore_subject_focus = Some(*trigger);
+            self.subject_details = None;
+            ctx.request_repaint();
+        }
     }
 
     fn home_timetable(&self, ui: &mut egui::Ui) {
@@ -762,75 +809,16 @@ impl Desktop {
                 }
             },
             PortalData::Timetable(data) => show_lessons(ui, data, self.day),
-            PortalData::Grades(book) => {
-                for (heading, period, result) in [
-                    ("Semestrul I", Period::First, &book.first),
-                    ("Semestrul II", Period::Second, &book.second),
-                ] {
-                    ui.heading(heading);
-                    if let Ok(subjects) = result {
-                        for subject in subjects {
-                            egui::CollapsingHeader::new(&subject.label)
-                                .id_salt(heading)
-                                .show(ui, |ui| {
-                                    let marks: Vec<_> = subject
-                                        .marks
-                                        .iter()
-                                        .map(|mark| Mark {
-                                            id: &mark.id,
-                                            subject: &subject.label,
-                                            grade: mark.value,
-                                            period: mark.period,
-                                            thesis: mark.thesis,
-                                        })
-                                        .collect();
-                                    let provisional = grades::estimate(
-                                        &subject.label,
-                                        subject.scale,
-                                        period,
-                                        &marks,
-                                    );
-                                    if let Some(Estimate::Numeric {
-                                        hundredths,
-                                        eligible,
-                                    }) = provisional
-                                    {
-                                        ui.label(format!(
-                                            "Media provizorie: {},{:02} · {} note eligibile",
-                                            hundredths / 100,
-                                            hundredths % 100,
-                                            eligible
-                                        ));
-                                    }
-                                    if let Some(teacher) = &subject.teacher {
-                                        ui.label(teacher);
-                                    }
-                                    for mark in &subject.marks {
-                                        ui.horizontal(|ui| {
-                                            ui.strong(&mark.label);
-                                            if let Some(date) = mark.date {
-                                                ui.label(date.to_string());
-                                            }
-                                            if mark.thesis {
-                                                ui.label("Teză");
-                                            }
-                                            if let Some(detail) = &mark.assessment {
-                                                ui.label(detail);
-                                            }
-                                        });
-                                    }
-                                    if subject.marks.is_empty() {
-                                        ui.label("Nu sunt note afișate pentru această disciplină.");
-                                    }
-                                });
-                        }
-                    } else {
-                        ui.label("Raportul pentru acest semestru este indisponibil.");
-                    }
-                    ui.add_space(16.0);
-                }
-            }
+            PortalData::Grades(_) => {}
         }
+    }
+}
+
+fn verified(view: View<'_, PortalData>) -> Option<&PortalData> {
+    match view {
+        View::Ready(data) => Some(data),
+        View::Loading { previous } | View::Unavailable { previous, .. } => previous,
+        View::Idle => None,
     }
 }
 
@@ -887,6 +875,15 @@ fn show_homework(ui: &mut egui::Ui, rows: Option<&[open_sime_native::subject::Ho
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.agenda.poll();
+        // Egui still blocks the underlying widgets on the sheet's closing frame.
+        if let Some(trigger) = self.restore_subject_focus {
+            if ctx.memory(|memory| memory.top_modal_layer().is_none()) {
+                ctx.memory_mut(|memory| memory.request_focus(trigger));
+                self.restore_subject_focus = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
         let signed_in = self.agenda.account_state() == AccountState::SignedIn;
         if signed_in {
             self.navigation(ctx);
@@ -909,6 +906,7 @@ impl eframe::App for Desktop {
                     self.login(ui);
                 }
             });
+        self.subject_sheet(ctx);
         self.settings(ctx);
     }
 }
