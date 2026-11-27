@@ -52,12 +52,15 @@ impl LoginTransport for Fake {
 }
 
 impl AgendaTransport for Fake {
-    type Query = ();
+    type Query = u8;
     type Data = String;
 
-    fn load(&mut self, page: &String, _: ()) -> Result<String, SessionError> {
+    fn load(&mut self, page: &String, query: u8) -> Result<String, SessionError> {
         self.entered.send(page.clone()).unwrap();
         self.release.recv().unwrap();
+        if query == 2 {
+            return Err(SessionError::Expired);
+        }
         Ok(page.clone())
     }
 }
@@ -76,7 +79,7 @@ fn setup() -> (Worker<Fake>, mpsc::Receiver<String>, mpsc::Sender<()>) {
     (worker, entered_rx, release_tx)
 }
 
-fn next_event(worker: &Worker<Fake>) -> Event<String> {
+fn next_event(worker: &Worker<Fake>) -> Event<u8, String> {
     let end = Instant::now() + Duration::from_secs(2);
     loop {
         if let Ok(event) = worker.try_event() {
@@ -102,10 +105,10 @@ fn delayed_reads_serialize_and_apply_only_to_the_current_selection() {
 
     let mut data = StudentData::default();
     data.select("a");
-    assert!(worker.load(data.begin().unwrap(), "a".into(), ()).is_ok());
+    assert!(worker.load(data.begin().unwrap(), "a".into(), 0).is_ok());
     assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "a");
     data.select("b");
-    assert!(worker.load(data.begin().unwrap(), "b".into(), ()).is_ok());
+    assert!(worker.load(data.begin().unwrap(), "b".into(), 0).is_ok());
     assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
 
     release.send(()).unwrap();
@@ -113,6 +116,7 @@ fn delayed_reads_serialize_and_apply_only_to_the_current_selection() {
         request,
         student,
         result,
+        ..
     } = next_event(&worker)
     else {
         panic!("expected load result");
@@ -124,6 +128,7 @@ fn delayed_reads_serialize_and_apply_only_to_the_current_selection() {
         request,
         student,
         result,
+        ..
     } = next_event(&worker)
     else {
         panic!("expected load result");
@@ -138,10 +143,10 @@ fn dropping_worker_on_logout_cancels_queued_reads() {
     assert!(matches!(next_event(&worker), Event::SignedIn { .. }));
     let mut data = StudentData::<String>::default();
     data.select("a");
-    assert!(worker.load(data.begin().unwrap(), "a".into(), ()).is_ok());
+    assert!(worker.load(data.begin().unwrap(), "a".into(), 0).is_ok());
     assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "a");
     data.select("b");
-    assert!(worker.load(data.begin().unwrap(), "b".into(), ()).is_ok());
+    assert!(worker.load(data.begin().unwrap(), "b".into(), 0).is_ok());
     drop(worker);
     data.clear_account();
     release.send(()).unwrap();
@@ -160,13 +165,13 @@ fn full_queue_returns_the_ticket_without_blocking_the_ui() {
     assert!(matches!(next_event(&worker), Event::SignedIn { .. }));
     let mut first = StudentData::<String>::default();
     first.select("a");
-    assert!(worker.load(first.begin().unwrap(), "a".into(), ()).is_ok());
+    assert!(worker.load(first.begin().unwrap(), "a".into(), 0).is_ok());
     assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "a");
-    assert!(worker.load(first.begin().unwrap(), "a".into(), ()).is_ok());
+    assert!(worker.load(first.begin().unwrap(), "a".into(), 0).is_ok());
 
     let mut current = StudentData::<String>::default();
     current.select("b");
-    let Err((ticket, error)) = worker.load(current.begin().unwrap(), "b".into(), ()) else {
+    let Err((ticket, error)) = worker.load(current.begin().unwrap(), "b".into(), 0) else {
         panic!("expected a full queue");
     };
     assert_eq!(error, LoadError::Busy);
@@ -181,4 +186,70 @@ fn full_queue_returns_the_ticket_without_blocking_the_ui() {
 
     drop(worker);
     release.send(()).unwrap();
+}
+
+#[test]
+fn application_drives_sign_in_refresh_and_logout() {
+    use open_sime_native::app::{AccountState, App};
+
+    let (entered_tx, entered) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel();
+    let (notified_tx, notified) = mpsc::channel();
+    let mut app = App::<Fake>::default();
+    app.sign_in(
+        move || {
+            Ok(Fake {
+                entered: entered_tx,
+                release,
+            })
+        },
+        Role::Parent,
+        "synthetic-user".into(),
+        "synthetic-password".into(),
+        move || {
+            let _ = notified_tx.send(());
+        },
+    )
+    .unwrap();
+    assert_eq!(app.account_state(), AccountState::SigningIn);
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+    assert_eq!(app.selected_student(), Some("a"));
+    assert_eq!(app.students(), ["a", "b"]);
+    assert!(!app.select_student("unknown"));
+    assert!(app.refresh(0));
+    assert!(matches!(app.data(&0), View::Loading { previous: None }));
+    assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "a");
+    assert!(app.select_student("b"));
+    assert!(app.refresh(0));
+    release_tx.send(()).unwrap();
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&0), View::Loading { previous: None }));
+    assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "b");
+    release_tx.send(()).unwrap();
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&0), View::Ready(value) if value == "b"));
+    assert!(app.refresh(1));
+    assert!(matches!(app.data(&0), View::Ready(value) if value == "b"));
+    assert!(matches!(app.data(&1), View::Loading { previous: None }));
+    assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "b");
+    release_tx.send(()).unwrap();
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&1), View::Ready(value) if value == "b"));
+
+    assert!(app.refresh(2));
+    assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "b");
+    release_tx.send(()).unwrap();
+    notified.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+    assert_eq!(app.account_state(), AccountState::SessionExpired);
+    assert!(matches!(app.data(&0), View::Idle));
+
+    app.logout();
+    assert_eq!(app.account_state(), AccountState::SignedOut);
+    assert!(matches!(app.data(&0), View::Idle));
+    assert!(app.students().is_empty());
 }

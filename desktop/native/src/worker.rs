@@ -19,14 +19,14 @@ use crate::{
 };
 
 pub trait AgendaTransport: LoginTransport {
-    type Query: Send + 'static;
+    type Query: Send + Clone + 'static;
     type Data: Send + 'static;
 
     /// Loads from the dashboard already checked by the current session.
     fn load(&mut self, page: &Self::Page, query: Self::Query) -> Result<Self::Data, SessionError>;
 }
 
-pub enum Event<T> {
+pub enum Event<Q, T> {
     SignedIn {
         initial_student: String,
         students: Vec<String>,
@@ -35,6 +35,7 @@ pub enum Event<T> {
     Loaded {
         request: Request,
         student: String,
+        query: Q,
         result: Result<T, LoadError>,
     },
 }
@@ -49,7 +50,7 @@ struct Load<Q> {
 /// skips queued requests. An in-flight HTTP call ends at its transport timeout.
 pub struct Worker<T: AgendaTransport> {
     loads: SyncSender<Load<T::Query>>,
-    events: Receiver<Event<T::Data>>,
+    events: Receiver<Event<T::Query, T::Data>>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -108,11 +109,12 @@ impl<T: AgendaTransport + 'static> Worker<T> {
                     }
                     let result = login
                         .session
-                        .read(&student, |portal, page| portal.load(page, query));
+                        .read(&student, |portal, page| portal.load(page, query.clone()));
                     let expired = matches!(result, Err(SessionError::Expired));
                     if !publish(Event::Loaded {
                         request,
                         student,
+                        query,
                         result: result.map_err(load_error),
                     }) || expired
                     {
@@ -146,7 +148,7 @@ impl<T: AgendaTransport + 'static> Worker<T> {
         }
     }
 
-    pub fn try_event(&self) -> Result<Event<T::Data>, TryRecvError> {
+    pub fn try_event(&self) -> Result<Event<T::Query, T::Data>, TryRecvError> {
         self.events.try_recv()
     }
 }
