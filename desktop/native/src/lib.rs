@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+pub mod grades;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LoadError {
     Network,
