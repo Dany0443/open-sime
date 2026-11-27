@@ -5,6 +5,7 @@ use std::sync::Arc;
 pub mod app;
 pub mod attendance;
 pub mod grades;
+pub mod overview;
 pub mod portal;
 pub mod subject;
 pub mod timetable;

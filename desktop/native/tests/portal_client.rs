@@ -376,3 +376,98 @@ fn an_inline_semester_survives_an_unrecognized_secondary_report() {
     ));
     assert!(expected.borrow().is_empty());
 }
+
+impl open_sime_native::portal::client::OverviewDocuments for Documents {
+    fn overview(
+        &self,
+        dashboard: &str,
+    ) -> Result<open_sime_native::portal::client::ParsedOverview, SessionError> {
+        use open_sime_native::{
+            grades::Period,
+            overview::{AttendanceReport, Overview, Profile},
+            portal::client::ParsedOverview,
+            subject::Homework,
+        };
+        let (id, class, homework) = match dashboard {
+            "a" => (
+                "ID_101",
+                "10A",
+                Some(vec![Homework {
+                    subject: "Matematica".into(),
+                    description: "Synthetic exercise".into(),
+                    due: None,
+                }]),
+            ),
+            "b" => ("ID_201", "7B", None),
+            _ => return Err(SessionError::IncompleteDashboard),
+        };
+        Ok(ParsedOverview {
+            raw_student: id.into(),
+            data: Overview {
+                profile: Profile {
+                    name: None,
+                    class_name: Some(class.into()),
+                    school_name: None,
+                    class_master: None,
+                },
+                current_period: Period::Unknown,
+                recent_grades: None,
+                homework,
+                attendance: AttendanceReport {
+                    first: None,
+                    second: None,
+                    rows: None,
+                },
+            },
+        })
+    }
+}
+
+#[test]
+fn overview_reads_the_selected_students_data_without_extra_requests() {
+    use open_sime_native::{
+        attendance::Coverage,
+        grades::Period,
+        portal::client::{PortalData, PortalQuery},
+        worker::AgendaTransport,
+    };
+    let expected = Rc::new(RefCell::new(VecDeque::from([
+        ("GET", PUBLIC, "public"),
+        ("GET", DIALOG, "form"),
+        ("POST", ACCEPT, "login accepted"),
+        ("GET", LANDING, "a"),
+        ("GET", SWITCH_B, "b"),
+    ])));
+    let portal = PortalClient::new(
+        Script {
+            expected: expected.clone(),
+        },
+        Documents {
+            action: "wwv_flow.accept",
+        },
+    );
+    let mut signed = sign_in(portal, Role::Parent, "synthetic-user", "test-password").unwrap();
+    let mut overview = |student: &str| {
+        let PortalData::Overview(data) = signed
+            .session
+            .read(student, |portal, page| {
+                portal.load(page, PortalQuery::Overview)
+            })
+            .unwrap()
+        else {
+            panic!("expected overview");
+        };
+        data
+    };
+    let first = overview("id_101");
+    assert_eq!(first.profile.class_name.as_deref(), Some("10A"));
+    assert_eq!(first.homework.unwrap()[0].description, "Synthetic exercise");
+    let second = overview("id_601");
+    assert_eq!(second.profile.class_name.as_deref(), Some("7B"));
+    assert!(second.homework.is_none());
+    assert_eq!(
+        second.attendance.for_period(Period::First).coverage(),
+        Coverage::Unavailable
+    );
+    assert!(expected.borrow().is_empty());
+}

@@ -4,6 +4,7 @@ use std::{collections::HashMap, time::Duration};
 
 use crate::{
     grades::Period,
+    overview::Overview,
     subject::Subject,
     timetable::{CalendarRange, Lesson, Timetable},
     worker::AgendaTransport,
@@ -104,6 +105,15 @@ pub trait GradeDocuments {
     fn report_rows(&self, body: &str, period: Period) -> Result<Vec<Subject>, SessionError>;
 }
 
+pub struct ParsedOverview {
+    pub raw_student: String,
+    pub data: Overview,
+}
+
+pub trait OverviewDocuments {
+    fn overview(&self, dashboard: &str) -> Result<ParsedOverview, SessionError>;
+}
+
 pub struct Gradebook {
     pub first: Result<Vec<Subject>, SessionError>,
     pub second: Result<Vec<Subject>, SessionError>,
@@ -111,11 +121,13 @@ pub struct Gradebook {
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
 pub enum PortalQuery {
+    Overview,
     Timetable(CalendarRange),
     Grades,
 }
 
 pub enum PortalData {
+    Overview(Box<Overview>),
     Timetable(Timetable),
     Grades(Gradebook),
 }
@@ -393,6 +405,20 @@ impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
     }
 }
 
+impl<H, D: OverviewDocuments> PortalClient<H, D> {
+    pub fn overview(&self, page: &StudentPage) -> Result<Overview, SessionError> {
+        let active = self.active.as_ref().ok_or(SessionError::Expired)?;
+        if active.current.as_deref() != Some(page.student.as_str()) {
+            return Err(SessionError::StudentMismatch);
+        }
+        let parsed = self.documents.overview(&page.response.body)?;
+        if parsed.raw_student != page.raw_student {
+            return Err(SessionError::StudentMismatch);
+        }
+        Ok(parsed.data)
+    }
+}
+
 fn keep_report<T>(
     report: Result<T, SessionError>,
 ) -> Result<Result<T, SessionError>, SessionError> {
@@ -407,14 +433,15 @@ fn keep_report<T>(
     }
 }
 
-impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments + GradeDocuments> AgendaTransport
-    for PortalClient<H, D>
+impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments + GradeDocuments + OverviewDocuments>
+    AgendaTransport for PortalClient<H, D>
 {
     type Query = PortalQuery;
     type Data = PortalData;
 
     fn load(&mut self, page: &StudentPage, query: PortalQuery) -> Result<PortalData, SessionError> {
         match query {
+            PortalQuery::Overview => self.overview(page).map(Box::new).map(PortalData::Overview),
             PortalQuery::Timetable(week) => self.timetable(page, week).map(PortalData::Timetable),
             PortalQuery::Grades => self.grades(page).map(PortalData::Grades),
         }
