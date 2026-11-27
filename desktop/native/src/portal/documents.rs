@@ -1,0 +1,523 @@
+//! Extracts portal data using selectors covered by the sanitized fixtures.
+
+use scraper::{ElementRef, Html, Selector};
+use serde::Deserialize;
+
+use crate::{
+    attendance::{Absence, ReportedTotals, Status},
+    grades::{Grade, Period, Scale, parse_token},
+    overview::{AttendanceReport, Overview, Profile, RecentGrade},
+    subject::{Homework, RecordedMark, Subject},
+    timetable::{Lesson, LocalDate},
+};
+
+use super::{
+    Role, SessionError,
+    client::{
+        AjaxFields, CalendarDocuments, GradeDocuments, NavigationLink, OverviewDocuments,
+        ParsedDashboard, ParsedOverview, PortalDocuments, ReportSource,
+    },
+    login::{LoginError, LoginFields, LoginForm, Student},
+};
+
+pub struct Documents;
+
+const INCOMPLETE: SessionError = SessionError::IncompleteDashboard;
+
+fn selector(value: &str) -> Selector {
+    Selector::parse(value).expect("fixed portal selector")
+}
+
+fn attr<'a>(doc: &'a Html, query: &str, name: &str) -> Option<&'a str> {
+    doc.select(&selector(query)).next()?.value().attr(name)
+}
+
+fn input<'a>(doc: &'a Html, id: &str) -> Option<&'a str> {
+    attr(doc, &format!("input#{id}"), "value")
+}
+
+fn text(node: ElementRef<'_>) -> String {
+    node.text().collect::<String>().trim().to_owned()
+}
+
+fn label(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+// Decode character escapes emitted by APEX in quoted navigation targets.
+fn unescape_apex(value: &str) -> Option<String> {
+    let mut chars = value.chars();
+    let mut result = String::with_capacity(value.len());
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            result.push(character);
+            continue;
+        }
+        let count = match chars.next()? {
+            'u' => 4,
+            'x' => 2,
+            _ => return None,
+        };
+        let mut code = 0;
+        for _ in 0..count {
+            code = code * 16 + chars.next()?.to_digit(16)?;
+        }
+        result.push(char::from_u32(code)?);
+    }
+    Some(result)
+}
+
+impl PortalDocuments for Documents {
+    fn dialog_link(&self, body: &str, role: Role) -> Result<String, LoginError> {
+        let role = match role {
+            Role::Parent => "1",
+            Role::Student => "2",
+        };
+        let doc = Html::parse_document(body);
+        let mut links = doc
+            .select(&selector("a[href]"))
+            .filter_map(|a| {
+                let raw = a.value().attr("href")?;
+                let target = raw
+                    .split_once("apex.navigation.dialog('")
+                    .or_else(|| raw.split_once("apex.theme42.dialog('"))?
+                    .1
+                    .split_once('\'')?
+                    .0;
+                let target = unescape_apex(target)?;
+                if !target.split_once('?')?.0.ends_with("/login_desktop") {
+                    return None;
+                }
+                let query = target.split_once('?')?.1;
+                query
+                    .split('&')
+                    .any(|part| part.strip_prefix("p101_user_type=") == Some(role))
+                    .then_some(target)
+            })
+            .collect::<Vec<_>>();
+        links.sort();
+        links.dedup();
+        if links.len() != 1 {
+            return Err(LoginError::UnexpectedResponse);
+        }
+        Ok(links.remove(0))
+    }
+
+    fn login_form(
+        &self,
+        body: &str,
+        role: Role,
+        username: &str,
+        password: &str,
+    ) -> Result<(String, LoginForm), LoginError> {
+        let doc = Html::parse_document(body);
+        let required = |id| input(&doc, id).ok_or(LoginError::UnexpectedResponse);
+        let checksum = |name| attr(&doc, &format!("input[data-for='{name}']"), "value");
+        let action =
+            attr(&doc, "form#wwvFlowForm", "action").ok_or(LoginError::UnexpectedResponse)?;
+        let fields = LoginFields {
+            flow: required("pFlowId")?,
+            step: required("pFlowStepId")?,
+            instance: required("pInstance")?,
+            submission: required("pPageSubmissionId")?,
+            salt: required("pSalt")?,
+            protected: required("pPageItemsProtected")?,
+            reload: input(&doc, "pReloadOnSubmit"),
+            role_checksum: checksum("P101_USER_TYPE"),
+            role_name_checksum: checksum("P101_USER_TYPE_NAME"),
+        };
+        Ok((action.to_owned(), fields.form(role, username, password)?))
+    }
+
+    fn redirect_field(&self, response: &str) -> Result<String, LoginError> {
+        #[derive(Deserialize)]
+        struct Redirect {
+            #[serde(rename = "redirectURL")]
+            url: String,
+        }
+        serde_json::from_str::<Redirect>(response)
+            .map(|redirect| redirect.url)
+            .map_err(|_| LoginError::UnexpectedResponse)
+    }
+
+    fn dashboard(&self, body: &str) -> Result<ParsedDashboard, SessionError> {
+        let doc = Html::parse_document(body);
+        let id = input(&doc, "P1_ELEVE_ID").and_then(label).ok_or({
+            if doc
+                .select(&selector("input#P101_PASSWORD"))
+                .next()
+                .is_some()
+            {
+                SessionError::Expired
+            } else {
+                INCOMPLETE
+            }
+        })?;
+        let mut current_navigation = None;
+        let mut navigation = Vec::new();
+        for li in doc.select(&selector("#t_TreeNav li")) {
+            let Some(link) = li.select(&selector("a[href]")).next() else {
+                continue;
+            };
+            let Some(href) = link.value().attr("href") else {
+                continue;
+            };
+            let Some((_, target)) = href.split_once(":P1_ELEVE_ID:") else {
+                continue;
+            };
+            let Some((student, checksum)) = target.split_once("&cs=") else {
+                continue;
+            };
+            if !student
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
+                || student.is_empty()
+                || checksum.is_empty()
+            {
+                continue;
+            }
+            if li.value().attr("data-current") == Some("true")
+                && current_navigation.replace(student.to_owned()).is_some()
+            {
+                return Err(INCOMPLETE);
+            }
+            navigation.push(NavigationLink {
+                student: Student {
+                    id: student.to_owned(),
+                    name: label(&text(link)),
+                },
+                href: href.to_owned(),
+            });
+        }
+        Ok(ParsedDashboard {
+            student: Student {
+                id,
+                name: input(&doc, "P1_ELEVE").and_then(label),
+            },
+            current_navigation,
+            navigation,
+        })
+    }
+}
+
+fn ajax_fields(doc: &Html, plugin: &str) -> Result<AjaxFields, SessionError> {
+    let required = |id| input(doc, id).map(str::to_owned).ok_or(INCOMPLETE);
+    Ok(AjaxFields {
+        raw_student: required("P1_ELEVE_ID")?,
+        checksum: attr(doc, "input[data-for='P1_ELEVE_ID']", "value")
+            .ok_or(INCOMPLETE)?
+            .to_owned(),
+        salt: required("pSalt")?,
+        protected: required("pPageItemsProtected")?,
+        flow: input(doc, "pFlowId").unwrap_or("104").to_owned(),
+        step: input(doc, "pFlowStepId").unwrap_or("1").to_owned(),
+        plugin: plugin.to_owned(),
+    })
+}
+
+fn script_value(doc: &Html, prefix: &str) -> Option<String> {
+    let scripts = selector("script");
+    let mut values = doc.select(&scripts).filter_map(|script| {
+        let raw = script.text().collect::<String>();
+        let (_, value) = raw.split_once(prefix)?;
+        let (value, _) = value.split_once('"')?;
+        (!value.trim().is_empty())
+            .then(|| unescape_apex(value))
+            .flatten()
+    });
+    let result = values.next()?;
+    values.next().is_none().then_some(result)
+}
+
+impl CalendarDocuments for Documents {
+    fn calendar_fields(&self, body: &str) -> Result<AjaxFields, SessionError> {
+        let doc = Html::parse_document(body);
+        let plugin = script_value(&doc, "\"ajaxIdentifier\":\"").ok_or(INCOMPLETE)?;
+        ajax_fields(&doc, &plugin)
+    }
+
+    fn calendar_rows(&self, body: &str) -> Result<Vec<Option<Lesson>>, SessionError> {
+        #[derive(Deserialize)]
+        struct Event {
+            start: String,
+            end: String,
+            title: String,
+        }
+        let events =
+            serde_json::from_str::<Vec<serde_json::Value>>(body).map_err(|_| INCOMPLETE)?;
+        Ok(events
+            .into_iter()
+            .map(|value| {
+                let event = serde_json::from_value::<Event>(value).ok()?;
+                let (day, start_minute) = local_timestamp(&event.start)?;
+                let (end_day, end_minute) = local_timestamp(&event.end)?;
+                if day != end_day {
+                    return None;
+                }
+                let doc = Html::parse_fragment(&event.title);
+                let field = |query| {
+                    doc.select(&selector(query))
+                        .next()
+                        .and_then(|node| label(&text(node)))
+                };
+                Some(Lesson {
+                    day,
+                    start_minute,
+                    end_minute,
+                    subject: field(".lesson-text-wrap")?,
+                    room: field(".lesson-room"),
+                    teacher: field(".lesson-teacher"),
+                })
+            })
+            .collect())
+    }
+}
+
+fn local_timestamp(value: &str) -> Option<(LocalDate, u16)> {
+    let (day, time) = value.split_once('T')?;
+    let [hour, minute, second] = time.split(':').collect::<Vec<_>>().try_into().ok()?;
+    let parse = |part: &str| {
+        (part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse::<u16>().ok())
+            .flatten()
+    };
+    let (hour, minute, second) = (parse(hour)?, parse(minute)?, parse(second)?);
+    (hour < 24 && minute < 60 && second == 0).then_some((day.parse().ok()?, hour * 60 + minute))
+}
+
+fn portal_date(value: &str) -> Option<LocalDate> {
+    if let Ok(date) = value.parse() {
+        return Some(date);
+    }
+    let [day, month, year] = value.split('.').collect::<Vec<_>>().try_into().ok()?;
+    format!("{year}-{month}-{day}").parse().ok()
+}
+
+fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> Vec<RecordedMark> {
+    let spans = cell.select(&selector("span")).collect::<Vec<_>>();
+    let tokens = if spans.is_empty() {
+        let raw = text(cell);
+        if raw.contains(", ") {
+            raw.split(", ")
+                .map(|part| (part.to_owned(), None, thesis))
+                .collect()
+        } else {
+            vec![(raw, None, thesis)]
+        }
+    } else {
+        spans
+            .into_iter()
+            .map(|span| {
+                (
+                    text(span),
+                    span.value().attr("title"),
+                    thesis || span.value().classes().any(|class| class == "nota-teza"),
+                )
+            })
+            .collect()
+    };
+    tokens
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, (raw, title, thesis))| {
+            let token = parse_token(&raw)?;
+            Some(RecordedMark {
+                id: (offset + index).to_string(),
+                value: token.value,
+                label: token.label.to_owned(),
+                date: title.and_then(portal_date),
+                period,
+                thesis,
+                assessment: title
+                    .filter(|title| portal_date(title).is_none())
+                    .and_then(label),
+            })
+        })
+        .collect()
+}
+
+fn report(scope: ElementRef<'_>, period: Period) -> Result<Vec<Subject>, SessionError> {
+    let mut subjects = Vec::new();
+    for row in scope.select(&selector("tr")) {
+        let cell = |header| {
+            row.select(&selector(&format!("td[headers='{header}']")))
+                .next()
+        };
+        let Some(subject) = cell("DISCIPLINA").and_then(|cell| label(&text(cell))) else {
+            continue;
+        };
+        let evaluations = cell("LISTA_EVALUATION").ok_or(INCOMPLETE)?;
+        let mut grades = marks(evaluations, period, false, 0);
+        if let Some(thesis) = cell("TEZA") {
+            grades.extend(marks(thesis, period, true, grades.len()));
+        }
+        let scale = if !grades.is_empty()
+            && grades
+                .iter()
+                .all(|mark| matches!(mark.value, Grade::Qualitative(_)))
+        {
+            Scale::Qualitative
+        } else {
+            Scale::Numeric
+        };
+        subjects.push(Subject {
+            label: subject,
+            teacher: cell("PROFESOR").and_then(|cell| label(&text(cell))),
+            scale,
+            marks: grades,
+        });
+    }
+    if subjects.is_empty() {
+        Err(INCOMPLETE)
+    } else {
+        Ok(subjects)
+    }
+}
+
+impl GradeDocuments for Documents {
+    fn report_source(&self, body: &str, period: Period) -> Result<ReportSource, SessionError> {
+        let number = match period {
+            Period::First => 1,
+            Period::Second => 2,
+            Period::Unknown => return Err(INCOMPLETE),
+        };
+        let doc = Html::parse_document(body);
+        if let Some(scope) = doc
+            .select(&selector(&format!("#SEMESTER_REG_{number}")))
+            .next()
+            && let Ok(rows) = report(scope, period)
+        {
+            return Ok(ReportSource::Inline(rows));
+        }
+        match script_value(&doc, &format!("apex.widget.report.init(\"sem{number}\",\"")) {
+            Some(plugin) => ajax_fields(&doc, &plugin).map(ReportSource::Ajax),
+            None => Ok(ReportSource::Unavailable),
+        }
+    }
+
+    fn report_rows(&self, body: &str, period: Period) -> Result<Vec<Subject>, SessionError> {
+        report(Html::parse_fragment(body).root_element(), period)
+    }
+}
+
+impl OverviewDocuments for Documents {
+    fn overview(&self, body: &str) -> Result<ParsedOverview, SessionError> {
+        let doc = Html::parse_document(body);
+        let field = |id| input(&doc, id).and_then(label);
+        let period =
+            match input(&doc, "P1_SEMESTER_ID").or_else(|| input(&doc, "P1_SEMESTER_NUMBER")) {
+                Some("1") => Period::First,
+                Some("2") => Period::Second,
+                _ => Period::Unknown,
+            };
+        let totals = |total, excused, unexcused| {
+            Some(ReportedTotals {
+                total: input(&doc, total)?.parse().ok()?,
+                excused: input(&doc, excused).and_then(|x| x.parse().ok()),
+                unexcused: input(&doc, unexcused).and_then(|x| x.parse().ok()),
+            })
+        };
+        Ok(ParsedOverview {
+            raw_student: field("P1_ELEVE_ID").ok_or(INCOMPLETE)?,
+            data: Overview {
+                profile: Profile {
+                    name: field("P1_ELEVE"),
+                    class_name: field("P1_CLASS_NAME"),
+                    school_name: field("P1_INSTITUTION_NAME"),
+                    class_master: field("P1_DIRIGINTE"),
+                },
+                current_period: period,
+                recent_grades: input(&doc, "P1_LAST_3_EVAL_LIST").and_then(recent),
+                homework: input(&doc, "P1_HOMEWORK").and_then(homework),
+                attendance: AttendanceReport {
+                    first: totals("P1_TOTAL_ABSENCES1", "P1_MOTIVATED", "P1_UNMOTIVATED"),
+                    second: totals("P1_TOTAL_ABSENCES2", "P1_MOTIVATED2", "P1_UNMOTIVATED2"),
+                    rows: input(&doc, "P1_JSON_ABSENCES").and_then(absences),
+                },
+            },
+        })
+    }
+}
+
+fn homework(raw: &str) -> Option<Vec<Homework>> {
+    let doc = Html::parse_fragment(raw);
+    let due = doc
+        .select(&selector("b"))
+        .next()
+        .and_then(|date| portal_date(&text(date)));
+    let rows = doc
+        .select(&selector("ul > li"))
+        .map(|row| {
+            let spans = selector("span");
+            let mut fields = row.select(&spans).map(text);
+            let subject = fields.next()?;
+            Some(Homework {
+                subject: label(subject.trim_end_matches(':'))?,
+                description: label(&fields.next()?)?,
+                due,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!rows.is_empty()).then_some(rows)
+}
+
+fn recent(raw: &str) -> Option<Vec<RecentGrade>> {
+    let doc = Html::parse_fragment(raw);
+    let rows = doc
+        .select(&selector("li"))
+        .enumerate()
+        .filter_map(|(index, row)| {
+            let field = |query| row.select(&selector(query)).next().map(text);
+            let subject = label(field(".eval-discipline")?.trim_end_matches(':'))?;
+            let value = field(".grade")?;
+            let token = parse_token(&value)?;
+            Some(RecentGrade {
+                subject,
+                mark: RecordedMark {
+                    id: index.to_string(),
+                    value: token.value,
+                    label: token.label.to_owned(),
+                    date: field(".eval-date").and_then(|date| portal_date(&date)),
+                    period: Period::Unknown,
+                    thesis: false,
+                    assessment: None,
+                },
+            })
+        })
+        .collect::<Vec<_>>();
+    (!rows.is_empty()).then_some(rows)
+}
+
+fn absences(raw: &str) -> Option<Vec<Absence>> {
+    #[derive(Deserialize)]
+    struct Row {
+        #[serde(rename = "lessonDate")]
+        date: String,
+        #[serde(rename = "lessonOrderId")]
+        order: u32,
+        discipliny: String,
+        #[serde(rename = "absenceName")]
+        status: String,
+    }
+    serde_json::from_str::<Vec<Row>>(raw)
+        .ok()?
+        .into_iter()
+        .map(|row| {
+            let date = portal_date(&row.date)?;
+            let subject = label(&row.discipliny)?;
+            let status = match row.status.as_str() {
+                "motivat" => Status::Excused,
+                "nemotivat" => Status::Unexcused,
+                _ => Status::Unknown,
+            };
+            Some(Absence {
+                id: format!("{date}:{}:{subject}", row.order),
+                subject,
+                date,
+                period: Period::Unknown,
+                status,
+            })
+        })
+        .collect()
+}

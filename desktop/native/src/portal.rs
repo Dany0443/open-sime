@@ -5,6 +5,8 @@ use std::collections::HashSet;
 pub mod apex;
 pub mod client;
 pub mod destination;
+pub mod documents;
+pub mod http;
 pub mod identity;
 pub mod login;
 

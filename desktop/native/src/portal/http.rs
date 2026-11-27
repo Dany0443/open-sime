@@ -1,0 +1,143 @@
+//! HTTPS transport for an individual portal session.
+
+use std::{io::Read, time::Duration};
+
+use reqwest::{
+    Method, StatusCode,
+    blocking::{Client, RequestBuilder},
+    header::{ACCEPT, LOCATION, ORIGIN, REFERER, RETRY_AFTER},
+    redirect::Policy,
+};
+
+use super::{
+    apex::AjaxRequest,
+    client::{HttpError, PortalHttp, Response},
+    destination::{ORIGIN as PORTAL_ORIGIN, PortalUrl},
+    login::{LoginError, LoginForm},
+};
+
+const MAX_BODY: u64 = 8 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 5;
+
+pub struct Https(Client);
+
+impl Https {
+    pub fn new() -> Result<Self, LoginError> {
+        Client::builder()
+            .https_only(true)
+            .cookie_store(true)
+            .redirect(Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(15))
+            .user_agent("Open SIME Desktop")
+            .build()
+            .map(Self)
+            .map_err(|_| LoginError::Unavailable)
+    }
+
+    fn xhr(&self, url: &PortalUrl, referer: &PortalUrl, accept: &str) -> RequestBuilder {
+        self.0
+            .post(url.as_str())
+            .header(ORIGIN, PORTAL_ORIGIN)
+            .header(REFERER, referer.as_str())
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header(ACCEPT, accept)
+    }
+
+    fn send(&self, request: RequestBuilder) -> Result<Response, HttpError> {
+        let mut request = request.build().map_err(|_| HttpError::Unexpected)?;
+        for hop in 0..=MAX_REDIRECTS {
+            let is_get = request.method() == Method::GET;
+            let response = self
+                .0
+                .execute(request)
+                .map_err(|_| HttpError::Unavailable)?;
+            let status = response.status();
+            if status.is_redirection() {
+                if !is_get || hop == MAX_REDIRECTS {
+                    return Err(HttpError::Unexpected);
+                }
+                let location = response
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .ok_or(HttpError::Unexpected)?;
+                let target = response
+                    .url()
+                    .join(location)
+                    .map_err(|_| HttpError::Unexpected)?;
+                let target =
+                    PortalUrl::parse(target.as_str()).map_err(|_| HttpError::Unexpected)?;
+                request = self
+                    .0
+                    .get(target.as_str())
+                    .build()
+                    .map_err(|_| HttpError::Unexpected)?;
+                continue;
+            }
+            if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::SERVICE_UNAVAILABLE
+            {
+                let seconds = response
+                    .headers()
+                    .get(RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .unwrap_or(60);
+                return Err(HttpError::RateLimited(Duration::from_secs(seconds.max(1))));
+            }
+            if status == StatusCode::UNAUTHORIZED {
+                return Err(HttpError::Expired);
+            }
+            if !status.is_success() {
+                return Err(HttpError::Unavailable);
+            }
+            let destination =
+                PortalUrl::parse(response.url().as_str()).map_err(|_| HttpError::Unexpected)?;
+            let mut bytes = Vec::new();
+            response
+                .take(MAX_BODY + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| HttpError::Unavailable)?;
+            if bytes.len() as u64 > MAX_BODY {
+                return Err(HttpError::Unexpected);
+            }
+            let body = String::from_utf8(bytes).map_err(|_| HttpError::Unexpected)?;
+            return Ok(Response { destination, body });
+        }
+        Err(HttpError::Unexpected)
+    }
+}
+
+impl PortalHttp for Https {
+    fn get(&mut self, url: &PortalUrl) -> Result<Response, HttpError> {
+        self.send(self.0.get(url.as_str()))
+    }
+
+    fn post_login(
+        &mut self,
+        url: &PortalUrl,
+        referer: &PortalUrl,
+        form: &LoginForm,
+    ) -> Result<Response, HttpError> {
+        self.send(
+            self.xhr(
+                url,
+                referer,
+                "application/json, text/javascript, */*; q=0.01",
+            )
+            .form(form.fields()),
+        )
+    }
+
+    fn post_ajax(
+        &mut self,
+        request: &AjaxRequest,
+        referer: &PortalUrl,
+    ) -> Result<Response, HttpError> {
+        self.send(
+            self.xhr(request.endpoint(), referer, "text/html, */*; q=0.01")
+                .form(request.form()),
+        )
+    }
+}

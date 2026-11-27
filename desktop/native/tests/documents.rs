@@ -1,0 +1,215 @@
+use open_sime_native::{
+    grades::{Grade, Period},
+    portal::{
+        Role,
+        client::{
+            CalendarDocuments, GradeDocuments, OverviewDocuments, PortalDocuments, ReportSource,
+        },
+        documents::Documents,
+        login::{LoginError, parse_redirect},
+    },
+};
+
+macro_rules! fixture {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../../android/app/src/test/resources/fixtures/portal/",
+            $name
+        ))
+    };
+}
+
+#[test]
+fn login_documents_match_the_sanitized_portal_flow() {
+    let docs = Documents;
+    let entry = fixture!("public_entry_parent_and_student.html");
+    assert!(
+        docs.dialog_link(entry, Role::Parent)
+            .unwrap()
+            .contains("p101_user_type=1&cs=")
+    );
+    assert!(
+        docs.dialog_link(entry, Role::Student)
+            .unwrap()
+            .contains("p101_user_type=2&cs=")
+    );
+    let (url, _) = docs
+        .login_form(
+            fixture!("login_dialog_valid.html"),
+            Role::Parent,
+            "synthetic",
+            "password",
+        )
+        .unwrap();
+    assert_eq!(url, "wwv_flow.accept");
+    assert!(
+        docs.login_form(
+            fixture!("login_dialog_incomplete_missing_salt.html"),
+            Role::Parent,
+            "synthetic",
+            "password"
+        )
+        .is_err()
+    );
+    let redirect = docs
+        .redirect_field(fixture!("login_response_success.json"))
+        .unwrap();
+    assert_eq!(parse_redirect(&redirect).unwrap().session(), "999999");
+    let redirect = docs
+        .redirect_field(fixture!("login_response_rejected.json"))
+        .unwrap();
+    assert!(matches!(
+        parse_redirect(&redirect),
+        Err(LoginError::Rejected)
+    ));
+}
+
+#[test]
+fn dashboard_parsing_preserves_student_ownership_and_missing_reports() {
+    let docs = Documents;
+    let first = fixture!("dashboard_student_a_sanitized.html");
+    let second = fixture!("dashboard_student_b_sanitized.html");
+    assert_eq!(
+        docs.dashboard(first).unwrap().current_navigation.as_deref(),
+        Some("ID_501")
+    );
+    assert_eq!(
+        docs.dashboard(second)
+            .unwrap()
+            .current_navigation
+            .as_deref(),
+        Some("ID_601")
+    );
+    assert_eq!(docs.calendar_fields(second).unwrap().raw_student, "ID_201");
+    let first = docs.overview(first).unwrap();
+    assert_eq!(first.data.profile.class_name.as_deref(), Some("10A"));
+    assert_eq!(
+        first.data.homework.unwrap()[0].description,
+        "Ex. 12 pag. 44"
+    );
+    assert_eq!(first.data.attendance.rows.unwrap().len(), 2);
+    assert!(
+        docs.overview(second)
+            .unwrap()
+            .data
+            .attendance
+            .rows
+            .is_none()
+    );
+}
+
+#[test]
+fn timetable_and_grade_fixtures_retain_details() {
+    let docs = Documents;
+    let calendar = docs
+        .calendar_rows(fixture!("calendar_events_week_sanitized.json"))
+        .unwrap();
+    assert_eq!(calendar.len(), 3);
+    assert!(calendar.iter().all(Option::is_some));
+    assert_eq!(calendar[0].as_ref().unwrap().room.as_deref(), Some("101"));
+    assert!(docs.calendar_rows("{}").is_err());
+    assert!(docs.calendar_rows("[{}]").unwrap()[0].is_none());
+    let marks = docs
+        .report_rows(
+            fixture!("report_sem1_marks_theses_qualifiers.html"),
+            Period::First,
+        )
+        .unwrap();
+    assert_eq!(marks.len(), 3);
+    assert!(marks[0].marks[2].thesis);
+    assert!(matches!(marks[1].marks[0].value, Grade::Qualitative(_)));
+    assert!(matches!(marks[2].marks[0].value, Grade::Other));
+    assert!(matches!(
+        docs.report_source(
+            fixture!("dashboard_student_a_sanitized.html"),
+            Period::First
+        )
+        .unwrap(),
+        ReportSource::Inline(_)
+    ));
+    assert!(matches!(
+        docs.report_source(
+            fixture!("dashboard_student_a_sanitized.html"),
+            Period::Second
+        )
+        .unwrap(),
+        ReportSource::Ajax(_)
+    ));
+}
+
+#[test]
+fn public_dialog_supports_the_current_portal_escape_format() {
+    let public = r#"<a href="javascript:apex.theme42.dialog('\u002Fords\u002Fr\u002Fagenda\u002Fmain\u002Flogin_desktop?p101_user_type=1\u0026cs=SANITIZED',{},this)">Părinte</a>"#;
+    assert_eq!(
+        Documents.dialog_link(public, Role::Parent).unwrap(),
+        "/ords/r/agenda/main/login_desktop?p101_user_type=1&cs=SANITIZED"
+    );
+}
+
+#[test]
+fn concrete_documents_drive_sign_in_and_timetable_through_a_scripted_http_session() {
+    use open_sime_native::portal::{
+        apex::AjaxRequest,
+        client::{HttpError, PortalClient, PortalHttp, Response},
+        destination::PortalUrl,
+        login::{LoginForm, sign_in},
+    };
+    use open_sime_native::timetable::CalendarRange;
+    use std::collections::VecDeque;
+
+    struct Script(VecDeque<&'static str>);
+    impl PortalHttp for Script {
+        fn get(&mut self, url: &PortalUrl) -> Result<Response, HttpError> {
+            assert!(url.as_str().starts_with("https://agenda.sime.md/ords/"));
+            Ok(Response {
+                destination: PortalUrl::parse(url.as_str()).unwrap(),
+                body: self.0.pop_front().unwrap().into(),
+            })
+        }
+        fn post_login(
+            &mut self,
+            url: &PortalUrl,
+            _: &PortalUrl,
+            form: &LoginForm,
+        ) -> Result<Response, HttpError> {
+            assert!(url.as_str().ends_with("/wwv_flow.accept"));
+            assert!(
+                form.fields()
+                    .iter()
+                    .any(|(key, value)| *key == "p_request" && value == "LOGIN")
+            );
+            self.get(url)
+        }
+        fn post_ajax(
+            &mut self,
+            request: &AjaxRequest,
+            _: &PortalUrl,
+        ) -> Result<Response, HttpError> {
+            assert_eq!(
+                request.field("p_request"),
+                Some("PLUGIN=AJAX_CAL_SANITIZED_1")
+            );
+            assert_eq!(request.field("x02"), Some("20261019000000"));
+            self.get(request.endpoint())
+        }
+    }
+    let http = Script(VecDeque::from([
+        fixture!("public_entry_parent_and_student.html"),
+        fixture!("login_dialog_valid.html"),
+        fixture!("login_response_success.json"),
+        fixture!("dashboard_student_a_sanitized.html"),
+        fixture!("calendar_events_week_sanitized.json"),
+    ]));
+    let client = PortalClient::new(http, Documents);
+    let mut signed = sign_in(client, Role::Parent, "synthetic-user", "synthetic-password").unwrap();
+    assert_eq!(signed.students.len(), 2);
+    let day = "2026-10-24".parse().unwrap();
+    let week = CalendarRange::school_week(day).unwrap();
+    let timetable = signed
+        .session
+        .read(&signed.initial_student, |portal, page| {
+            portal.timetable(page, week)
+        })
+        .unwrap();
+    assert_eq!(timetable.day(day).unwrap().len(), 3);
+}

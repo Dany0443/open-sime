@@ -149,6 +149,7 @@ struct ActivePortal {
     identities: StudentIdentity,
     links: HashMap<String, PortalUrl>,
     current: Option<String>,
+    landing_student: String,
     first_page: Option<StudentPage>,
 }
 
@@ -255,6 +256,7 @@ impl<H: PortalHttp, D: PortalDocuments> LoginTransport for PortalClient<H, D> {
             redirect,
             identities,
             links,
+            landing_student: current.clone(),
             current: Some(current),
             first_page: Some(first_page),
         });
@@ -284,14 +286,25 @@ impl<H: PortalHttp, D: PortalDocuments> PortalTransport for PortalClient<H, D> {
         let is_current = active.current.as_deref() == Some(&requested);
         let url = if is_current {
             active.redirect.endpoint()
+        } else if let Some(link) = active.links.get(&requested) {
+            link
+        } else if requested == active.landing_student && active.links.is_empty() {
+            // A single-student account can recover after a failed dashboard GET.
+            active.redirect.endpoint()
         } else {
-            active
-                .links
-                .get(&requested)
-                .ok_or(SessionError::UnauthorizedStudent)?
+            return Err(SessionError::UnauthorizedStudent);
         };
         active.current = None;
         let response = self.http.get(url).map_err(session_error)?;
+        let path = response
+            .destination
+            .as_str()
+            .split('?')
+            .next()
+            .unwrap_or_default();
+        if path.ends_with("/public") || path.ends_with("/login_desktop") {
+            return Err(SessionError::Expired);
+        }
         let parsed = self.documents.dashboard(&response.body)?;
         let owner = active.identities.verify(
             &requested,
