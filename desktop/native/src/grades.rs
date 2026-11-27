@@ -34,6 +34,7 @@ pub struct Mark<'a> {
     pub thesis: bool,
 }
 
+#[derive(Clone, Copy)]
 pub enum Scale {
     Numeric,
     Qualitative,

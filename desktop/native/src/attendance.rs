@@ -36,6 +36,8 @@ pub enum Coverage {
 }
 
 pub struct Attendance<'a> {
+    period: Period,
+    unassigned: bool,
     reported: Option<ReportedTotals>,
     records: Vec<&'a Absence>,
     coverage: Coverage,
@@ -100,10 +102,21 @@ impl<'a> Attendance<'a> {
         };
 
         Self {
+            period,
+            unassigned: rows
+                .is_some_and(|rows| rows.iter().any(|row| row.period == Period::Unknown)),
             reported,
             records,
             coverage,
         }
+    }
+
+    pub fn period(&self) -> Period {
+        self.period
+    }
+
+    pub fn has_unassigned_records(&self) -> bool {
+        self.unassigned
     }
 
     pub fn reported(&self) -> Option<ReportedTotals> {

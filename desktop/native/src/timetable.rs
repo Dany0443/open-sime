@@ -184,6 +184,10 @@ impl Timetable {
         Ok(Self { coverage, days })
     }
 
+    pub fn lessons(&self) -> impl Iterator<Item = &Lesson> {
+        self.days.values().flatten()
+    }
+
     /// `None` means no verified coverage, while an empty slice confirms no lessons.
     pub fn day(&self, date: LocalDate) -> Option<&[Lesson]> {
         if !self.coverage.contains(date) {
