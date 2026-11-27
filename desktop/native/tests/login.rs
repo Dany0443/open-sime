@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use open_sime_native::portal::{
     Dashboard, PortalTransport, Role, SessionError,
-    login::{Landing, LoginError, LoginTransport, sign_in},
+    login::{Landing, LoginError, LoginTransport, Student, sign_in},
 };
 
 struct SyntheticTransport {
@@ -55,8 +55,14 @@ impl LoginTransport for SyntheticTransport {
     fn landing(&mut self, _: ()) -> Result<Landing, LoginError> {
         self.step("landing")?;
         Ok(Landing {
-            student: self.owner.map(str::to_owned),
-            parent_links: vec!["student-b".to_owned()],
+            student: self.owner.map(|id| Student {
+                id: id.to_owned(),
+                name: None,
+            }),
+            parent_links: vec![Student {
+                id: "student-b".into(),
+                name: Some("Synthetic B".into()),
+            }],
         })
     }
 }
@@ -131,4 +137,22 @@ fn unverified_landing_and_blank_credentials_fail_closed() {
         Err(LoginError::InvalidCredentials)
     ));
     assert!(calls.borrow().is_empty());
+}
+
+#[test]
+fn student_login_does_not_expose_parent_navigation_entries() {
+    let (portal, _) = transport(None, Some("student-a"));
+    let mut signed = sign_in(
+        portal,
+        Role::Student,
+        "synthetic-user",
+        " synthetic-password ",
+    )
+    .unwrap();
+    assert_eq!(signed.students.len(), 1);
+    assert_eq!(signed.students[0].id, "student-a");
+    assert_eq!(
+        signed.session.read("student-b", |_, _| Ok(())),
+        Err(SessionError::UnauthorizedStudent)
+    );
 }

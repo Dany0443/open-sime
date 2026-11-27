@@ -1,6 +1,6 @@
 //! Login sequence shared by the native app and its test transport.
 
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use super::{PortalSession, PortalTransport, Role};
 
@@ -14,10 +14,15 @@ pub enum LoginError {
     Unavailable,
 }
 
+pub struct Student {
+    pub id: String,
+    pub name: Option<String>,
+}
+
 /// Ownership evidence parsed from the authenticated landing dashboard.
 pub struct Landing {
-    pub student: Option<String>,
-    pub parent_links: Vec<String>,
+    pub student: Option<Student>,
+    pub parent_links: Vec<Student>,
 }
 
 /// One transport instance owns the temporary cookie jar for the entire attempt.
@@ -42,6 +47,7 @@ pub trait LoginTransport: PortalTransport {
 
 pub struct SignedIn<T> {
     pub initial_student: String,
+    pub students: Vec<Student>,
     pub session: PortalSession<T>,
 }
 
@@ -66,18 +72,28 @@ pub fn sign_in<T: LoginTransport>(
     let form = transport.login_form(dialog)?;
     let redirect = transport.submit(form, role, username, password)?;
     let landing = transport.landing(redirect)?;
-    let initial_student = landing
+    let initial = landing
         .student
-        .filter(|student| !student.trim().is_empty())
+        .filter(|student| !student.id.trim().is_empty())
         .ok_or(LoginError::UnverifiedDashboard)?;
+    let initial_student = initial.id.clone();
+    let mut students = vec![initial];
+    if matches!(role, Role::Parent) {
+        let mut seen = HashSet::from([initial_student.clone()]);
+        students.extend(landing.parent_links.into_iter().filter_map(|student| {
+            // The authenticated landing entry wins over navigation aliases.
+            (!student.id.trim().is_empty() && seen.insert(student.id.clone())).then_some(student)
+        }));
+    }
     let session = PortalSession::new(
         transport,
         role,
         &initial_student,
-        landing.parent_links.iter().map(String::as_str),
+        students.iter().skip(1).map(|student| student.id.as_str()),
     );
     Ok(SignedIn {
         initial_student,
+        students,
         session,
     })
 }

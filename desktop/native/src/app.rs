@@ -4,7 +4,10 @@ use std::{collections::HashMap, hash::Hash, io, sync::mpsc::TryRecvError, time::
 
 use crate::{
     LoadError, StudentData, View,
-    portal::{Role, login::LoginError},
+    portal::{
+        Role,
+        login::{LoginError, Student},
+    },
     worker::{AgendaTransport, Cooldown, Event, Worker},
 };
 
@@ -21,7 +24,7 @@ pub struct App<T: AgendaTransport> {
     account: AccountState,
     cooldown: Cooldown,
     worker: Option<Worker<T>>,
-    students: Vec<String>,
+    students: Vec<Student>,
     selected: Option<String>,
     data: HashMap<T::Query, StudentData<T::Data>>,
 }
@@ -128,7 +131,7 @@ where
         self.account
     }
 
-    pub fn students(&self) -> &[String] {
+    pub fn students(&self) -> &[Student] {
         &self.students
     }
 
@@ -137,7 +140,7 @@ where
     }
 
     pub fn select_student(&mut self, student: &str) -> bool {
-        if !self.students.iter().any(|id| id == student) {
+        if !self.students.iter().any(|item| item.id == student) {
             return false;
         }
         if self.selected_student() != Some(student) {

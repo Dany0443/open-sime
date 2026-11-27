@@ -15,7 +15,7 @@ use crate::{
     LoadError, Request,
     portal::{
         Role, SessionError,
-        login::{LoginError, LoginTransport, sign_in},
+        login::{LoginError, LoginTransport, Student, sign_in},
     },
 };
 
@@ -30,7 +30,7 @@ pub trait AgendaTransport: LoginTransport {
 pub enum Event<Q, T> {
     SignedIn {
         initial_student: String,
-        students: Vec<String>,
+        students: Vec<Student>,
     },
     SignInFailed(LoginError),
     Loaded {
@@ -152,11 +152,9 @@ impl<T: AgendaTransport + 'static> Worker<T> {
                         return;
                     }
                 };
-                let mut students: Vec<_> = login.session.students().map(str::to_owned).collect();
-                students.sort_unstable();
                 if !publish(Event::SignedIn {
                     initial_student: login.initial_student,
-                    students,
+                    students: login.students,
                 }) {
                     return;
                 }

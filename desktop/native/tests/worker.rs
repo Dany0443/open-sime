@@ -8,7 +8,7 @@ use open_sime_native::{
     StudentData, View,
     portal::{
         Dashboard, PortalTransport, Role, SessionError,
-        login::{Landing, LoginError, LoginTransport},
+        login::{Landing, LoginError, LoginTransport, Student},
     },
     worker::{AgendaTransport, Event, Worker},
 };
@@ -45,8 +45,20 @@ impl LoginTransport for Fake {
     }
     fn landing(&mut self, _: ()) -> Result<Landing, LoginError> {
         Ok(Landing {
-            student: Some("a".into()),
-            parent_links: vec!["b".into()],
+            student: Some(Student {
+                id: "a".into(),
+                name: Some("Synthetic A".into()),
+            }),
+            parent_links: vec![
+                Student {
+                    id: "b".into(),
+                    name: Some("Synthetic B".into()),
+                },
+                Student {
+                    id: "a".into(),
+                    name: Some("Navigation alias".into()),
+                },
+            ],
         })
     }
 }
@@ -106,7 +118,11 @@ fn delayed_reads_serialize_and_apply_only_to_the_current_selection() {
         panic!("expected sign-in");
     };
     assert_eq!(initial_student, "a");
-    assert_eq!(students, ["a", "b"]);
+    assert_eq!(
+        students.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert_eq!(students[0].name.as_deref(), Some("Synthetic A"));
 
     let mut data = StudentData::default();
     data.select("a");
@@ -220,7 +236,14 @@ fn application_drives_sign_in_refresh_and_logout() {
     notified.recv_timeout(Duration::from_secs(2)).unwrap();
     app.poll();
     assert_eq!(app.selected_student(), Some("a"));
-    assert_eq!(app.students(), ["a", "b"]);
+    assert_eq!(
+        app.students()
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert_eq!(app.students()[1].name.as_deref(), Some("Synthetic B"));
     assert!(!app.select_student("unknown"));
     assert!(app.refresh(0));
     assert!(matches!(app.data(&0), View::Loading { previous: None }));
