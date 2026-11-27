@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 pub mod apex;
+pub mod identity;
 pub mod login;
 
 #[derive(Clone, Copy)]
