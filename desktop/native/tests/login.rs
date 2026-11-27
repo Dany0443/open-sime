@@ -156,3 +156,66 @@ fn student_login_does_not_expose_parent_navigation_entries() {
         Err(SessionError::UnauthorizedStudent)
     );
 }
+
+#[test]
+fn login_request_uses_verified_form_fields_and_preserves_password_bytes() {
+    use open_sime_native::portal::login::LoginFields;
+    // Values from the existing sanitized login dialog fixture.
+    let fields = LoginFields {
+        flow: "104",
+        step: "101",
+        instance: "999999",
+        submission: "111111",
+        salt: "222222",
+        protected: "PROT_CHECKSUM_SANITIZED",
+        reload: Some("S"),
+        role_checksum: Some("ITEM_CHECKSUM_SANITIZED"),
+        role_name_checksum: Some("ITEM_CHECKSUM_SANITIZED"),
+    };
+    let form = fields
+        .form(Role::Parent, "synthetic-user", " a\"b\\ț ")
+        .unwrap();
+    let field = |name| {
+        form.fields()
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.as_str())
+            .unwrap()
+    };
+    assert_eq!(field("p_flow_id"), "104");
+    assert_eq!(field("p_flow_step_id"), "101");
+    assert_eq!(field("p_instance"), "999999");
+    assert_eq!(field("p_page_submission_id"), "111111");
+    assert_eq!(field("p_request"), "LOGIN");
+    assert_eq!(field("p_reload_on_submit"), "S");
+    let payload = field("p_json");
+    assert!(payload.contains(r#"{"n":"P101_USER_TYPE","v":"1","ck":"ITEM_CHECKSUM_SANITIZED"}"#));
+    assert!(payload.contains(
+        r#"{"n":"P101_USER_TYPE_NAME","v":"Autentificare părinte","ck":"ITEM_CHECKSUM_SANITIZED"}"#
+    ));
+    assert!(payload.contains(r#"{"n":"P101_PASSWORD","v":" a\"b\\ț "}"#));
+
+    let student = LoginFields {
+        reload: None,
+        role_checksum: None,
+        ..fields
+    };
+    let form = student
+        .form(Role::Student, "synthetic-user", "synthetic-password")
+        .unwrap();
+    assert!(
+        form.fields()
+            .iter()
+            .any(|(name, value)| *name == "p_reload_on_submit" && value == "S")
+    );
+    assert!(form.fields().iter().any(|(name, value)| *name == "p_json"
+        && value.contains(r#"{"n":"P101_USER_TYPE","v":"2","ck":null}"#)));
+    assert!(matches!(
+        LoginFields {
+            salt: "",
+            ..student
+        }
+        .form(Role::Parent, "synthetic-user", "test"),
+        Err(LoginError::UnexpectedResponse)
+    ));
+}

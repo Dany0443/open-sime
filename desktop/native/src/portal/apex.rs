@@ -100,7 +100,7 @@ impl DashboardFields<'_> {
 }
 
 // The payload has a fixed structure. Only string values come from the portal.
-fn json_string(value: &str) -> String {
+pub(super) fn json_string(value: &str) -> String {
     let mut quoted = String::with_capacity(value.len() + 2);
     quoted.push('"');
     for character in value.chars() {
