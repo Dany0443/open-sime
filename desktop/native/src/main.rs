@@ -2,6 +2,7 @@
 
 mod appearance;
 mod grade_view;
+mod schedule_view;
 
 use appearance::Palette;
 use eframe::egui::{self, RichText};
@@ -606,23 +607,14 @@ impl Desktop {
         }
         self.agenda.select_student(&student);
         ui.separator();
+        let seconds = unix_seconds();
+        let now = school_clock(seconds);
+        if self.section == Section::Timetable {
+            schedule_view::picker(ui, &mut self.day, now.day);
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs(60 - seconds % 60));
+        }
         ui.horizontal_wrapped(|ui| {
-            if self.section == Section::Timetable {
-                if ui.button("Ziua anterioară").clicked()
-                    && let Some(day) = self.day.shift_days(-1)
-                {
-                    self.day = day;
-                }
-                ui.label(self.day.to_string());
-                if ui.button("Ziua următoare").clicked()
-                    && let Some(day) = self.day.shift_days(1)
-                {
-                    self.day = day;
-                }
-                if ui.button("Azi").clicked() {
-                    self.day = today();
-                }
-            }
             if self.section == Section::Attendance {
                 ui.selectable_value(&mut self.period, Period::First, "Semestrul I");
                 ui.selectable_value(&mut self.period, Period::Second, "Semestrul II");
@@ -659,10 +651,19 @@ impl Desktop {
         }
         ui.separator();
         let selected = egui::ScrollArea::vertical()
-            .id_salt((query, &student))
+            .id_salt((
+                self.section,
+                query,
+                &student,
+                (self.section == Section::Timetable).then_some(self.day),
+            ))
             .show(ui, |ui| {
                 if self.section == Section::Home {
                     self.home_timetable(ui);
+                }
+                if self.section == Section::Timetable {
+                    schedule_view::timetable(ui, self.agenda.data(&query), self.day, now);
+                    return None;
                 }
                 let data = match self.agenda.data(&query) {
                     View::Idle => {
@@ -808,8 +809,7 @@ impl Desktop {
                     show_homework(ui, data.homework.as_deref());
                 }
             },
-            PortalData::Timetable(data) => show_lessons(ui, data, self.day),
-            PortalData::Grades(_) => {}
+            PortalData::Timetable(_) | PortalData::Grades(_) => {}
         }
     }
 }
@@ -889,12 +889,17 @@ impl eframe::App for Desktop {
             self.navigation(ctx);
         }
         let p = Palette::current(ctx);
+        let inset = if ctx.content_rect().width() < 600.0 {
+            12
+        } else {
+            24
+        };
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(p.surface)
                     .inner_margin(if signed_in {
-                        egui::Margin::symmetric(24, 12)
+                        egui::Margin::symmetric(inset, 12)
                     } else {
                         egui::Margin::ZERO
                     }),
@@ -914,14 +919,17 @@ impl eframe::App for Desktop {
 // School dates use Europe/Chisinau rather than the machine's current timezone.
 // Modern Moldova uses the European summer-time change at 01:00 UTC.
 fn today() -> LocalDate {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    school_date(now)
+    school_clock(unix_seconds()).day
 }
 
-fn school_date(seconds: u64) -> LocalDate {
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn school_clock(seconds: u64) -> schedule_view::SchoolClock {
     let utc = unix_day(seconds / 86400);
     let year = utc[..4].parse::<u64>().unwrap_or(1970);
     let last_sunday = |month: u8| {
@@ -944,9 +952,11 @@ fn school_date(seconds: u64) -> LocalDate {
     let hour = (seconds % 86400) / 3600;
     let summer =
         (utc > start || (utc == start && hour >= 1)) && (utc < end || (utc == end && hour < 1));
-    unix_day((seconds + if summer { 10800 } else { 7200 }) / 86400)
-        .parse()
-        .expect("supported date")
+    let local = seconds + if summer { 10800 } else { 7200 };
+    schedule_view::SchoolClock {
+        day: unix_day(local / 86400).parse().expect("supported date"),
+        minute: ((local % 86400) / 60) as u16,
+    }
 }
 
 // Gregorian civil date from days since the Unix epoch.
@@ -983,4 +993,20 @@ fn main() -> eframe::Result {
             Ok(Box::new(Desktop::new()))
         }),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn school_clock_uses_chisinau_at_dst_and_local_midnight() {
+    // The local clock jumps from 02:59 to 04:00 at 01:00 UTC on 29 March 2026.
+    let before = school_clock(1_774_745_940);
+    let after = school_clock(1_774_746_000);
+    assert_eq!(before.day.to_string(), "2026-03-29");
+    assert_eq!(before.minute, 179);
+    assert_eq!(after.day, before.day);
+    assert_eq!(after.minute, 240);
+
+    let midnight = school_clock(1_774_818_000);
+    assert_eq!(midnight.day.to_string(), "2026-03-30");
+    assert_eq!(midnight.minute, 0);
 }

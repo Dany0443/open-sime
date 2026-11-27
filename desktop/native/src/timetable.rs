@@ -51,7 +51,7 @@ impl LocalDate {
         Some(self)
     }
 
-    fn days_since_monday(self) -> i8 {
+    pub fn days_since_monday(self) -> i8 {
         // 0001-01-01 was a Monday in the proleptic Gregorian calendar.
         let years = u32::from(self.year) - 1;
         let before_year = years * 365 + years / 4 - years / 100 + years / 400;
@@ -59,6 +59,10 @@ impl LocalDate {
             .map(|month| u32::from(month_length(self.year, month)))
             .sum();
         ((before_year + before_month + u32::from(self.day) - 1) % 7) as i8
+    }
+
+    pub fn month_and_day(self) -> (u8, u8) {
+        (self.month, self.day)
     }
 
     pub(crate) fn compact(self) -> String {
