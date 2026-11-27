@@ -1,0 +1,134 @@
+use std::{cell::RefCell, rc::Rc};
+
+use open_sime_native::portal::{
+    Dashboard, PortalTransport, Role, SessionError,
+    login::{Landing, LoginError, LoginTransport, sign_in},
+};
+
+struct SyntheticTransport {
+    calls: Rc<RefCell<Vec<&'static str>>>,
+    fail: Option<&'static str>,
+    owner: Option<&'static str>,
+}
+
+impl SyntheticTransport {
+    fn step(&self, name: &'static str) -> Result<(), LoginError> {
+        self.calls.borrow_mut().push(name);
+        if self.fail == Some(name) {
+            return Err(LoginError::Rejected);
+        }
+        Ok(())
+    }
+}
+
+impl PortalTransport for SyntheticTransport {
+    type Page = ();
+
+    fn dashboard(&mut self, student: &str) -> Result<Dashboard<Self::Page>, SessionError> {
+        self.calls.borrow_mut().push("student dashboard");
+        Ok(Dashboard {
+            student: Some(student.to_owned()),
+            page: (),
+        })
+    }
+}
+
+impl LoginTransport for SyntheticTransport {
+    type Dialog = ();
+    type Form = ();
+    type Redirect = ();
+
+    fn public_entry(&mut self, _: Role) -> Result<(), LoginError> {
+        self.step("public entry")
+    }
+
+    fn login_form(&mut self, _: ()) -> Result<(), LoginError> {
+        self.step("login form")
+    }
+
+    fn submit(&mut self, _: (), _: Role, username: &str, password: &str) -> Result<(), LoginError> {
+        assert_eq!(username, "synthetic-user");
+        assert_eq!(password, " synthetic-password ");
+        self.step("submit")
+    }
+
+    fn landing(&mut self, _: ()) -> Result<Landing, LoginError> {
+        self.step("landing")?;
+        Ok(Landing {
+            student: self.owner.map(str::to_owned),
+            parent_links: vec!["student-b".to_owned()],
+        })
+    }
+}
+
+fn transport(
+    fail: Option<&'static str>,
+    owner: Option<&'static str>,
+) -> (SyntheticTransport, Rc<RefCell<Vec<&'static str>>>) {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    (
+        SyntheticTransport {
+            calls: calls.clone(),
+            fail,
+            owner,
+        },
+        calls,
+    )
+}
+
+#[test]
+fn verified_parent_login_enables_only_the_returned_students() {
+    let (transport, calls) = transport(None, Some("student-a"));
+    let mut result = sign_in(
+        transport,
+        Role::Parent,
+        " synthetic-user ",
+        " synthetic-password ",
+    )
+    .unwrap();
+    assert_eq!(result.initial_student, "student-a");
+    assert_eq!(
+        &*calls.borrow(),
+        &["public entry", "login form", "submit", "landing"]
+    );
+    assert!(result.session.read("student-b", |_, _| Ok(())).is_ok());
+    assert_eq!(
+        result.session.read("student-c", |_, _| Ok(())),
+        Err(SessionError::UnauthorizedStudent)
+    );
+}
+
+#[test]
+fn rejected_credentials_do_not_fetch_a_landing_page_or_retry() {
+    let (transport, calls) = transport(Some("submit"), None);
+    assert!(matches!(
+        sign_in(
+            transport,
+            Role::Parent,
+            "synthetic-user",
+            " synthetic-password "
+        ),
+        Err(LoginError::Rejected)
+    ));
+    assert_eq!(&*calls.borrow(), &["public entry", "login form", "submit"]);
+}
+
+#[test]
+fn unverified_landing_and_blank_credentials_fail_closed() {
+    let (portal, _) = transport(None, None);
+    assert!(matches!(
+        sign_in(
+            portal,
+            Role::Parent,
+            "synthetic-user",
+            " synthetic-password "
+        ),
+        Err(LoginError::UnverifiedDashboard)
+    ));
+    let (portal, calls) = transport(None, Some("student-a"));
+    assert!(matches!(
+        sign_in(portal, Role::Parent, "   ", "password"),
+        Err(LoginError::InvalidCredentials)
+    ));
+    assert!(calls.borrow().is_empty());
+}
