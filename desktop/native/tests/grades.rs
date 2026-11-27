@@ -90,3 +90,98 @@ fn qualifier_estimates_round_midpoints_up_and_reject_mixed_scales() {
         None
     );
 }
+
+#[test]
+fn semester_average_requires_verified_rules_and_complete_numeric_marks() {
+    use open_sime_native::grades::{VerifiedRules, semester_average};
+    let subject = "Synthetic mathematics";
+    let marks = [
+        mark("a", Grade::Numeric(701), Period::First, false),
+        mark("b", Grade::Numeric(800), Period::First, false),
+    ];
+    assert_eq!(semester_average(subject, Period::First, &marks, None), None);
+    let rules = Some(VerifiedRules::Regular);
+    assert_eq!(
+        semester_average(subject, Period::First, &marks, rules),
+        Some(750)
+    );
+    assert_eq!(
+        semester_average(subject, Period::First, &marks[..1], rules),
+        None
+    );
+    let duplicate = [marks[0], marks[0]];
+    assert_eq!(
+        semester_average(subject, Period::First, &duplicate, rules),
+        None
+    );
+}
+
+#[test]
+fn lyceum_thesis_is_weighted_only_when_passing_and_present_exactly_once() {
+    use open_sime_native::grades::{VerifiedRules, semester_average};
+    let rules = Some(VerifiedRules::LyceumThesis);
+    let subject = "Synthetic mathematics";
+    let regular = [
+        mark("a", Grade::Numeric(701), Period::First, false),
+        mark("b", Grade::Numeric(800), Period::First, false),
+    ];
+    let thesis = mark("c", Grade::Numeric(900), Period::First, true);
+    assert_eq!(
+        semester_average(subject, Period::First, &regular, rules),
+        None
+    );
+    assert_eq!(
+        semester_average(
+            subject,
+            Period::First,
+            &[regular[0], regular[1], thesis],
+            rules
+        ),
+        Some(825)
+    );
+    for extra in [
+        Mark { id: "d", ..thesis },
+        mark("d", Grade::Numeric(800), Period::Unknown, false),
+    ] {
+        assert_eq!(
+            semester_average(
+                subject,
+                Period::First,
+                &[regular[0], regular[1], thesis, extra],
+                rules
+            ),
+            None
+        );
+    }
+    assert_eq!(
+        semester_average(
+            subject,
+            Period::First,
+            &[
+                regular[0],
+                regular[1],
+                Mark {
+                    grade: Grade::Numeric(499),
+                    ..thesis
+                }
+            ],
+            rules
+        ),
+        None
+    );
+}
+
+#[test]
+fn annual_average_requires_two_verified_semesters() {
+    use open_sime_native::grades::{VerifiedRules, annual_average};
+    let subject = "Synthetic mathematics";
+    let marks = [
+        mark("a", Grade::Numeric(701), Period::First, false),
+        mark("b", Grade::Numeric(800), Period::First, false),
+        mark("c", Grade::Numeric(900), Period::Second, false),
+        mark("d", Grade::Numeric(901), Period::Second, false),
+    ];
+    let rules = Some(VerifiedRules::Regular);
+    assert_eq!(annual_average(subject, &marks, rules, None), None);
+    assert_eq!(annual_average(subject, &marks, rules, rules), Some(825));
+}

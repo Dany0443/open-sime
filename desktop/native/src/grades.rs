@@ -1,4 +1,4 @@
-//! Provisional academic estimates from verified mark records.
+//! Academic estimates from student-scoped mark records.
 
 use std::collections::HashSet;
 
@@ -93,4 +93,75 @@ pub fn estimate(
             Some(Estimate::Qualitative(qualifier))
         }
     }
+}
+
+/// Set only when the subject's semester coverage, marking scale, assessment
+/// classifications and applicable grading rules were all verified.
+#[derive(Clone, Copy)]
+pub enum VerifiedRules {
+    Regular,
+    LyceumThesis,
+}
+
+/// A local estimate in hundredths. An absent or ambiguous report cannot
+/// supply the evidence needed for this calculation.
+pub fn semester_average(
+    subject: &str,
+    period: Period,
+    marks: &[Mark<'_>],
+    rules: Option<VerifiedRules>,
+) -> Option<u16> {
+    let rules = rules?;
+    if period == Period::Unknown || subject.trim().is_empty() {
+        return None;
+    }
+    let mut ids = HashSet::new();
+    let mut regular_sum = 0;
+    let mut regular_count = 0;
+    let mut thesis = None;
+    for mark in marks {
+        if mark.period == Period::Unknown || mark.subject != subject {
+            return None;
+        }
+        if mark.period != period {
+            continue;
+        }
+        let Grade::Numeric(score @ 100..=1000) = mark.grade else {
+            return None;
+        };
+        if mark.id.trim().is_empty() || !ids.insert(mark.id) {
+            return None;
+        }
+        if mark.thesis {
+            if thesis.replace(score).is_some() {
+                return None;
+            }
+        } else {
+            regular_sum += usize::from(score);
+            regular_count += 1;
+        }
+    }
+    if regular_count < 2 {
+        return None;
+    }
+    let regular = (regular_sum / regular_count) as u16;
+    match (rules, thesis) {
+        (VerifiedRules::Regular, None) => Some(regular),
+        (VerifiedRules::LyceumThesis, Some(thesis)) if regular >= 500 && thesis >= 500 => {
+            Some((regular + thesis) / 2)
+        }
+        _ => None,
+    }
+}
+
+/// Requires verified estimates for both semesters.
+pub fn annual_average(
+    subject: &str,
+    marks: &[Mark<'_>],
+    first: Option<VerifiedRules>,
+    second: Option<VerifiedRules>,
+) -> Option<u16> {
+    let first = semester_average(subject, Period::First, marks, first)?;
+    let second = semester_average(subject, Period::Second, marks, second)?;
+    Some((first + second) / 2)
 }
