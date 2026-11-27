@@ -98,6 +98,10 @@ impl<T: PortalTransport> PortalSession<T> {
         result
     }
 
+    pub fn students(&self) -> impl Iterator<Item = &str> {
+        self.authorized.iter().map(String::as_str)
+    }
+
     pub fn into_transport(self) -> T {
         self.transport
     }

@@ -6,9 +6,11 @@ pub mod attendance;
 pub mod grades;
 pub mod portal;
 pub mod timetable;
+pub mod worker;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LoadError {
+    Busy,
     Network,
     Incomplete,
     SessionExpired,
