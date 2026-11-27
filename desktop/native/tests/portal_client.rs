@@ -1,10 +1,9 @@
 use open_sime_native::{
     portal::{
         apex::AjaxRequest,
-        client::{CalendarDocuments, CalendarFields},
+        client::{AjaxFields, CalendarDocuments},
     },
     timetable::{CalendarRange, Lesson},
-    worker::AgendaTransport,
 };
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
@@ -72,6 +71,15 @@ impl PortalHttp for Script {
         referer: &PortalUrl,
     ) -> Result<Response, HttpError> {
         let payload = request.field("p_json").unwrap();
+        if request.field("x01").is_none() {
+            assert!(referer.as_str().ends_with(LANDING));
+            assert_eq!(
+                request.field("p_request"),
+                Some("PLUGIN=SYNTHETIC_REPORT_2")
+            );
+            assert!(payload.contains(r#""v":"ID_101","ck":"synthetic-checksum-a""#));
+            return self.respond("POST", request.endpoint());
+        }
         assert_eq!(request.field("x01"), Some("GET"));
         assert_eq!(request.field("x02"), Some("20261123000000"));
         assert_eq!(request.field("x03"), Some("20261129235959"));
@@ -215,13 +223,13 @@ fn untrusted_form_action_cannot_receive_a_credential_submission() {
 }
 
 impl CalendarDocuments for Documents {
-    fn calendar_fields(&self, dashboard: &str) -> Result<CalendarFields, SessionError> {
+    fn calendar_fields(&self, dashboard: &str) -> Result<AjaxFields, SessionError> {
         let (student, key, plugin) = match dashboard {
             "a" => ("ID_101", "synthetic-checksum-a", "SYNTHETIC_CALENDAR_A"),
             "b" => ("ID_201", "synthetic-checksum-b", "SYNTHETIC_CALENDAR_B"),
             _ => return Err(SessionError::IncompleteDashboard),
         };
-        Ok(CalendarFields {
+        Ok(AjaxFields {
             raw_student: student.into(),
             checksum: key.into(),
             salt: "synthetic-salt".into(),
@@ -274,13 +282,96 @@ fn calendar_reads_use_verified_dashboard_fields_and_reject_partial_results() {
     let week = CalendarRange::school_week(date).unwrap();
     let first = signed
         .session
-        .read("id_101", |portal, page| portal.load(page, week))
+        .read("id_101", |portal, page| portal.timetable(page, week))
         .unwrap();
     assert_eq!(first.day(date).unwrap()[0].subject, "Synthetic mathematics");
     assert!(matches!(
         signed
             .session
-            .read("id_601", |portal, page| portal.load(page, week)),
+            .read("id_601", |portal, page| portal.timetable(page, week)),
+        Err(SessionError::IncompleteDashboard)
+    ));
+    assert!(expected.borrow().is_empty());
+}
+
+impl open_sime_native::portal::client::GradeDocuments for Documents {
+    fn report_source(
+        &self,
+        dashboard: &str,
+        period: open_sime_native::grades::Period,
+    ) -> Result<open_sime_native::portal::client::ReportSource, SessionError> {
+        use open_sime_native::{
+            grades::{Period, Scale},
+            portal::client::ReportSource,
+            subject::Subject,
+        };
+        Ok(match (dashboard, period) {
+            ("a", Period::First) => ReportSource::Inline(vec![Subject {
+                label: "Synthetic mathematics".into(),
+                teacher: None,
+                scale: Scale::Numeric,
+                marks: vec![],
+            }]),
+            ("a", Period::Second) => {
+                let mut fields = self.calendar_fields(dashboard)?;
+                fields.plugin = "SYNTHETIC_REPORT_2".into();
+                ReportSource::Ajax(fields)
+            }
+            _ => ReportSource::Unavailable,
+        })
+    }
+
+    fn report_rows(
+        &self,
+        body: &str,
+        _: open_sime_native::grades::Period,
+    ) -> Result<Vec<open_sime_native::subject::Subject>, SessionError> {
+        assert_eq!(body, "unexpected report");
+        Err(SessionError::IncompleteDashboard)
+    }
+}
+
+#[test]
+fn an_inline_semester_survives_an_unrecognized_secondary_report() {
+    use open_sime_native::{
+        portal::client::{PortalData, PortalQuery},
+        worker::AgendaTransport,
+    };
+    const AJAX: &str = "/ords/wwv_flow.ajax?p_context=main/main-page/999999";
+    let expected = Rc::new(RefCell::new(VecDeque::from([
+        ("GET", PUBLIC, "public"),
+        ("GET", DIALOG, "form"),
+        ("POST", ACCEPT, "login accepted"),
+        ("GET", LANDING, "a"),
+        ("POST", AJAX, "unexpected report"),
+        ("GET", SWITCH_B, "b"),
+    ])));
+    let portal = PortalClient::new(
+        Script {
+            expected: expected.clone(),
+        },
+        Documents {
+            action: "wwv_flow.accept",
+        },
+    );
+    let mut signed = sign_in(portal, Role::Parent, "synthetic-user", "test-password").unwrap();
+    let PortalData::Grades(grades) = signed
+        .session
+        .read("id_101", |portal, page| {
+            portal.load(page, PortalQuery::Grades)
+        })
+        .unwrap()
+    else {
+        panic!("expected a gradebook");
+    };
+    assert_eq!(grades.first.unwrap()[0].label, "Synthetic mathematics");
+    assert!(matches!(
+        grades.second,
+        Err(SessionError::IncompleteDashboard)
+    ));
+    assert!(matches!(
+        signed.session.read("id_601", |portal, page| portal
+            .load(page, PortalQuery::Grades)),
         Err(SessionError::IncompleteDashboard)
     ));
     assert!(expected.borrow().is_empty());

@@ -3,6 +3,8 @@
 use std::{collections::HashMap, time::Duration};
 
 use crate::{
+    grades::Period,
+    subject::Subject,
     timetable::{CalendarRange, Lesson, Timetable},
     worker::AgendaTransport,
 };
@@ -72,8 +74,8 @@ pub trait PortalDocuments {
     fn dashboard(&self, body: &str) -> Result<ParsedDashboard, SessionError>;
 }
 
-/// Calendar evidence parsed from the checked student dashboard.
-pub struct CalendarFields {
+/// APEX request evidence parsed from the checked student dashboard.
+pub struct AjaxFields {
     pub raw_student: String,
     pub checksum: String,
     pub salt: String,
@@ -84,11 +86,38 @@ pub struct CalendarFields {
 }
 
 pub trait CalendarDocuments {
-    fn calendar_fields(&self, dashboard: &str) -> Result<CalendarFields, SessionError>;
+    fn calendar_fields(&self, dashboard: &str) -> Result<AjaxFields, SessionError>;
 
     /// A recognized response array can be empty. Invalid rows stay present
     /// as `None` so a discarded row can never imply a verified empty day.
     fn calendar_rows(&self, body: &str) -> Result<Vec<Option<Lesson>>, SessionError>;
+}
+
+pub enum ReportSource {
+    Inline(Vec<Subject>),
+    Ajax(AjaxFields),
+    Unavailable,
+}
+
+pub trait GradeDocuments {
+    fn report_source(&self, dashboard: &str, period: Period) -> Result<ReportSource, SessionError>;
+    fn report_rows(&self, body: &str, period: Period) -> Result<Vec<Subject>, SessionError>;
+}
+
+pub struct Gradebook {
+    pub first: Result<Vec<Subject>, SessionError>,
+    pub second: Result<Vec<Subject>, SessionError>,
+}
+
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+pub enum PortalQuery {
+    Timetable(CalendarRange),
+    Grades,
+}
+
+pub enum PortalData {
+    Timetable(Timetable),
+    Grades(Gradebook),
 }
 
 pub struct StudentPage {
@@ -270,20 +299,17 @@ impl<H: PortalHttp, D: PortalDocuments> PortalTransport for PortalClient<H, D> {
     }
 }
 
-impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments> AgendaTransport for PortalClient<H, D> {
-    type Query = CalendarRange;
-    type Data = Timetable;
-
-    fn load(&mut self, page: &StudentPage, week: CalendarRange) -> Result<Timetable, SessionError> {
-        if CalendarRange::school_week(week.bounds().0) != Ok(week) {
-            return Err(SessionError::IncompleteDashboard);
-        }
+impl<H: PortalHttp, D> PortalClient<H, D> {
+    fn ajax(
+        &mut self,
+        page: &StudentPage,
+        fields: &AjaxFields,
+        kind: AjaxKind,
+    ) -> Result<Response, SessionError> {
         let active = self.active.as_ref().ok_or(SessionError::Expired)?;
-        if active.current.as_deref() != Some(page.student.as_str()) {
-            return Err(SessionError::StudentMismatch);
-        }
-        let fields = self.documents.calendar_fields(&page.response.body)?;
-        if fields.raw_student != page.raw_student {
+        if active.current.as_deref() != Some(page.student.as_str())
+            || fields.raw_student != page.raw_student
+        {
             return Err(SessionError::StudentMismatch);
         }
         let request = DashboardFields {
@@ -299,14 +325,99 @@ impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments> AgendaTransport for 
             &page.student,
             active.redirect.session(),
             &fields.plugin,
-            AjaxKind::Calendar(week),
+            kind,
         )?;
-        let response = self
-            .http
+        self.http
             .post_ajax(&request, &page.response.destination)
-            .map_err(session_error)?;
+            .map_err(session_error)
+    }
+}
+
+impl<H: PortalHttp, D: CalendarDocuments> PortalClient<H, D> {
+    pub fn timetable(
+        &mut self,
+        page: &StudentPage,
+        week: CalendarRange,
+    ) -> Result<Timetable, SessionError> {
+        if CalendarRange::school_week(week.bounds().0) != Ok(week) {
+            return Err(SessionError::IncompleteDashboard);
+        }
+        let fields = self.documents.calendar_fields(&page.response.body)?;
+        let response = self.ajax(page, &fields, AjaxKind::Calendar(week))?;
         let rows = self.documents.calendar_rows(&response.body)?;
         Timetable::verify(week, rows).map_err(|_| SessionError::IncompleteDashboard)
+    }
+}
+
+impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
+    pub fn grades(&mut self, page: &StudentPage) -> Result<Gradebook, SessionError> {
+        let first = keep_report(self.semester_report(page, Period::First))?;
+        let second = keep_report(self.semester_report(page, Period::Second))?;
+        if let (Err(error), Err(_)) = (&first, &second) {
+            return Err(*error);
+        }
+        Ok(Gradebook { first, second })
+    }
+
+    fn semester_report(
+        &mut self,
+        page: &StudentPage,
+        period: Period,
+    ) -> Result<Vec<Subject>, SessionError> {
+        if self
+            .active
+            .as_ref()
+            .and_then(|active| active.current.as_deref())
+            != Some(page.student.as_str())
+        {
+            return Err(SessionError::StudentMismatch);
+        }
+        let rows = match self.documents.report_source(&page.response.body, period)? {
+            ReportSource::Inline(rows) => rows,
+            ReportSource::Ajax(fields) => {
+                let response = self.ajax(page, &fields, AjaxKind::Report)?;
+                self.documents.report_rows(&response.body, period)?
+            }
+            ReportSource::Unavailable => return Err(SessionError::IncompleteDashboard),
+        };
+        if rows.iter().any(|subject| {
+            subject.label.trim().is_empty()
+                || subject
+                    .marks
+                    .iter()
+                    .any(|mark| mark.period != period && mark.period != Period::Unknown)
+        }) {
+            return Err(SessionError::IncompleteDashboard);
+        }
+        Ok(rows)
+    }
+}
+
+fn keep_report<T>(
+    report: Result<T, SessionError>,
+) -> Result<Result<T, SessionError>, SessionError> {
+    match report {
+        Err(
+            error @ (SessionError::Expired
+            | SessionError::StudentMismatch
+            | SessionError::UnauthorizedStudent
+            | SessionError::RateLimited { .. }),
+        ) => Err(error),
+        report => Ok(report),
+    }
+}
+
+impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments + GradeDocuments> AgendaTransport
+    for PortalClient<H, D>
+{
+    type Query = PortalQuery;
+    type Data = PortalData;
+
+    fn load(&mut self, page: &StudentPage, query: PortalQuery) -> Result<PortalData, SessionError> {
+        match query {
+            PortalQuery::Timetable(week) => self.timetable(page, week).map(PortalData::Timetable),
+            PortalQuery::Grades => self.grades(page).map(PortalData::Grades),
+        }
     }
 }
 
