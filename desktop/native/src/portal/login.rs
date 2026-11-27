@@ -4,6 +4,9 @@ use std::{collections::HashSet, time::Duration};
 
 use super::{PortalSession, PortalTransport, Role, apex::json_string};
 
+mod redirect;
+pub use redirect::{DashboardRedirect, parse_redirect};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LoginError {
     InvalidCredentials,
