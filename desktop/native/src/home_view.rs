@@ -1,0 +1,875 @@
+//! The web Home dashboard rendered with native widgets.
+
+use std::{cmp::Reverse, collections::BTreeMap};
+
+use eframe::egui::{self, Color32, RichText};
+use open_sime_native::{
+    View,
+    attendance::ReportedTotals,
+    grades::Grade,
+    overview::Overview,
+    portal::client::{Gradebook, PortalData},
+    subject::{Homework, RecordedMark, Subject},
+    timetable::{Lesson, LocalDate},
+};
+
+use crate::{
+    appearance::{self, Palette},
+    grade_view,
+    schedule_view::{self, SchoolClock, Timing, chip, hour, long_date, minutes, short_date},
+};
+
+pub enum Destination {
+    Grades,
+    Homework,
+}
+
+pub fn home(
+    ui: &mut egui::Ui,
+    overview: Option<&Overview>,
+    schedule: View<'_, PortalData>,
+    grades: Option<&Gradebook>,
+    now: SchoolClock,
+) -> Option<Destination> {
+    let p = Palette::current(ui.ctx());
+    let mut recent = recent_marks(overview, grades);
+    recent.truncate(5);
+    let wide = ui.ctx().content_rect().width() >= 1000.0;
+    ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
+    if !wide {
+        live(ui, &schedule, now, p);
+    }
+    metrics(ui, overview, grades, recent.first().copied(), p);
+    let previews = |ui: &mut egui::Ui| {
+        let grades = panel(ui, p.low, 32, 20, |ui| {
+            let destination = heading(ui, "Note recente", Some("Toate notele"), p);
+            match overview.and_then(|data| data.recent_grades.as_deref()) {
+                _ if !recent.is_empty() => {
+                    for (subject, mark) in &recent {
+                        panel(ui, p.container, 24, 10, |ui| {
+                            ui.horizontal(|ui| {
+                                grade_view::badge(ui, mark, p);
+                                mark_text(ui, subject, mark, long_date, p.muted);
+                            });
+                        });
+                    }
+                }
+                Some([]) => empty(
+                    ui,
+                    "Nicio notă încă",
+                    "Notele noi apar aici după sincronizare.",
+                    p,
+                ),
+                _ => {
+                    ui.label(RichText::new("Notele recente sunt indisponibile.").color(p.muted));
+                }
+            }
+            destination
+        });
+        let homework = panel(ui, p.low, 32, 20, |ui| {
+            let destination = heading(ui, "Teme și termene", Some("Toate temele"), p);
+            match overview.and_then(|data| data.homework.as_deref()) {
+                Some([]) => empty(ui, "Nicio temă", "Nu ai teme de făcut acum.", p),
+                Some(tasks) => {
+                    for task in ordered_homework(tasks, now.day).into_iter().take(4) {
+                        task_row(ui, task, now.day, p);
+                    }
+                }
+                None => {
+                    ui.label(RichText::new("Temele sunt indisponibile.").color(p.muted));
+                }
+            }
+            destination
+        });
+        if grades {
+            Some(Destination::Grades)
+        } else if homework {
+            Some(Destination::Homework)
+        } else {
+            None
+        }
+    };
+
+    if wide {
+        let width = ui.available_width() - 12.0;
+        ui.horizontal_top(|ui| {
+            column(ui, width * (7.0 / 12.0), |ui| live(ui, &schedule, now, p));
+            column(ui, width * (5.0 / 12.0), previews)
+        })
+        .inner
+    } else {
+        previews(ui)
+    }
+}
+
+fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p: Palette) {
+    panel(ui, p.low, 32, 20, |ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 40.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(appearance::display("Orele de azi", 20.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(long_date(now.day)).color(p.muted).size(14.0));
+                });
+            },
+        );
+        let Some(lessons) = schedule_view::day_lessons(schedule, now.day) else {
+            schedule_view::notice(ui, schedule, false);
+            return;
+        };
+        let next = schedule_view::next_index(lessons, now);
+        let active = lessons
+            .iter()
+            .position(|lesson| lesson.start_minute <= now.minute && now.minute < lesson.end_minute);
+        let hero_size = (ui.ctx().content_rect().width() * 0.06).clamp(28.0, 40.0);
+        if let Some(index) = active {
+            let lesson = &lessons[index];
+            panel(ui, p.primary, 32, 20, |ui| {
+                lesson_header(
+                    ui,
+                    lesson,
+                    "În desfășurare",
+                    p.on_primary,
+                    p.primary,
+                    p.on_primary,
+                );
+                lesson_body(ui, lesson, hero_size, p.on_primary);
+                ui.visuals_mut().extreme_bg_color = p.on_primary.gamma_multiply(0.24);
+                ui.add(
+                    egui::ProgressBar::new(elapsed(lesson, now.minute))
+                        .desired_height(8.0)
+                        .fill(p.on_primary),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "Mai sunt {}",
+                        minutes(lesson.end_minute - now.minute)
+                    ))
+                    .color(p.on_primary),
+                );
+            });
+        } else if let Some(index) = next {
+            let lesson = &lessons[index];
+            panel(ui, p.tertiary_container, 32, 20, |ui| {
+                let label = if index > 0 { "Pauză" } else { "Urmează" };
+                lesson_header(
+                    ui,
+                    lesson,
+                    label,
+                    p.tertiary,
+                    p.on_tertiary,
+                    p.on_tertiary_container,
+                );
+                lesson_body(ui, lesson, hero_size, p.on_tertiary_container);
+                let prefix = if index > 0 {
+                    "Următoarea oră începe în"
+                } else {
+                    "Prima oră începe în"
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "{prefix} {}",
+                        minutes(lesson.start_minute - now.minute)
+                    ))
+                    .color(p.on_tertiary_container),
+                );
+            });
+        } else {
+            panel(ui, p.high, 32, 20, |ui| {
+                let (state, title, note) = if let Some(last) = lessons.last() {
+                    (
+                        "Încheiat",
+                        "Orele de azi s-au terminat",
+                        format!(
+                            "Ultima oră: {}, până la {}",
+                            last.subject,
+                            hour(last.end_minute)
+                        ),
+                    )
+                } else {
+                    let state = if now.day.days_since_monday() > 4 {
+                        "Weekend"
+                    } else {
+                        "Liber"
+                    };
+                    (
+                        state,
+                        "Nicio oră în orar azi",
+                        "Pentru astăzi nu sunt lecții programate.".into(),
+                    )
+                };
+                chip(ui, state, p.highest, p.muted);
+                ui.label(appearance::display(title, hero_size));
+                ui.label(RichText::new(note).color(p.muted));
+            });
+        }
+        schedule_view::notice(ui, schedule, true);
+        if let (Some(_), Some(index)) = (active, next) {
+            let next = &lessons[index];
+            panel(ui, p.container, 24, 12, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    chip(ui, "Urmează", p.tertiary, p.on_tertiary);
+                    ui.label(appearance::display(&next.subject, 15.0));
+                    ui.label(
+                        RichText::new(format!(
+                            "{}, în {}",
+                            hour(next.start_minute),
+                            minutes(next.start_minute - now.minute)
+                        ))
+                        .color(p.muted),
+                    );
+                });
+            });
+        }
+        if !lessons.is_empty() {
+            day_track(ui, lessons, now.minute, p);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (index, lesson) in lessons.iter().enumerate() {
+                let (background, text) = match schedule_view::timing(lesson, index, next, now) {
+                    Timing::Active => (p.primary_container, p.on_primary_container),
+                    Timing::Next => (p.tertiary_container, p.on_tertiary_container),
+                    Timing::Past => (Color32::TRANSPARENT, p.muted),
+                    Timing::Scheduled => (Color32::TRANSPARENT, p.text),
+                };
+                egui::Frame::new()
+                    .fill(background)
+                    .corner_radius(14)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().interact_size.y = 0.0;
+                            ui.label(
+                                appearance::display(hour(lesson.start_minute), 15.0).color(text),
+                            );
+                            ui.add_space(8.0);
+                            if let Some(room) = &lesson.room {
+                                let room_space = (ui.available_width() * 0.2).clamp(18.0, 56.0);
+                                let width = (ui.available_width() - room_space - 12.0).max(0.0);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(width, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(width);
+                                        ui.label(RichText::new(&lesson.subject).color(text));
+                                    },
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::TOP),
+                                    |ui| {
+                                        ui.label(RichText::new(room).color(text).size(13.0));
+                                    },
+                                );
+                            } else {
+                                ui.label(RichText::new(&lesson.subject).color(text));
+                            }
+                        });
+                    });
+            }
+        }
+    });
+}
+
+fn lesson_header(
+    ui: &mut egui::Ui,
+    lesson: &Lesson,
+    title: &str,
+    fill: Color32,
+    fg: Color32,
+    text: Color32,
+) {
+    ui.horizontal_wrapped(|ui| {
+        chip(ui, title, fill, fg);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                appearance::display(
+                    format!(
+                        "{} - {}",
+                        hour(lesson.start_minute),
+                        hour(lesson.end_minute)
+                    ),
+                    15.0,
+                )
+                .color(text),
+            );
+        });
+    });
+}
+
+fn lesson_body(ui: &mut egui::Ui, lesson: &Lesson, size: f32, text: Color32) {
+    ui.label(appearance::display(&lesson.subject, size).color(text));
+    if lesson.room.is_some() || lesson.teacher.is_some() {
+        ui.horizontal_wrapped(|ui| {
+            if let Some(room) = &lesson.room {
+                schedule_view::meta(ui, room, true, text);
+            }
+            if let Some(teacher) = &lesson.teacher {
+                schedule_view::meta(ui, teacher, false, text);
+            }
+        });
+    }
+}
+
+fn elapsed(lesson: &Lesson, minute: u16) -> f32 {
+    let length = lesson.end_minute - lesson.start_minute;
+    f32::from(minute.saturating_sub(lesson.start_minute).min(length)) / f32::from(length)
+}
+
+fn day_track(ui: &mut egui::Ui, lessons: &[Lesson], minute: u16, p: Palette) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
+    let total: f32 = lessons
+        .iter()
+        .map(|l| f32::from(l.end_minute - l.start_minute))
+        .sum();
+    let width = (rect.width() - 4.0 * (lessons.len() - 1) as f32).max(0.0);
+    let mut x = rect.left();
+    for lesson in lessons {
+        let segment_width = width * f32::from(lesson.end_minute - lesson.start_minute) / total;
+        let segment =
+            egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(segment_width, 10.0));
+        ui.painter()
+            .rect_filled(segment, 5, p.primary.gamma_multiply(0.18));
+        let progress = elapsed(lesson, minute);
+        if progress > 0.0 {
+            let filled =
+                egui::Rect::from_min_size(segment.min, egui::vec2(segment_width * progress, 10.0));
+            ui.painter().rect_filled(filled, 5, p.primary);
+        }
+        x += segment_width + 4.0;
+    }
+}
+
+fn metrics(
+    ui: &mut egui::Ui,
+    overview: Option<&Overview>,
+    book: Option<&Gradebook>,
+    last: Option<(&str, &RecordedMark)>,
+    p: Palette,
+) {
+    let wide = ui.ctx().content_rect().width() >= 600.0;
+    let height = if wide { 188.0 } else { 120.0 };
+    let metric = |ui: &mut egui::Ui| {
+        let values = book.and_then(grade_averages);
+        panel(
+            ui,
+            p.primary_container,
+            egui::CornerRadius {
+                nw: 44,
+                ne: 44,
+                sw: 12,
+                se: 44,
+            },
+            20,
+            |ui| {
+                ui.set_min_height(height);
+                // Static decoration keeps the dashboard at rest when idle.
+                let at = ui.max_rect().right_top() + egui::vec2(-55.0, 47.0);
+                appearance::scallop(ui.painter(), at, 55.0, p.primary.gamma_multiply(0.16));
+                ui.label(
+                    appearance::display("Media generală (estimată)", 14.0)
+                        .color(p.on_primary_container),
+                );
+                let number = values
+                    .and_then(|avg| avg[0])
+                    .map_or("—".into(), format_average);
+                ui.label(
+                    appearance::display(number, if wide { 72.0 } else { 64.0 })
+                        .color(p.on_primary_container),
+                );
+                if let Some([general, sem1, sem2]) = values {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(value) = general {
+                            let (label, fill, text) = if value >= 900.0 {
+                                ("Excelent", p.success_container, p.on_success_container)
+                            } else if value >= 700.0 {
+                                ("Bine", p.success_container, p.on_success_container)
+                            } else if value >= 500.0 {
+                                ("Suficient", p.warning_container, p.on_warning_container)
+                            } else {
+                                ("Insuficient", p.error_container, p.on_error_container)
+                            };
+                            chip(ui, label, fill, text);
+                        }
+                        if let Some(value) = sem1 {
+                            chip(
+                                ui,
+                                format!("Sem. 1: {}", format_average(value)),
+                                p.highest,
+                                p.muted,
+                            );
+                        }
+                        if let Some(value) = sem2 {
+                            chip(
+                                ui,
+                                format!("Sem. 2: {}", format_average(value)),
+                                p.highest,
+                                p.muted,
+                            );
+                        }
+                    });
+                }
+            },
+        );
+    };
+    let absences = |ui: &mut egui::Ui| {
+        panel(ui, p.high, 32, 20, |ui| {
+            ui.set_min_height(height);
+            ui.label(appearance::display("Absențe", 14.0));
+            let count = overview.and_then(yearly_attendance);
+            ui.label(appearance::display(
+                count.map_or("—".into(), |c| c.total.to_string()),
+                48.0,
+            ));
+            let label = match count.map(|c| c.total) {
+                Some(0) => "Nicio absență în acest an",
+                Some(_) => "în acest an școlar",
+                None => "Total anual indisponibil",
+            };
+            ui.label(RichText::new(label).color(p.muted).size(13.0));
+            if let Some(ReportedTotals {
+                excused: Some(ok),
+                unexcused: Some(bad),
+                ..
+            }) = count
+                && ok + bad > 0
+            {
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 10.0),
+                    egui::Sense::hover(),
+                );
+                let split = (rect.width() - 3.0) * (ok as f32 / (ok + bad) as f32);
+                for (width, x, color) in [
+                    (split, rect.left(), p.success),
+                    (
+                        rect.width() - split - 3.0,
+                        rect.left() + split + 3.0,
+                        p.error,
+                    ),
+                ] {
+                    let segment = egui::Rect::from_min_size(
+                        egui::pos2(x, rect.top()),
+                        egui::vec2(width, 10.0),
+                    );
+                    ui.painter().rect_filled(segment, 5, color);
+                }
+                ui.spacing_mut().item_spacing.y = 4.0;
+                for (label, count, color) in
+                    [("Motivate", ok, p.success), ("Nemotivate", bad, p.error)]
+                {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let (dot, _) =
+                            ui.allocate_exact_size(egui::Vec2::splat(8.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 4.0, color);
+                        ui.label(
+                            appearance::display(format!("{label} {count}"), 13.0).color(p.muted),
+                        );
+                    });
+                }
+            }
+        });
+    };
+    let last_grade = |ui: &mut egui::Ui| {
+        panel(
+            ui,
+            p.tertiary_container,
+            egui::CornerRadius {
+                nw: 32,
+                ne: 32,
+                sw: 32,
+                se: 12,
+            },
+            20,
+            |ui| {
+                ui.set_min_height(height);
+                ui.label(appearance::display("Ultima notă", 14.0).color(p.on_tertiary_container));
+                if let Some((subject, mark)) = last {
+                    ui.add_space(if wide && ui.available_width() >= 150.0 {
+                        height - 96.0
+                    } else {
+                        8.0
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        grade_view::large_badge(ui, mark, p);
+                        mark_text(ui, subject, mark, short_date, p.on_tertiary_container);
+                    });
+                } else {
+                    let message = if overview
+                        .is_some_and(|data| matches!(data.recent_grades.as_deref(), Some([])))
+                    {
+                        "Încă nu există note."
+                    } else {
+                        "Nota este indisponibilă."
+                    };
+                    ui.label(
+                        RichText::new(message)
+                            .color(p.on_tertiary_container)
+                            .size(13.0),
+                    );
+                }
+            },
+        );
+    };
+    if wide {
+        let width = (ui.available_width() - 24.0) / 3.3;
+        ui.horizontal_top(|ui| {
+            column(ui, width * 1.3, metric);
+            column(ui, width, absences);
+            column(ui, width, last_grade);
+        });
+    } else {
+        metric(ui);
+        ui.columns(2, |areas| {
+            absences(&mut areas[0]);
+            last_grade(&mut areas[1]);
+        });
+    }
+}
+
+fn panel<R>(
+    ui: &mut egui::Ui,
+    fill: Color32,
+    radius: impl Into<egui::CornerRadius>,
+    padding: i8,
+    render: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(radius)
+        .inner_margin(padding)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().interact_size.y = 0.0;
+            render(ui)
+        })
+        .inner
+}
+
+fn column<R>(ui: &mut egui::Ui, width: f32, render: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 0.0),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(width);
+            render(ui)
+        },
+    )
+    .inner
+}
+
+fn heading(ui: &mut egui::Ui, title: &str, link: Option<&str>, p: Palette) -> bool {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 48.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.label(appearance::display(title, 20.0));
+            link.is_some_and(|label| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Button::new(appearance::display(label, 14.0).color(p.primary))
+                            .frame(false)
+                            .min_size(egui::vec2(48.0, 48.0)),
+                    )
+                    .clicked()
+                })
+                .inner
+            })
+        },
+    )
+    .inner
+}
+
+fn empty(ui: &mut egui::Ui, title: &str, body: &str, p: Palette) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(24.0);
+        ui.label(appearance::display(title, 17.0));
+        ui.label(RichText::new(body).color(p.muted));
+        ui.add_space(24.0);
+    });
+}
+
+fn mark_text(
+    ui: &mut egui::Ui,
+    name: &str,
+    mark: &RecordedMark,
+    date: fn(LocalDate) -> String,
+    color: Color32,
+) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(appearance::display(name, 15.0).color(color));
+        if let Some(day) = mark.date {
+            ui.label(RichText::new(date(day)).color(color).size(13.0));
+        }
+    });
+}
+
+pub fn task_row(ui: &mut egui::Ui, task: &Homework, today: LocalDate, p: Palette) {
+    panel(ui, p.container, 24, 14, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(appearance::display(&task.subject, 15.0));
+            if let Some(day) = task.due {
+                let (label, fill, text) = if day == today {
+                    (
+                        format!("Astăzi, {}", short_date(day)),
+                        p.tertiary_container,
+                        p.on_tertiary_container,
+                    )
+                } else if today.shift_days(1) == Some(day) {
+                    (
+                        format!("Mâine, {}", short_date(day)),
+                        p.tertiary_container,
+                        p.on_tertiary_container,
+                    )
+                } else if day < today {
+                    (short_date(day), p.highest, p.muted)
+                } else {
+                    (short_date(day), p.primary_container, p.on_primary_container)
+                };
+                chip(ui, label, fill, text);
+            }
+        });
+        ui.label(RichText::new(&task.description).color(p.muted));
+    });
+}
+
+pub fn ordered_homework(tasks: &[Homework], today: LocalDate) -> Vec<&Homework> {
+    let mut tasks: Vec<_> = tasks.iter().collect();
+    tasks.sort_by(|left, right| match (left.due, right.due) {
+        (Some(a), Some(b)) if a < today && b < today => b.cmp(&a),
+        (Some(a), Some(b)) => (a < today, a).cmp(&(b < today, b)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+    tasks
+}
+
+fn recent_marks<'a>(
+    overview: Option<&'a Overview>,
+    book: Option<&'a Gradebook>,
+) -> Vec<(&'a str, &'a RecordedMark)> {
+    let mut recent = Vec::new();
+    if let Some(grades) = overview.and_then(|data| data.recent_grades.as_deref()) {
+        recent.extend(
+            grades
+                .iter()
+                .map(|grade| (grade.subject.as_str(), &grade.mark)),
+        );
+    }
+    if recent.is_empty()
+        && let Some(book) = book
+    {
+        for subject in [&book.first, &book.second]
+            .into_iter()
+            .filter_map(|report| report.as_ref().ok())
+            .flatten()
+        {
+            recent.extend(
+                subject
+                    .marks
+                    .iter()
+                    .filter(|mark| mark.date.is_some())
+                    .map(|mark| (subject.label.as_str(), mark)),
+            );
+        }
+    }
+    recent.sort_by_key(|(_, mark)| Reverse(mark.date));
+    recent
+}
+
+fn yearly_attendance(overview: &Overview) -> Option<ReportedTotals> {
+    let first = overview.attendance.first?;
+    let second = overview.attendance.second?;
+    let total = first.total.checked_add(second.total)?;
+    let excused = first
+        .excused
+        .zip(second.excused)
+        .and_then(|(a, b)| a.checked_add(b));
+    let unexcused = first
+        .unexcused
+        .zip(second.unexcused)
+        .and_then(|(a, b)| a.checked_add(b));
+    if matches!((excused, unexcused), (Some(a), Some(b)) if a.saturating_add(b) > total) {
+        return Some(ReportedTotals {
+            total,
+            excused: None,
+            unexcused: None,
+        });
+    }
+    Some(ReportedTotals {
+        total,
+        excused,
+        unexcused,
+    })
+}
+
+fn grade_averages(book: &Gradebook) -> Option<[Option<f64>; 3]> {
+    let mut grouped = BTreeMap::<&str, [Option<(u64, u64)>; 2]>::new();
+    for (index, report) in [&book.first, &book.second].into_iter().enumerate() {
+        for Subject { label, marks, .. } in report.as_ref().ok()? {
+            let totals = &mut grouped.entry(label).or_default()[index];
+            if totals.is_some() {
+                return None;
+            }
+            let (mut sum, mut count) = (0, 0);
+            for mark in marks {
+                if let Grade::Numeric(value) = mark.value {
+                    sum += u64::from(value);
+                    count += 1;
+                }
+            }
+            *totals = Some((sum, count));
+        }
+    }
+    let mut totals = [(0.0, 0); 3];
+    for [first, second] in grouped.into_values() {
+        let (a, first_count) = first.unwrap_or_default();
+        let (b, second_count) = second.unwrap_or_default();
+        let values = [
+            (a + b, first_count + second_count),
+            (a, first_count),
+            (b, second_count),
+        ];
+        for ((total, subjects), (sum, count)) in totals.iter_mut().zip(values) {
+            if count > 0 {
+                *total += sum as f64 / count as f64;
+                *subjects += 1;
+            }
+        }
+    }
+    Some(totals.map(|(sum, count)| (count != 0).then(|| sum / f64::from(count))))
+}
+
+fn format_average(hundredths: f64) -> String {
+    format!("{:.2}", hundredths / 100.0).replace('.', ",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use open_sime_native::{
+        LoadError,
+        grades::{Period, Qualifier, Scale},
+        portal::SessionError,
+        timetable::{CalendarRange, Timetable},
+    };
+
+    fn date(value: &str) -> LocalDate {
+        value.parse().unwrap()
+    }
+
+    #[test]
+    fn overdue_tasks_follow_upcoming_tasks_and_precede_undated_tasks() {
+        let task = |due| Homework {
+            subject: "Test".into(),
+            description: "Test".into(),
+            due,
+        };
+        let undated = task(None);
+        let old = task(Some(date("2026-01-01")));
+        let recent = task(Some(date("2026-01-04")));
+        let today = task(Some(date("2026-01-05")));
+        let future = task(Some(date("2026-01-08")));
+        let tasks = [old, undated, future, today, recent];
+        let sorted = ordered_homework(&tasks, date("2026-01-05"));
+        assert_eq!(
+            sorted.iter().map(|task| task.due).collect::<Vec<_>>(),
+            [tasks[3].due, tasks[2].due, tasks[4].due, tasks[0].due, None]
+        );
+    }
+
+    #[test]
+    fn averages_weight_subjects_equally_and_exclude_qualifiers() {
+        let subject = |label: &str, values: &[Grade]| Subject {
+            label: label.into(),
+            teacher: None,
+            scale: Scale::Numeric,
+            marks: values
+                .iter()
+                .enumerate()
+                .map(|(index, &value)| RecordedMark {
+                    id: index.to_string(),
+                    value,
+                    label: "test".into(),
+                    date: None,
+                    period: Period::First,
+                    thesis: false,
+                    assessment: None,
+                })
+                .collect(),
+        };
+        let mut book = Gradebook {
+            first: Ok(vec![
+                subject("Fizică", &[Grade::Numeric(600), Grade::Numeric(800)]),
+                subject("Matematică", &[Grade::Numeric(1000)]),
+                subject("Muzică", &[Grade::Qualitative(Qualifier::VeryGood)]),
+            ]),
+            second: Ok(vec![subject("Fizică", &[Grade::Numeric(1000)])]),
+        };
+        assert_eq!(
+            grade_averages(&book),
+            Some([Some(900.0), Some(850.0), Some(1000.0)])
+        );
+        book.second = Err(SessionError::IncompleteDashboard);
+        assert_eq!(grade_averages(&book), None);
+    }
+
+    fn live_text(view: &View<'_, PortalData>, day: LocalDate) -> String {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                live(
+                    ui,
+                    view,
+                    SchoolClock { day, minute: 500 },
+                    Palette::current(ctx),
+                )
+            });
+        });
+        output
+            .shapes
+            .into_iter()
+            .filter_map(|item| match item.shape {
+                egui::Shape::Text(shape) => Some(shape.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn home_holds_loading_and_failed_timetables_apart_from_verified_empty_days() {
+        let today = date("2026-01-05");
+        let data = PortalData::Timetable(
+            Timetable::verify(CalendarRange::school_week(today).unwrap(), []).unwrap(),
+        );
+        let empty = "Nicio oră în orar azi";
+        let text = live_text(&View::Loading { previous: None }, today);
+        assert!(text.contains("Se încarcă orarul"));
+        assert!(!text.contains(empty));
+        let text = live_text(
+            &View::Unavailable {
+                error: LoadError::Network,
+                previous: None,
+            },
+            today,
+        );
+        assert!(text.contains("Orarul nu a putut fi actualizat"));
+        assert!(!text.contains(empty));
+        assert!(live_text(&View::Ready(&data), today).contains(empty));
+        assert!(!live_text(&View::Ready(&data), date("2026-01-12")).contains(empty));
+        let text = live_text(
+            &View::Unavailable {
+                error: LoadError::Network,
+                previous: Some(&data),
+            },
+            today,
+        );
+        assert!(text.contains("Orar verificat anterior"));
+        assert!(text.contains(empty));
+    }
+}

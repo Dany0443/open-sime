@@ -233,7 +233,15 @@ fn grade_pills(ui: &mut egui::Ui, row: &SubjectRow<'_>, period: Period, p: Palet
     });
 }
 
-fn badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
+pub fn badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
+    grade_badge(ui, mark, p, [24.0, 32.0], 15.0);
+}
+
+pub fn large_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
+    grade_badge(ui, mark, p, [40.0, 42.0], 25.0);
+}
+
+fn grade_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, size: [f32; 2], font_size: f32) {
     let dark = ui.ctx().theme() == egui::Theme::Dark;
     let color = |light: u32, night: u32| {
         let hex = if dark { night } else { light };
@@ -271,8 +279,9 @@ fn badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.add_sized(
-                [24.0, 32.0],
-                egui::Label::new(appearance::display(rendered, 15.0).color(foreground)).extend(),
+                size,
+                egui::Label::new(appearance::display(rendered, font_size).color(foreground))
+                    .extend(),
             );
         })
         .response;

@@ -22,6 +22,14 @@ pub struct Palette {
     pub on_tertiary_container: Color32,
     pub outline: Color32,
     pub divider: Color32,
+    pub success: Color32,
+    pub success_container: Color32,
+    pub on_success_container: Color32,
+    pub warning_container: Color32,
+    pub on_warning_container: Color32,
+    pub error: Color32,
+    pub error_container: Color32,
+    pub on_error_container: Color32,
     pub secondary_container: Color32,
 }
 
@@ -48,6 +56,14 @@ impl Palette {
             on_tertiary_container: color(0x380d00, 0xffdbcd),
             outline: color(0x777680, 0x918f9a),
             divider: color(0xc7c5d0, 0x46464f),
+            success: color(0x1b6b3a, 0x8fd9a5),
+            success_container: color(0xb4f1c3, 0x00522a),
+            on_success_container: color(0x002110, 0xaef2c0),
+            warning_container: color(0xffddb5, 0x693c00),
+            on_warning_container: color(0x2c1600, 0xffddb5),
+            error: color(0xba1a1a, 0xffb4ab),
+            error_container: color(0xffdad6, 0x93000a),
+            on_error_container: color(0x410002, 0xffdad6),
             secondary_container: color(0xdfe1f9, 0x424659),
         }
     }

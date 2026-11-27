@@ -35,7 +35,20 @@ const MONTHS: [&str; 12] = [
     "decembrie",
 ];
 
-fn long_date(day: LocalDate) -> String {
+pub fn short_date(day: LocalDate) -> String {
+    let (month, number) = day.month_and_day();
+    let names = [
+        "ian.", "feb.", "mar.", "apr.", "mai", "iun.", "iul.", "aug.", "sept.", "oct.", "nov.",
+        "dec.",
+    ];
+    format!("{number} {}", names[usize::from(month - 1)])
+}
+
+pub fn hour(minute: u16) -> String {
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+pub fn long_date(day: LocalDate) -> String {
     let (month, number) = day.month_and_day();
     format!(
         "{}, {number} {}",
@@ -180,15 +193,7 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
 }
 
 pub fn timetable(ui: &mut egui::Ui, view: View<'_, PortalData>, day: LocalDate, now: SchoolClock) {
-    let data = match view {
-        View::Ready(data) => Some(data),
-        View::Loading { previous } | View::Unavailable { previous, .. } => previous,
-        View::Idle => None,
-    };
-    let lessons = match data {
-        Some(PortalData::Timetable(data)) => data.day(day),
-        _ => None,
-    };
+    let lessons = day_lessons(&view, day);
     let p = Palette::current(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().interact_size.y = 0.0;
@@ -206,36 +211,7 @@ pub fn timetable(ui: &mut egui::Ui, view: View<'_, PortalData>, day: LocalDate, 
         }
     });
     ui.add_space(4.0);
-    match (view, lessons) {
-        (View::Loading { .. }, None) => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Se încarcă orarul…");
-            });
-        }
-        (View::Loading { .. } | View::Unavailable { .. }, Some(_)) => {
-            ui.label(
-                RichText::new("Orar verificat anterior. Actualizarea nu este încă disponibilă.")
-                    .color(p.muted),
-            );
-        }
-        (view, None) => {
-            let notice = if matches!(
-                view,
-                View::Ready(_)
-                    | View::Unavailable {
-                        error: LoadError::Incomplete | LoadError::StudentMismatch,
-                        ..
-                    }
-            ) {
-                "Orarul primit este incomplet sau nu poate fi verificat. Încearcă sincronizarea din nou."
-            } else {
-                "Orarul nu a putut fi actualizat. Încearcă sincronizarea din nou."
-            };
-            ui.label(RichText::new(notice).color(p.muted));
-        }
-        (_, Some(_)) => {}
-    }
+    notice(ui, &view, lessons.is_some());
     match lessons {
         Some([]) => {
             egui::Frame::new()
@@ -258,15 +234,61 @@ pub fn timetable(ui: &mut egui::Ui, view: View<'_, PortalData>, day: LocalDate, 
     }
 }
 
+pub fn day_lessons<'a>(view: &View<'a, PortalData>, day: LocalDate) -> Option<&'a [Lesson]> {
+    let data = match view {
+        View::Ready(data) => Some(*data),
+        View::Loading { previous } | View::Unavailable { previous, .. } => *previous,
+        View::Idle => None,
+    };
+    match data {
+        Some(PortalData::Timetable(data)) => data.day(day),
+        _ => None,
+    }
+}
+
+pub fn notice(ui: &mut egui::Ui, view: &View<'_, PortalData>, verified: bool) {
+    let p = Palette::current(ui.ctx());
+    match (view, verified) {
+        (View::Idle | View::Loading { .. }, false) => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Se încarcă orarul…");
+            });
+        }
+        (View::Loading { .. } | View::Unavailable { .. }, true) => {
+            ui.label(
+                RichText::new("Orar verificat anterior. Actualizarea nu este încă disponibilă.")
+                    .color(p.muted),
+            );
+        }
+        (view, false) => {
+            let notice = if matches!(
+                view,
+                View::Ready(_)
+                    | View::Unavailable {
+                        error: LoadError::Incomplete | LoadError::StudentMismatch,
+                        ..
+                    }
+            ) {
+                "Orarul primit este incomplet sau nu poate fi verificat. Încearcă sincronizarea din nou."
+            } else {
+                "Orarul nu a putut fi actualizat. Încearcă sincronizarea din nou."
+            };
+            ui.label(RichText::new(notice).color(p.muted));
+        }
+        (_, true) => {}
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Timing {
+pub enum Timing {
     Scheduled,
     Past,
     Next,
     Active,
 }
 
-fn timing(lesson: &Lesson, index: usize, next: Option<usize>, now: SchoolClock) -> Timing {
+pub fn timing(lesson: &Lesson, index: usize, next: Option<usize>, now: SchoolClock) -> Timing {
     if lesson.day < now.day || (lesson.day == now.day && lesson.end_minute <= now.minute) {
         Timing::Past
     } else if lesson.day == now.day && lesson.start_minute <= now.minute {
@@ -278,7 +300,7 @@ fn timing(lesson: &Lesson, index: usize, next: Option<usize>, now: SchoolClock) 
     }
 }
 
-fn next_index(lessons: &[Lesson], now: SchoolClock) -> Option<usize> {
+pub fn next_index(lessons: &[Lesson], now: SchoolClock) -> Option<usize> {
     lessons
         .iter()
         .position(|lesson| lesson.day == now.day && lesson.start_minute > now.minute)
@@ -351,10 +373,9 @@ fn lesson_card(
                 ui.vertical(|ui| {
                     ui.set_width(64.0);
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    let time = |m| format!("{:02}:{:02}", m / 60, m % 60);
-                    ui.label(appearance::display(time(lesson.start_minute), 18.0).color(text));
+                    ui.label(appearance::display(hour(lesson.start_minute), 18.0).color(text));
                     ui.label(
-                        RichText::new(time(lesson.end_minute))
+                        RichText::new(hour(lesson.end_minute))
                             .size(14.0)
                             .color(subdued),
                     );
@@ -423,7 +444,7 @@ fn lesson_card(
         });
 }
 
-fn meta(ui: &mut egui::Ui, label: &str, room: bool, color: egui::Color32) {
+pub fn meta(ui: &mut egui::Ui, label: &str, room: bool, color: egui::Color32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
@@ -458,7 +479,7 @@ fn meta(ui: &mut egui::Ui, label: &str, room: bool, color: egui::Color32) {
     });
 }
 
-fn minutes(total: u16) -> String {
+pub fn minutes(total: u16) -> String {
     match (total / 60, total % 60) {
         (0, min) => format!("{min} min"),
         (hours, 0) => format!("{hours} h"),
@@ -466,7 +487,7 @@ fn minutes(total: u16) -> String {
     }
 }
 
-fn chip(ui: &mut egui::Ui, label: impl Into<String>, fill: egui::Color32, text: egui::Color32) {
+pub fn chip(ui: &mut egui::Ui, label: impl Into<String>, fill: egui::Color32, text: egui::Color32) {
     egui::Frame::new()
         .fill(fill)
         .corner_radius(13)

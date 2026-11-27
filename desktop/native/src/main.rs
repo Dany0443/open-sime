@@ -2,6 +2,7 @@
 
 mod appearance;
 mod grade_view;
+mod home_view;
 mod schedule_view;
 
 use appearance::Palette;
@@ -63,6 +64,7 @@ struct Desktop {
     settings: bool,
     subject_details: Option<(String, String, egui::Id)>,
     restore_subject_focus: Option<egui::Id>,
+    home_schedule_refresh: bool,
     section: Section,
     day: LocalDate,
     period: Period,
@@ -80,6 +82,7 @@ impl Desktop {
             settings: false,
             subject_details: None,
             restore_subject_focus: None,
+            home_schedule_refresh: false,
             section: Section::Home,
             day: today(),
             period: Period::First,
@@ -598,6 +601,7 @@ impl Desktop {
             });
         });
         if logout {
+            self.home_schedule_refresh = false;
             self.agenda.logout();
             self.username.clear();
             self.section = Section::Home;
@@ -605,12 +609,17 @@ impl Desktop {
         if self.agenda.account_state() != AccountState::SignedIn {
             return;
         }
+        if self.agenda.selected_student() != Some(student.as_str()) {
+            self.home_schedule_refresh = false;
+        }
         self.agenda.select_student(&student);
         ui.separator();
         let seconds = unix_seconds();
         let now = school_clock(seconds);
         if self.section == Section::Timetable {
             schedule_view::picker(ui, &mut self.day, now.day);
+        }
+        if matches!(self.section, Section::Home | Section::Timetable) {
             ui.ctx()
                 .request_repaint_after(Duration::from_secs(60 - seconds % 60));
         }
@@ -626,6 +635,9 @@ impl Desktop {
                 .clicked()
             {
                 self.agenda.refresh(self.query());
+                if self.section == Section::Home {
+                    self.home_schedule_refresh = true;
+                }
             }
             if !wait.is_zero() {
                 ui.label(format!(
@@ -639,15 +651,17 @@ impl Desktop {
         if matches!(self.agenda.data(&query), View::Idle) && self.agenda.retry_after().is_zero() {
             self.agenda.refresh(query);
         }
+        let today_schedule = CalendarRange::school_week(now.day)
+            .ok()
+            .map(PortalQuery::Timetable);
         if self.section == Section::Home
-            && !matches!(self.agenda.data(&query), View::Idle)
+            && !matches!(self.agenda.data(&query), View::Idle | View::Loading { .. })
             && self.agenda.retry_after().is_zero()
-            && let Ok(week) = CalendarRange::school_week(today())
+            && let Some(schedule) = today_schedule
+            && (std::mem::take(&mut self.home_schedule_refresh)
+                || matches!(self.agenda.data(&schedule), View::Idle))
         {
-            let schedule = PortalQuery::Timetable(week);
-            if matches!(self.agenda.data(&schedule), View::Idle) {
-                self.agenda.refresh(schedule);
-            }
+            self.agenda.refresh(schedule);
         }
         ui.separator();
         let selected = egui::ScrollArea::vertical()
@@ -659,7 +673,42 @@ impl Desktop {
             ))
             .show(ui, |ui| {
                 if self.section == Section::Home {
-                    self.home_timetable(ui);
+                    let overview = self.agenda.data(&query);
+                    match overview {
+                        View::Loading { previous: None } => {
+                            ui.label("Se sincronizează datele…");
+                        }
+                        View::Unavailable {
+                            previous: Some(_), ..
+                        } => {
+                            ui.label(
+                                "Sincronizarea a eșuat. Se afișează datele verificate anterior.",
+                            );
+                        }
+                        View::Unavailable { previous: None, .. } => {
+                            ui.label("Sincronizarea datelor de pe pagina Acasă a eșuat.");
+                        }
+                        _ => {}
+                    }
+                    let overview = match verified(overview) {
+                        Some(PortalData::Overview(overview)) => Some(overview.as_ref()),
+                        _ => None,
+                    };
+                    let grades = match verified(self.agenda.data(&PortalQuery::Grades)) {
+                        Some(PortalData::Grades(grades)) => Some(grades),
+                        _ => None,
+                    };
+                    let schedule =
+                        today_schedule.map_or(View::Idle, |query| self.agenda.data(&query));
+                    if let Some(destination) = home_view::home(ui, overview, schedule, grades, now)
+                    {
+                        self.section = match destination {
+                            home_view::Destination::Grades => Section::Grades,
+                            home_view::Destination::Homework => Section::Homework,
+                        };
+                        ui.ctx().request_repaint();
+                    }
+                    return None;
                 }
                 if self.section == Section::Timetable {
                     schedule_view::timetable(ui, self.agenda.data(&query), self.day, now);
@@ -732,31 +781,6 @@ impl Desktop {
         }
     }
 
-    fn home_timetable(&self, ui: &mut egui::Ui) {
-        let today = today();
-        ui.heading("Orarul de azi");
-        if let Ok(week) = CalendarRange::school_week(today) {
-            let schedule = self.agenda.data(&PortalQuery::Timetable(week));
-            match schedule {
-                View::Ready(PortalData::Timetable(data)) => show_lessons(ui, data, today),
-                View::Loading { .. } => {
-                    ui.spinner();
-                }
-                View::Unavailable {
-                    previous: Some(PortalData::Timetable(data)),
-                    ..
-                } => {
-                    ui.label("Orar verificat anterior.");
-                    show_lessons(ui, data, today);
-                }
-                _ => {
-                    ui.label("Orarul este indisponibil.");
-                }
-            }
-        }
-        ui.add_space(12.0);
-    }
-
     fn show_data(&self, ui: &mut egui::Ui, data: &PortalData) {
         match data {
             PortalData::Overview(data) => match self.section {
@@ -790,24 +814,24 @@ impl Desktop {
                         ui.label(format!("{} · {} · {status}", row.date, row.subject));
                     }
                 }
-                Section::Homework => show_homework(ui, data.homework.as_deref()),
-                _ => {
-                    if let Some(name) = &data.profile.name {
-                        ui.heading(name);
-                    }
-                    ui.add_space(12.0);
-                    ui.heading("Note recente");
-                    if let Some(grades) = &data.recent_grades {
-                        for grade in grades {
-                            ui.label(format!("{} · {}", grade.subject, grade.mark.label));
+                Section::Homework => {
+                    let p = Palette::current(ui.ctx());
+                    let today = today();
+                    match data.homework.as_deref() {
+                        Some([]) => {
+                            ui.label("Nicio temă.");
                         }
-                    } else {
-                        ui.label("Notele recente sunt indisponibile.");
+                        Some(tasks) => {
+                            for task in home_view::ordered_homework(tasks, today) {
+                                home_view::task_row(ui, task, today, p);
+                            }
+                        }
+                        None => {
+                            ui.label("Temele sunt indisponibile.");
+                        }
                     }
-                    ui.add_space(12.0);
-                    ui.heading("Teme");
-                    show_homework(ui, data.homework.as_deref());
                 }
+                _ => {}
             },
             PortalData::Timetable(_) | PortalData::Grades(_) => {}
         }
@@ -819,56 +843,6 @@ fn verified(view: View<'_, PortalData>) -> Option<&PortalData> {
         View::Ready(data) => Some(data),
         View::Loading { previous } | View::Unavailable { previous, .. } => previous,
         View::Idle => None,
-    }
-}
-
-fn show_lessons(ui: &mut egui::Ui, data: &open_sime_native::timetable::Timetable, day: LocalDate) {
-    match data.day(day) {
-        Some([]) => {
-            ui.label("Nicio oră în orar.");
-        }
-        Some(lessons) => {
-            for lesson in lessons {
-                ui.heading(&lesson.subject);
-                let format_time = |minutes: u16| format!("{:02}:{:02}", minutes / 60, minutes % 60);
-                ui.label(format!(
-                    "{} – {}",
-                    format_time(lesson.start_minute),
-                    format_time(lesson.end_minute)
-                ));
-                if let Some(teacher) = &lesson.teacher {
-                    ui.label(teacher);
-                }
-                if let Some(room) = &lesson.room {
-                    ui.label(format!("Sala {room}"));
-                }
-                ui.separator();
-            }
-        }
-        None => {
-            ui.label("Orarul pentru această zi este indisponibil.");
-        }
-    }
-}
-
-fn show_homework(ui: &mut egui::Ui, rows: Option<&[open_sime_native::subject::Homework]>) {
-    match rows {
-        Some([]) => {
-            ui.label("Nicio temă.");
-        }
-        Some(rows) => {
-            for task in rows {
-                ui.strong(&task.subject);
-                ui.label(&task.description);
-                if let Some(day) = task.due {
-                    ui.label(day.to_string());
-                }
-                ui.separator();
-            }
-        }
-        None => {
-            ui.label("Temele sunt indisponibile.");
-        }
     }
 }
 
@@ -885,6 +859,9 @@ impl eframe::App for Desktop {
             }
         }
         let signed_in = self.agenda.account_state() == AccountState::SignedIn;
+        if !signed_in {
+            self.home_schedule_refresh = false;
+        }
         if signed_in {
             self.navigation(ctx);
         }
