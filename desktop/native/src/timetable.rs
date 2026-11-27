@@ -1,7 +1,6 @@
 //! Coverage and validation for timetable data in the portal's local timezone.
 
-use std::collections::BTreeMap;
-use std::str::FromStr;
+use std::{collections::BTreeMap, fmt, str::FromStr};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CalendarError {
@@ -11,7 +10,7 @@ pub enum CalendarError {
 }
 
 /// A calendar date after normalization to Europe/Chisinau at the transport boundary.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LocalDate {
     year: u16,
     month: u8,
@@ -19,6 +18,49 @@ pub struct LocalDate {
 }
 
 impl LocalDate {
+    /// Shifts a local calendar date without applying any UTC offset.
+    pub fn shift_days(mut self, days: i8) -> Option<Self> {
+        for _ in 0..days.unsigned_abs() {
+            if days < 0 {
+                if self.day > 1 {
+                    self.day -= 1;
+                    continue;
+                }
+                if self.month == 1 {
+                    self.year = self.year.checked_sub(1).filter(|year| *year > 0)?;
+                    self.month = 12;
+                } else {
+                    self.month -= 1;
+                }
+                self.day = month_length(self.year, self.month);
+            } else if self.day < month_length(self.year, self.month) {
+                self.day += 1;
+            } else {
+                self.day = 1;
+                if self.month == 12 {
+                    self.year += 1;
+                    if self.year > 9999 {
+                        return None;
+                    }
+                    self.month = 1;
+                } else {
+                    self.month += 1;
+                }
+            }
+        }
+        Some(self)
+    }
+
+    fn days_since_monday(self) -> i8 {
+        // 0001-01-01 was a Monday in the proleptic Gregorian calendar.
+        let years = u32::from(self.year) - 1;
+        let before_year = years * 365 + years / 4 - years / 100 + years / 400;
+        let before_month: u32 = (1..self.month)
+            .map(|month| u32::from(month_length(self.year, month)))
+            .sum();
+        ((before_year + before_month + u32::from(self.day) - 1) % 7) as i8
+    }
+
     pub(crate) fn compact(self) -> String {
         format!("{:04}{:02}{:02}", self.year, self.month, self.day)
     }
@@ -46,23 +88,31 @@ impl FromStr for LocalDate {
             .parse()
             .map_err(|_| CalendarError::InvalidDate)?;
         let day: u8 = value[8..].parse().map_err(|_| CalendarError::InvalidDate)?;
-        let leap =
-            year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-        let last = match month {
-            2 if leap => 29,
-            2 => 28,
-            4 | 6 | 9 | 11 => 30,
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            _ => return Err(CalendarError::InvalidDate),
-        };
-        if year == 0 || !(1..=last).contains(&day) {
+        if year == 0 || !(1..=month_length(year, month)).contains(&day) {
             return Err(CalendarError::InvalidDate);
         }
         Ok(Self { year, month, day })
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+impl fmt::Display for LocalDate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+fn month_length(year: u16, month: u8) -> u8 {
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => 0,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct CalendarRange {
     first: LocalDate,
     last: LocalDate,
@@ -77,7 +127,16 @@ impl CalendarRange {
         Ok(Self { first, last })
     }
 
-    pub(crate) fn bounds(self) -> (LocalDate, LocalDate) {
+    /// Returns the portal's complete Monday-to-Sunday window for this date.
+    pub fn school_week(date: LocalDate) -> Result<Self, CalendarError> {
+        let first = date
+            .shift_days(-date.days_since_monday())
+            .ok_or(CalendarError::InvalidRange)?;
+        let last = first.shift_days(6).ok_or(CalendarError::InvalidRange)?;
+        Self::new(first, last)
+    }
+
+    pub fn bounds(self) -> (LocalDate, LocalDate) {
         (self.first, self.last)
     }
 
