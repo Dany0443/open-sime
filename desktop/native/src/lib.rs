@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+pub mod attendance;
 pub mod grades;
 pub mod portal;
 pub mod timetable;
