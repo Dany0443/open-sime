@@ -26,7 +26,7 @@ fn request_uses_raw_dashboard_id_and_its_own_checksum() {
             .ajax(owner, "999999", "SYNTHETIC_REPORT", AjaxKind::Report)
             .unwrap();
         assert_eq!(
-            request.endpoint(),
+            request.endpoint().as_str(),
             "https://agenda.sime.md/ords/wwv_flow.ajax?p_context=main/main-page/999999"
         );
         assert_eq!(request.field("p_flow_id"), Some("104"));

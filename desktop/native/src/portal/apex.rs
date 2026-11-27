@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use super::SessionError;
+use super::{SessionError, destination::PortalUrl};
 use crate::timetable::CalendarRange;
 
 pub enum AjaxKind {
@@ -23,12 +23,12 @@ pub struct DashboardFields<'a> {
 
 /// Contains session material, so this type does not implement Debug.
 pub struct AjaxRequest {
-    endpoint: String,
+    endpoint: PortalUrl,
     form: Vec<(&'static str, String)>,
 }
 
 impl AjaxRequest {
-    pub fn endpoint(&self) -> &str {
+    pub fn endpoint(&self) -> &PortalUrl {
         &self.endpoint
     }
 
@@ -90,12 +90,11 @@ impl DashboardFields<'_> {
                 ("x03", format!("{}235959", last.compact())),
             ]);
         }
-        Ok(AjaxRequest {
-            endpoint: format!(
-                "https://agenda.sime.md/ords/wwv_flow.ajax?p_context=main/main-page/{session}"
-            ),
-            form,
-        })
+        let endpoint = PortalUrl::parse(&format!(
+            "/ords/wwv_flow.ajax?p_context=main/main-page/{session}"
+        ))
+        .map_err(|_| SessionError::IncompleteDashboard)?;
+        Ok(AjaxRequest { endpoint, form })
     }
 }
 

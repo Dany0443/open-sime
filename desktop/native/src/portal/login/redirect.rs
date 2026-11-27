@@ -2,16 +2,16 @@ use std::time::Duration;
 
 use super::LoginError;
 
-const ORIGIN: &str = "https://agenda.sime.md";
+use crate::portal::destination::PortalUrl;
 
 /// The destination and session are sensitive and must stay in memory.
 pub struct DashboardRedirect {
-    endpoint: String,
+    endpoint: PortalUrl,
     session: String,
 }
 
 impl DashboardRedirect {
-    pub fn endpoint(&self) -> &str {
+    pub fn endpoint(&self) -> &PortalUrl {
         &self.endpoint
     }
 
@@ -36,21 +36,11 @@ pub fn parse_redirect(value: &str) -> Result<DashboardRedirect, LoginError> {
         return Err(LoginError::UnexpectedResponse);
     }
     let target = decode_base64(target, false).ok_or(LoginError::UnexpectedResponse)?;
-    if target
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '\\' | '#'))
-    {
-        return Err(LoginError::UnexpectedResponse);
-    }
-    // Strip only the exact trusted authority. A relative destination must
-    // begin at /ords/ so it cannot supply a new scheme or network authority.
-    let relative = target.strip_prefix(ORIGIN).unwrap_or(&target);
-    let (path, query) = relative
+    let endpoint = PortalUrl::parse(&target).map_err(|_| LoginError::UnexpectedResponse)?;
+    let (_, query) = endpoint
+        .as_str()
         .split_once('?')
         .ok_or(LoginError::UnexpectedResponse)?;
-    if !path.starts_with("/ords/") {
-        return Err(LoginError::UnexpectedResponse);
-    }
     let mut sessions = query
         .split(['&', ';'])
         .filter_map(|part| part.strip_prefix("session="));
@@ -61,10 +51,8 @@ pub fn parse_redirect(value: &str) -> Result<DashboardRedirect, LoginError> {
     if sessions.next().is_some() {
         return Err(LoginError::UnexpectedResponse);
     }
-    Ok(DashboardRedirect {
-        endpoint: format!("{ORIGIN}{relative}"),
-        session: session.to_owned(),
-    })
+    let session = session.to_owned();
+    Ok(DashboardRedirect { endpoint, session })
 }
 
 fn notification_error(value: &str) -> LoginError {

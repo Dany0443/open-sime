@@ -31,7 +31,7 @@ fn fixture_value(fixture: &str) -> String {
 fn fixture_redirect_resolves_to_the_portal_without_running_javascript() {
     let target = parse_redirect(&fixture_value(SUCCESS)).unwrap();
     assert_eq!(
-        target.endpoint(),
+        target.endpoint().as_str(),
         "https://agenda.sime.md/ords/r/agenda/main/main-page?session=999999"
     );
     assert_eq!(target.session(), "999999");
