@@ -17,21 +17,21 @@ use crate::appearance::{self, Palette};
 
 struct SubjectRow<'a> {
     label: &'a str,
-    reports: [Option<&'a Subject>; 2],
-    ambiguous_reports: [bool; 2],
+    reports: [Option<&'a Subject>; 3],
+    ambiguous_reports: [bool; 3],
 }
 
 fn subject_rows(book: &Gradebook) -> Vec<SubjectRow<'_>> {
     let mut result = Vec::<SubjectRow<'_>>::new();
     let mut indices = BTreeMap::new();
-    for (index, report) in [&book.first, &book.second].into_iter().enumerate() {
-        if let Ok(subjects) = report {
+    for (index, report) in book.subjects_by_period().into_iter().enumerate() {
+        if let Some(subjects) = report {
             for subject in subjects {
                 let row = *indices.entry(subject.label.as_str()).or_insert_with(|| {
                     result.push(SubjectRow {
                         label: &subject.label,
-                        reports: [None; 2],
-                        ambiguous_reports: [false; 2],
+                        reports: [None; 3],
+                        ambiguous_reports: [false; 3],
                     });
                     result.len() - 1
                 });
@@ -128,10 +128,7 @@ const PERIODS: [(Period, Message); 3] = [
 
 pub fn has_subject(book: &Gradebook, label: &str) -> bool {
     let mut found = false;
-    for report in [&book.first, &book.second]
-        .into_iter()
-        .filter_map(|report| report.as_ref().ok())
-    {
+    for report in book.subjects_by_period().into_iter().flatten() {
         let mut subjects = report.iter().filter(|subject| subject.label == label);
         found |= subjects.next().is_some();
         if subjects.next().is_some() {
@@ -429,6 +426,7 @@ pub fn dashboard_grades(
             }
         }
     } else if missing == [true; 2]
+        && book.is_none_or(|book| book.unassigned.is_empty())
         && let Some(recent) = overview
             .recent_grades
             .as_ref()
@@ -1488,6 +1486,20 @@ mod tests {
             _ => None,
         })
         .collect()
+    }
+
+    #[test]
+    fn unassigned_full_report_displays_marks_for_subjects_on_both_layouts() {
+        let missing = Err(SessionError::IncompleteDashboard);
+        let mut book = Gradebook::new(missing.clone(), missing);
+        book.unassigned
+            .push(subject("Muzică", "Profesor de test", Period::Unknown));
+        for width in [400.0, 1000.0] {
+            let text = grade_text(&book, width);
+            assert!(text.iter().any(|value| value == "Muzică"));
+            assert!(text.iter().any(|value| value == "9"));
+        }
+        assert!(has_subject(&book, "Muzică"));
     }
 
     #[test]

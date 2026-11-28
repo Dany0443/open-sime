@@ -80,6 +80,63 @@ fn report_plugin_accepts_whitespace_between_apex_arguments() {
 }
 
 #[test]
+fn grades_find_androids_semester_region_and_apex_header_tokens() {
+    let html = fixture!("dashboard_student_a_sanitized.html")
+        .replace("id=\"SEMESTER_REG_1\"", "id=\"sem1\"")
+        .replace("headers=\"DISCIPLINA\"", "headers=\"scope disciplina\"")
+        .replace(
+            "headers=\"LISTA_EVALUATION\"",
+            "headers=\"scope lista_evaluation\"",
+        );
+    let ReportSource::Inline(subjects) = Documents.report_source(&html, Period::First).unwrap()
+    else {
+        panic!("expected the inline first-semester report");
+    };
+    assert_eq!(subjects[0].label, "Matematica");
+    assert_eq!(
+        subjects[0]
+            .marks
+            .iter()
+            .map(|mark| mark.label.as_str())
+            .collect::<Vec<_>>(),
+        ["8", "10"]
+    );
+}
+
+#[test]
+fn grades_keep_both_semesters_from_androids_combined_report_shape() {
+    let html = fixture!("dashboard_student_a_sanitized.html")
+        .replace("id=\"SEMESTER_REG_1\"", "id=\"combined-report\"")
+        .replace("headers=\"LISTA_EVALUATION\"", "headers=\"LISTA_EVALUATION_1\"")
+        .replace("<td headers=\"MED_SEM\">", "<td headers=\"LISTA_EVALUATION_2\"><span title=\"20.02.2027\">7</span></td><td headers=\"MED_SEM1\">");
+    for (period, labels) in [
+        (Period::First, &["8", "10"][..]),
+        (Period::Second, &["7"][..]),
+    ] {
+        let ReportSource::Inline(subjects) = Documents.report_source(&html, period).unwrap() else {
+            panic!("expected semester from the combined report");
+        };
+        let marks = &subjects[0].marks;
+        assert_eq!(
+            marks
+                .iter()
+                .map(|mark| mark.label.as_str())
+                .collect::<Vec<_>>(),
+            labels
+        );
+        assert!(marks.iter().all(|mark| mark.period == period));
+        let ajax_subjects = Documents.report_rows(&html, period).unwrap();
+        assert!(
+            ajax_subjects[0]
+                .marks
+                .iter()
+                .map(|mark| (mark.label.as_str(), mark.period))
+                .eq(marks.iter().map(|mark| (mark.label.as_str(), mark.period)))
+        );
+    }
+}
+
+#[test]
 fn dashboard_parsing_preserves_student_ownership_and_missing_reports() {
     let docs = Documents;
     let first = fixture!("dashboard_student_a_sanitized.html");
@@ -417,7 +474,47 @@ fn public_dialog_supports_the_current_portal_escape_format() {
 }
 
 #[test]
-fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
+fn grade_reports_keep_dates_and_values_in_non_span_wrappers() {
+    let html = fixture!("report_sem1_marks_theses_qualifiers.html").replace(
+        r#"<span title="12.10.2026">8</span>, <span title="19.10.2026">10</span>"#,
+        r#"<b title="12.10.2026">8</b>, <em data-date="19.10.2026">10</em>"#,
+    );
+    let subjects = Documents.report_rows(&html, Period::First).unwrap();
+    let marks = &subjects[0].marks;
+    assert_eq!(marks.len(), 3);
+    assert_eq!(marks[0].label, "8");
+    assert_eq!(marks[0].date, Some("2026-10-12".parse().unwrap()));
+    assert_eq!(marks[1].label, "10");
+    assert_eq!(marks[1].date, Some("2026-10-19".parse().unwrap()));
+    assert!(marks[2].thesis);
+}
+
+#[test]
+fn unassigned_report_requires_one_recognized_table() {
+    let html = fixture!("report_sem1_marks_theses_qualifiers.html");
+    let nested = format!("<table><tr><td>{html}</td></tr></table>");
+    let source = Documents.report_source(&nested, Period::Unknown).unwrap();
+    let ReportSource::Inline(subjects) = source else {
+        panic!("expected the unassigned report");
+    };
+    assert_eq!(subjects.len(), 3);
+    assert!(
+        subjects
+            .iter()
+            .flat_map(|subject| &subject.marks)
+            .all(|mark| mark.period == Period::Unknown)
+    );
+    let duplicate = format!("{html}{html}");
+    assert!(matches!(
+        Documents
+            .report_source(&duplicate, Period::Unknown)
+            .unwrap(),
+        ReportSource::Unavailable
+    ));
+}
+
+#[test]
+fn concrete_documents_load_reports_and_calendar_for_two_students() {
     use open_sime_native::portal::{
         apex::AjaxRequest,
         client::{HttpError, PortalClient, PortalData, PortalHttp, PortalQuery, Response},
@@ -456,6 +553,23 @@ fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
             referer: &PortalUrl,
         ) -> Result<Response, HttpError> {
             let payload = request.field("p_json").unwrap();
+            if request.field("x01").is_none() {
+                let expected_plugin = self.0.pop_front().expect("unexpected grade request");
+                assert_eq!(request.field("p_request"), Some(expected_plugin.as_str()));
+                let expected_item = if expected_plugin.ends_with("_1") {
+                    assert!(referer.as_str().contains("ID_501"));
+                    assert_eq!(request.field("p_flow_id"), Some("105"));
+                    assert_eq!(request.field("p_flow_step_id"), Some("2"));
+                    r#""v":"ID_101","ck":"A_ITEM_CHECKSUM_SANITIZED""#
+                } else {
+                    assert!(referer.as_str().contains("ID_601"));
+                    assert_eq!(request.field("p_flow_id"), Some("104"));
+                    assert_eq!(request.field("p_flow_step_id"), Some("1"));
+                    r#""v":"ID_201","ck":"ITEM_CHECKSUM_SANITIZED""#
+                };
+                assert!(payload.contains(expected_item));
+                return self.get(request.endpoint());
+            }
             if payload.contains(r#""v":"ID_201""#) {
                 assert_eq!(
                     request.field("p_request"),
@@ -486,6 +600,27 @@ fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
     let events: serde_json::Value = serde_json::from_str(calendar).unwrap();
     let one_absence = serde_json::json!([events[1]]).to_string();
     let teachers_next_week = calendar.replace("2026-10-24", "2026-11-02");
+    let a_dashboard = fixture!("dashboard_student_a_sanitized.html")
+        .replace(
+            "id=\"pFlowId\" name=\"p_flow_id\" value=\"104\"",
+            "name=\"p_flow_id\" value=\"105\"",
+        )
+        .replace(
+            "id=\"pFlowStepId\" name=\"p_flow_step_id\" value=\"1\"",
+            "name=\"p_flow_step_id\" value=\"2\"",
+        )
+        .replace("ITEM_CHECKSUM_SANITIZED", "A_ITEM_CHECKSUM_SANITIZED")
+        .replace("headers=\"LISTA_EVALUATION\"", "headers=\"incomplete\"");
+    let semester_report = fixture!("report_sem1_marks_theses_qualifiers.html");
+    let second_report = semester_report
+        .replace("Fizica", "Matematica")
+        .replace(">8</span>", ">7</span>");
+    let b_report = semester_report
+        .replace("Fizica", "Istoria")
+        .replace(">8</span>", ">6</span>");
+    let unassigned_dashboard = fixture!("dashboard_student_a_sanitized.html")
+        .replace("id=\"SEMESTER_REG_1\"", "id=\"gradebook\"")
+        .replace("apex.widget.report.init(", "unused_fixture_report_init(");
     let http = Script(
         [
             fixture!("public_entry_parent_and_student.html"),
@@ -502,6 +637,15 @@ fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
             fixture!("dashboard_student_a_sanitized.html"),
             fixture!("dashboard_student_b_sanitized.html"),
             &teachers_next_week,
+            &a_dashboard,
+            "PLUGIN=AJAX_SEM1_SANITIZED_1",
+            semester_report,
+            "PLUGIN=AJAX_SEM2_SANITIZED_1",
+            &second_report,
+            fixture!("dashboard_student_b_sanitized.html"),
+            "PLUGIN=AJAX_SEM2_SANITIZED_2",
+            &b_report,
+            &unassigned_dashboard,
         ]
         .into_iter()
         .map(str::to_owned)
@@ -557,6 +701,41 @@ fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
             .teacher
             .as_deref(),
         Some("Profesor 1")
+    );
+    let mut grades = |student| {
+        signed
+            .session
+            .read(student, |portal, page| portal.grades(page))
+            .unwrap()
+    };
+    let a = grades(&signed.initial_student);
+    let first = a.first.unwrap();
+    let second_term = a.second.unwrap();
+    assert_eq!(first[0].label, "Fizica");
+    assert_eq!(first[0].marks.len(), 3);
+    assert_eq!(second_term[0].label, "Matematica");
+    assert_eq!(second_term[0].marks.len(), 3);
+    assert_eq!(second_term[0].marks[0].label, "7");
+    assert!(
+        second_term[0]
+            .marks
+            .iter()
+            .all(|mark| mark.period == Period::Second)
+    );
+    let b = grades(second);
+    assert_eq!(b.first.unwrap()[0].label, "Istoria");
+    let b_second = b.second.unwrap();
+    assert_eq!(b_second[0].label, "Istoria");
+    assert_eq!(b_second[0].marks[0].label, "6");
+    let unassigned = grades(&signed.initial_student);
+    assert!(!unassigned.fresh());
+    assert_eq!(unassigned.unassigned[0].label, "Matematica");
+    assert_eq!(unassigned.unassigned[0].marks.len(), 2);
+    assert!(
+        unassigned.unassigned[0]
+            .marks
+            .iter()
+            .all(|mark| mark.period == Period::Unknown)
     );
 }
 

@@ -122,6 +122,7 @@ pub trait OverviewDocuments {
 pub struct Gradebook {
     pub first: Result<Vec<Subject>, SessionError>,
     pub second: Result<Vec<Subject>, SessionError>,
+    pub unassigned: Vec<Subject>,
     cached: [bool; 2],
 }
 
@@ -133,12 +134,21 @@ impl Gradebook {
         Self {
             first,
             second,
+            unassigned: Vec::new(),
             cached: [false; 2],
         }
     }
 
     pub fn fresh(&self) -> bool {
         self.first.is_ok() && self.second.is_ok() && !self.cached.contains(&true)
+    }
+
+    pub fn subjects_by_period(&self) -> [Option<&[Subject]>; 3] {
+        [
+            self.first.as_deref().ok(),
+            self.second.as_deref().ok(),
+            Some(&self.unassigned),
+        ]
     }
 
     pub fn semester_cached(&self, period: Period) -> bool {
@@ -161,6 +171,9 @@ impl Gradebook {
                 *next = old;
                 self.cached[index] = true;
             }
+        }
+        if self.first.is_ok() || self.second.is_ok() {
+            self.unassigned.clear();
         }
     }
 }
@@ -564,10 +577,19 @@ impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
             let second = keep_report(self.semester_report(page, Period::Second, second))?;
             (first, second)
         };
-        if let (Err(error), Err(_)) = (&first, &second) {
-            return Err(*error);
+        let mut book = Gradebook::new(first, second);
+        if let (Err(error), Err(_)) = (&book.first, &book.second) {
+            let source = self
+                .documents
+                .report_source(&page.response.body, Period::Unknown);
+            if let Ok(ReportSource::Inline(rows)) = source {
+                book.unassigned = rows;
+            }
+            if book.unassigned.is_empty() {
+                return Err(*error);
+            }
         }
-        Ok(Gradebook::new(first, second))
+        Ok(book)
     }
 
     fn semester_report(

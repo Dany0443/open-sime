@@ -203,6 +203,13 @@ impl PortalDocuments for Documents {
 
 fn ajax_fields(doc: &Html, plugin: &str) -> Result<AjaxFields, SessionError> {
     let required = |id| input(doc, id).map(str::to_owned).ok_or(INCOMPLETE);
+    let flow_item = |query, default| {
+        attr(doc, query, "value")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(default)
+            .to_owned()
+    };
     Ok(AjaxFields {
         raw_student: required("P1_ELEVE_ID")?,
         checksum: attr(doc, "input[data-for='P1_ELEVE_ID']", "value")
@@ -210,8 +217,8 @@ fn ajax_fields(doc: &Html, plugin: &str) -> Result<AjaxFields, SessionError> {
             .to_owned(),
         salt: required("pSalt")?,
         protected: required("pPageItemsProtected")?,
-        flow: input(doc, "pFlowId").unwrap_or("104").to_owned(),
-        step: input(doc, "pFlowStepId").unwrap_or("1").to_owned(),
+        flow: flow_item("input#pFlowId, input[name='p_flow_id']", "104"),
+        step: flow_item("input#pFlowStepId, input[name='p_flow_step_id']", "1"),
         plugin: plugin.to_owned(),
     })
 }
@@ -458,39 +465,41 @@ fn portal_date(value: &str) -> Option<LocalDate> {
 }
 
 fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> Vec<RecordedMark> {
-    let span_selector = selector("span");
-    let spans = cell
-        .select(&span_selector)
-        .filter(|span| span.select(&span_selector).next().is_none())
-        .collect::<Vec<_>>();
-    let sources = if spans.is_empty() {
-        vec![(text(cell), None, thesis)]
-    } else {
-        let mut sources: Vec<_> = cell
-            .children()
-            .filter_map(|node| node.value().as_text())
-            .map(|raw| (raw.to_string(), None, thesis))
-            .collect();
-        sources.extend(spans.into_iter().map(|span| {
-            let wrapper = span
-                .parent()
-                .and_then(ElementRef::wrap)
-                .filter(|parent| parent.value().name() == "span");
-            let title = span
-                .value()
-                .attr("title")
-                .or_else(|| wrapper.and_then(|parent| parent.value().attr("title")));
-            let has_thesis_class = |element: ElementRef<'_>| {
-                element.value().classes().any(|class| class == "nota-teza")
-            };
-            (
-                text(span),
-                title,
-                thesis || has_thesis_class(span) || wrapper.is_some_and(has_thesis_class),
-            )
-        }));
-        sources
-    };
+    // Read a leaf element once and retain plain text alongside wrapped marks.
+    let sources = cell.descendants().filter_map(|node| {
+        let (value, enclosing) = if let Some(element) = ElementRef::wrap(node) {
+            if element == cell || element.child_elements().next().is_some() {
+                return None;
+            }
+            (text(element), element)
+        } else {
+            let value = node.value().as_text()?;
+            let parent = ElementRef::wrap(node.parent()?)?;
+            if parent != cell && parent.child_elements().next().is_none() {
+                return None;
+            }
+            (value.to_string(), parent)
+        };
+        let mut title = None;
+        let mut is_thesis = thesis;
+        for element in std::iter::once(enclosing)
+            .chain(enclosing.ancestors().filter_map(ElementRef::wrap))
+            .take_while(|element| *element != cell)
+        {
+            let tag = element.value();
+            if matches!(tag.name(), "script" | "style" | "template") {
+                return None;
+            }
+            // UNVERIFIED alternate metadata attributes mirror Android.
+            title = title.or_else(|| {
+                ["title", "data-date", "data-title", "aria-label"]
+                    .into_iter()
+                    .find_map(|name| tag.attr(name).filter(|value| !value.is_empty()))
+            });
+            is_thesis |= tag.classes().any(|class| class == "nota-teza");
+        }
+        Some((value, title, is_thesis))
+    });
     let mut parsed = Vec::new();
     for (raw, title, thesis) in sources {
         // A comma followed by a space separates marks. A decimal comma
@@ -522,19 +531,75 @@ fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> V
     parsed
 }
 
-fn report(scope: ElementRef<'_>, period: Period) -> Result<Vec<Subject>, SessionError> {
+struct ReportColumns {
+    marks: &'static [&'static str],
+    thesis: &'static [&'static str],
+    average: &'static [&'static str],
+}
+
+// UNVERIFIED aliases mirror the Android parser. Match whole header tokens
+// so a combined report's term-specific columns cannot match an ordinary report.
+const SEMESTER_COLUMNS: ReportColumns = ReportColumns {
+    marks: &["LISTA_EVALUATION", "EVALUATION", "NOTE", "MARKS"],
+    thesis: &["TEZA", "NOTA_TEZA", "THESIS"],
+    average: &["MED_SEM", "MEDIA_SEM", "MEDIA"],
+};
+
+// UNVERIFIED combined-report columns are limited to the Android parser's
+// explicitly numbered semesters. An ordinary column cannot identify a term.
+const COMBINED_COLUMNS: [ReportColumns; 2] = [
+    ReportColumns {
+        marks: &["LISTA_EVALUATION_1", "EVAL_SEM1", "NOTE_SEM1", "SEM1_NOTE"],
+        thesis: &["TEZA_SEM1", "TEZA1", "NOTA_TEZA1"],
+        average: &["MED_SEM1", "MED_SEM_1", "MEDIA_SEM1", "SEM1_MED"],
+    },
+    ReportColumns {
+        marks: &["LISTA_EVALUATION_2", "EVAL_SEM2", "NOTE_SEM2", "SEM2_NOTE"],
+        thesis: &["TEZA_SEM2", "TEZA2", "NOTA_TEZA2"],
+        average: &["MED_SEM2", "MED_SEM_2", "MEDIA_SEM2", "SEM2_MED"],
+    },
+];
+
+fn report(
+    scope: ElementRef<'_>,
+    period: Period,
+    columns: &ReportColumns,
+) -> Result<Vec<Subject>, SessionError> {
     let mut subjects = Vec::new();
     for row in scope.select(&selector("tr")) {
-        let cell = |header| {
-            row.select(&selector(&format!("td[headers='{header}']")))
-                .next()
+        if scope.value().name() == "table"
+            && row
+                .ancestors()
+                .filter_map(ElementRef::wrap)
+                .find(|element| element.value().name() == "table")
+                != Some(scope)
+        {
+            continue;
+        }
+        let cell = |names: &[&str]| {
+            let mut matches = row.child_elements().filter(|cell| {
+                cell.value().name() == "td"
+                    && cell.value().attr("headers").is_some_and(|headers| {
+                        headers
+                            .split_ascii_whitespace()
+                            .any(|token| names.iter().any(|name| token.eq_ignore_ascii_case(name)))
+                    })
+            });
+            let value = matches.next();
+            if matches.next().is_some() {
+                return Err(INCOMPLETE);
+            }
+            Ok(value)
         };
-        let Some(subject) = cell("DISCIPLINA").and_then(|cell| label(&text(cell))) else {
+        // UNVERIFIED alternate subject and teacher headings mirror Android.
+        let Some(subject) = cell(&["DISCIPLINA", "DISCIPLINE", "MATERIA", "OBIECT"])?
+            .and_then(|cell| label(&text(cell)))
+        else {
             continue;
         };
-        let evaluations = cell("LISTA_EVALUATION").ok_or(INCOMPLETE)?;
+        let evaluations = cell(columns.marks)?.ok_or(INCOMPLETE)?;
         let mut grades = marks(evaluations, period, false, 0);
-        if let Some(thesis) = cell("TEZA") {
+        if let Some(thesis) = cell(columns.thesis)? {
             grades.extend(marks(thesis, period, true, grades.len()));
         }
         // The web view shows undated marks first, followed by ascending dates.
@@ -550,9 +615,9 @@ fn report(scope: ElementRef<'_>, period: Period) -> Result<Vec<Subject>, Session
         };
         subjects.push(Subject {
             label: subject,
-            teacher: cell("PROFESOR").and_then(|cell| label(&text(cell))),
+            teacher: cell(&["PROFESOR", "CADRU", "TEACHER"])?.and_then(|cell| label(&text(cell))),
             scale,
-            reported_average: cell("MED_SEM").and_then(|cell| {
+            reported_average: cell(columns.average)?.and_then(|cell| {
                 let value = text(cell);
                 match parse_token(&value)?.value {
                     Grade::Numeric(average) => Some(average),
@@ -570,13 +635,33 @@ fn report(scope: ElementRef<'_>, period: Period) -> Result<Vec<Subject>, Session
 }
 
 fn inline_report(doc: &Html, period: Period, number: u8) -> Option<Vec<Subject>> {
-    let region = selector(&format!("#SEMESTER_REG_{number}"));
-    let mut regions = doc.select(&region);
-    let scope = regions.next()?;
-    if regions.next().is_some() {
-        return None;
+    // UNVERIFIED alternate IDs match the explicit semester regions in Android.
+    for id in [
+        format!("sem{number}"),
+        format!("SEMESTER_REG_{number}"),
+        format!("R_SEM{number}"),
+    ] {
+        let region = selector(&format!("[id='{id}' i]"));
+        let mut regions = doc.select(&region);
+        if let Some(scope) = regions.next() {
+            if regions.next().is_some() {
+                return None;
+            }
+            if let Ok(rows) = report(scope, period, &SEMESTER_COLUMNS) {
+                return Some(rows);
+            }
+        }
     }
-    report(scope, period).ok()
+    None
+}
+
+fn unique_report(doc: &Html, period: Period, columns: &ReportColumns) -> Option<Vec<Subject>> {
+    let table = selector("table");
+    let mut tables = doc
+        .select(&table)
+        .filter_map(|table| report(table, period, columns).ok());
+    let rows = tables.next()?;
+    tables.next().is_none().then_some(rows)
 }
 
 fn report_plugin(doc: &Html, number: u8) -> Option<String> {
@@ -604,13 +689,19 @@ fn report_plugin(doc: &Html, number: u8) -> Option<String> {
 
 impl GradeDocuments for Documents {
     fn report_source(&self, body: &str, period: Period) -> Result<ReportSource, SessionError> {
+        let doc = Html::parse_document(body);
         let number = match period {
             Period::First => 1,
             Period::Second => 2,
-            Period::Unknown => return Err(INCOMPLETE),
+            // A unique grade table without period evidence can still supply marks.
+            Period::Unknown => {
+                return Ok(unique_report(&doc, period, &SEMESTER_COLUMNS)
+                    .map_or(ReportSource::Unavailable, ReportSource::Inline));
+            }
         };
-        let doc = Html::parse_document(body);
-        if let Some(rows) = inline_report(&doc, period, number) {
+        if let Some(rows) = inline_report(&doc, period, number)
+            .or_else(|| unique_report(&doc, period, &COMBINED_COLUMNS[usize::from(number - 1)]))
+        {
             return Ok(ReportSource::Inline(rows));
         }
         match report_plugin(&doc, number) {
@@ -620,7 +711,15 @@ impl GradeDocuments for Documents {
     }
 
     fn report_rows(&self, body: &str, period: Period) -> Result<Vec<Subject>, SessionError> {
-        report(Html::parse_fragment(body).root_element(), period)
+        let doc = Html::parse_fragment(body);
+        report(doc.root_element(), period, &SEMESTER_COLUMNS).or_else(|error| {
+            let columns = match period {
+                Period::First => &COMBINED_COLUMNS[0],
+                Period::Second => &COMBINED_COLUMNS[1],
+                Period::Unknown => return Err(error),
+            };
+            unique_report(&doc, period, columns).ok_or(error)
+        })
     }
 }
 
