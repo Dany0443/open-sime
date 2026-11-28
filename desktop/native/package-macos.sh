@@ -4,7 +4,7 @@
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
-    printf 'Usage: %s <macOS executable> <output.app>\n' "${0##*/}" >&2
+    printf 'Usage: %s <macOS executable> <output.app or output.dmg>\n' "${0##*/}" >&2
     exit 2
 fi
 
@@ -14,9 +14,14 @@ output=$(cd -- "$(dirname -- "$2")" && pwd)/$(basename -- "$2")
 app_id=md.sime.opensime.native
 app_name='Open SIME Native'
 executable=open-sime-native
+host=$(uname -s)
 
-if [[ "$output" != *.app || -e "$output" || -L "$output" ]]; then
-    printf 'Expected an unused .app output path: %s\n' "$output" >&2
+if [[ ! ( "$output" == *.app || "$output" == *.dmg ) || -e "$output" || -L "$output" ]]; then
+    printf 'Expected an unused .app or .dmg output path: %s\n' "$output" >&2
+    exit 2
+fi
+if [[ "$output" == *.dmg && "$host" != Darwin ]]; then
+    printf 'Creating a DMG requires macOS and hdiutil.\n' >&2
     exit 2
 fi
 
@@ -33,7 +38,11 @@ fi
 
 work=$(mktemp -d "$(dirname -- "$output")/.open-sime-macos.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-bundle="$work/${output##*/}"
+if [[ "$output" == *.dmg ]]; then
+    bundle="$work/volume/$app_name.app"
+else
+    bundle="$work/${output##*/}"
+fi
 contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 install -m 0755 "$binary" "$contents/MacOS/$executable"
@@ -67,16 +76,24 @@ cat >"$contents/Info.plist" <<PLIST
 PLIST
 
 # Ad-hoc signing is for local preview builds. Sign and verify before publishing the bundle.
-if [[ "$(uname -s)" == Darwin ]]; then
+if [[ "$host" == Darwin ]]; then
     plutil -lint "$contents/Info.plist"
     codesign --force --sign - "$bundle"
     codesign --verify --strict "$bundle"
 fi
 
-# Reserve the destination first so a concurrently created bundle is never overwritten.
-mkdir "$output"
-if ! mv "$contents" "$output/Contents"; then
-    rmdir "$output"
-    exit 1
+if [[ "$output" == *.dmg ]]; then
+    ln -s /Applications "$work/volume/Applications"
+    image="$work/native.dmg"
+    hdiutil create -srcfolder "$work/volume" -volname "$app_name" -format UDZO -fs HFS+ "$image"
+    hdiutil verify "$image"
+    ln -n "$image" "$output"
+else
+    # Reserve the destination first so a concurrently created bundle is never overwritten.
+    mkdir "$output"
+    if ! mv "$contents" "$output/Contents"; then
+        rmdir "$output"
+        exit 1
+    fi
 fi
 printf '%s\n' "$output"

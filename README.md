@@ -42,7 +42,7 @@ The Linux client supports Wayland and X11. The desktop CI configuration builds t
 
 Native executables also accept `--smoke-test` to open, render, and close the sign-in window without loading saved sessions or preferences. Linux CI runs this check from the packaged AppImage.
 
-For desktop testing, download the `open-sime-native-*` artifact for your runner from the CI run’s **Artifacts** section. Extract the download, then extract the platform archive inside it. Linux includes the executable AppImage, Windows includes the portable executable and its licenses, and macOS includes an ad-hoc-signed preview app. Choose `macos-15` for Apple Silicon or `macos-15-intel` for Intel.
+For desktop testing, download the `open-sime-native-*` artifact for your runner from the CI run’s **Artifacts** section. Inside the download, Linux provides a tarball with an executable AppImage, Windows provides a portable ZIP, and macOS provides a DMG with an ad-hoc-signed preview app. Choose `macos-15` for Apple Silicon or `macos-15-intel` for Intel.
 
 On Linux, the native client uses the system's graphics and keyboard libraries. X11 needs `libxkbcommon-x11.so.0`, which Debian and Ubuntu provide in `libxkbcommon-x11-0`.
 
@@ -55,12 +55,11 @@ pwsh -File desktop/native/package-windows.ps1 desktop/native/target/release/open
 
 Extract the archive and open `Open SIME Native.exe`.
 
-On macOS, run the following from the repository root to build and package an app for the Mac you are using.
+On macOS, run the following from the repository root to build a disk image for the Mac you are using.
 
 ```sh
 cargo build --locked --release --manifest-path desktop/native/Cargo.toml
-desktop/native/package-macos.sh desktop/native/target/release/open-sime-native "Open SIME Native.app"
-"./Open SIME Native.app/Contents/MacOS/open-sime-native" --smoke-test
+desktop/native/package-macos.sh desktop/native/target/release/open-sime-native "$HOME/Desktop/Open-SIME-Native.dmg"
 ```
 
 For a Linux AppImage intended to run across distributions, build the release binary on the oldest distribution you plan to support. The AppImage packager uses that binary as-is, including its glibc requirements. For example, a native build made on Debian 12 can be packaged with `desktop/native/package-appimage.sh` and tested there before distributing it to users on newer systems.

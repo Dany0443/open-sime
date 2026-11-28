@@ -213,18 +213,19 @@ jobs:
           ./tests/windows-package.ps1 target/release/open-sime-native.exe `
             -Output (Join-Path $preview 'Open-SIME-Native-Windows-x64.zip')
 
-      - name: Package and check macOS app
+      - name: Package and check macOS disk image
         if: runner.os == 'macOS'
+        timeout-minutes: 5
         run: |
-          bundle="$RUNNER_TEMP/Open SIME Native.app"
-          archive="$RUNNER_TEMP/native-preview/Open-SIME-Native-macOS.zip"
-          extracted="$RUNNER_TEMP/native-preview-check/Open SIME Native.app"
-          ./package-macos.sh target/release/open-sime-native "$bundle"
-          mkdir -p "$RUNNER_TEMP/native-preview"
-          ditto -c -k --sequesterRsrc --keepParent "$bundle" "$archive"
-          ditto -x -k "$archive" "$RUNNER_TEMP/native-preview-check"
-          codesign --verify --strict "$extracted"
-          test "$("$extracted/Contents/MacOS/open-sime-native" --version)" = \
+          image="$RUNNER_TEMP/native-preview/Open-SIME-Native-macOS.dmg"
+          mount="$RUNNER_TEMP/native-preview-check"
+          mkdir -p "$RUNNER_TEMP/native-preview" "$mount"
+          ./package-macos.sh target/release/open-sime-native "$image"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
+          trap 'hdiutil detach "$mount"' EXIT
+          bundle="$mount/Open SIME Native.app"
+          codesign --verify --strict "$bundle"
+          test "$("$bundle/Contents/MacOS/open-sime-native" --version)" = \
             "$(target/release/open-sime-native --version)"
 
       - name: Upload checked native package
