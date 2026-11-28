@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::{
     attendance::{Absence, ReportedTotals, Status},
-    grades::{Grade, Period, Scale, parse_token},
+    grades::{Grade, Period, Scale, descriptor_subject, parse_token},
     overview::{AttendanceReport, Overview, Profile, RecentGrade},
     subject::{Homework, RecordedMark, Subject},
     timetable::{Lesson, LocalDate, school_time_at_utc, shift_minutes},
@@ -473,7 +473,13 @@ fn thesis_label(value: &str) -> bool {
         .any(|word| matches!(word.to_lowercase().as_str(), "teza" | "teză"))
 }
 
-fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> Vec<RecordedMark> {
+fn marks(
+    cell: ElementRef<'_>,
+    period: Period,
+    thesis: bool,
+    offset: usize,
+    descriptor: bool,
+) -> Vec<RecordedMark> {
     // Read a leaf element once and retain plain text alongside wrapped marks.
     let sources = cell.descendants().filter_map(|node| {
         let (value, enclosing) = if let Some(element) = ElementRef::wrap(node) {
@@ -516,7 +522,16 @@ fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> V
             continue;
         };
         let mut tokens = vec![whole];
-        if matches!(tokens[0].value, Grade::Other) {
+        if descriptor {
+            let group: Vec<_> = raw.split(", ").map(str::trim).collect();
+            if group.len() > 1
+                && group
+                    .iter()
+                    .all(|code| !code.is_empty() && code.bytes().all(|byte| byte.is_ascii_digit()))
+            {
+                tokens = group.into_iter().filter_map(parse_token).collect();
+            }
+        } else if matches!(tokens[0].value, Grade::Other) {
             // Split only if every part is a known mark. Try separators that
             // preserve a decimal comma before checking a compact list.
             for separator in [", ", " ", ","] {
@@ -542,7 +557,11 @@ fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> V
         for token in tokens {
             parsed.push(RecordedMark {
                 id: (offset + parsed.len()).to_string(),
-                value: token.value,
+                value: if descriptor {
+                    Grade::Other
+                } else {
+                    token.value
+                },
                 label: token.label.to_owned(),
                 date,
                 period,
@@ -641,11 +660,13 @@ fn report(
         else {
             continue;
         };
+        let descriptor = descriptor_subject(&subject);
         let evaluations = cell(columns.marks)?;
         let average = cell(columns.average)?;
-        let mut grades = evaluations.map_or_else(Vec::new, |cell| marks(cell, period, false, 0));
+        let mut grades =
+            evaluations.map_or_else(Vec::new, |cell| marks(cell, period, false, 0, descriptor));
         if let Some(thesis) = cell(columns.thesis)? {
-            grades.extend(marks(thesis, period, true, grades.len()));
+            grades.extend(marks(thesis, period, true, grades.len(), descriptor));
         }
         // An average-only row is valid within a grade report. An average-only
         // table cannot establish that the semester's marks were supplied.
@@ -658,7 +679,9 @@ fn report(
         }
         // The web view shows undated marks first, followed by ascending dates.
         grades.sort_by_key(|mark| mark.date);
-        let scale = if !grades.is_empty()
+        let scale = if descriptor {
+            Scale::Descriptor
+        } else if !grades.is_empty()
             && grades
                 .iter()
                 .all(|mark| matches!(mark.value, Grade::Qualitative(_)))
@@ -914,11 +937,16 @@ fn recent(raw: &str) -> Option<Vec<RecentGrade>> {
                 }
             };
             let token = parse_token(&value)?;
+            let value = if descriptor_subject(&subject) {
+                Grade::Other
+            } else {
+                token.value
+            };
             Some(RecentGrade {
                 subject,
                 mark: RecordedMark {
                     id: index.to_string(),
-                    value: token.value,
+                    value,
                     label: token.label.to_owned(),
                     date,
                     period: Period::Unknown,

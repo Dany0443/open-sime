@@ -70,6 +70,15 @@ impl SubjectRow<'_> {
             })
     }
 
+    fn uses_descriptors(&self) -> bool {
+        !self.ambiguous(Period::Unknown)
+            && self
+                .reports
+                .iter()
+                .flatten()
+                .any(|report| matches!(report.scale, Scale::Descriptor))
+    }
+
     fn teacher(&self) -> Option<&str> {
         let mut names = self
             .reports
@@ -99,7 +108,9 @@ impl SubjectRow<'_> {
                 }));
             }
         }
-        let scale = if marks
+        let scale = if self.uses_descriptors() {
+            Scale::Descriptor
+        } else if marks
             .iter()
             .any(|mark| matches!(mark.value, Grade::Qualitative(_)))
             && marks
@@ -548,9 +559,16 @@ fn subject_link(
             if response.clicked() {
                 opened = Some(response.id);
             }
-            if row.uses_qualifiers() {
+            let scale_label = if row.uses_descriptors() {
+                Some((Message::ScaleDescriptors, Message::ScaleDescriptorsAria))
+            } else if row.uses_qualifiers() {
+                Some((Message::ScaleQualifiers, Message::ScaleQualifiersAria))
+            } else {
+                None
+            };
+            if let Some((name, hint)) = scale_label {
                 let text = ui.painter().layout_no_wrap(
-                    locale.text(Message::ScaleQualifiers).to_owned(),
+                    locale.text(name).to_owned(),
                     egui::FontId::new(11.0, egui::FontFamily::Name("display".into())),
                     p.muted,
                 );
@@ -565,7 +583,7 @@ fn subject_link(
                 );
                 ui.painter()
                     .galley(rect.center() - text.size() * 0.5, text, p.muted);
-                let hint = locale.text(Message::ScaleQualifiersAria);
+                let hint = locale.text(hint);
                 chip.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, hint));
                 chip.on_hover_text(hint);
             }
@@ -580,7 +598,9 @@ fn subject_link(
 }
 
 fn empty_mark_text(row: &SubjectRow<'_>) -> Message {
-    if row.uses_qualifiers() {
+    if row.uses_descriptors() {
+        Message::NoDescriptorsYet
+    } else if row.uses_qualifiers() {
         Message::NoQualifiersYet
     } else {
         Message::NoMarksYet
@@ -1602,6 +1622,26 @@ mod tests {
             assert!(!text.iter().any(|label| label == "FB"));
             assert_eq!(text.contains(&date), width < 840.0);
         }
+    }
+
+    #[test]
+    fn gradebook_labels_descriptors_in_both_layouts() {
+        let mut civics = subject(
+            "Educație pentru societate",
+            "Profesor de test",
+            Period::First,
+        );
+        civics.scale = Scale::Descriptor;
+        civics.marks[0].value = Grade::Other;
+        civics.marks[0].label = "25".into();
+        let book = Gradebook::new(Ok(vec![civics]), Ok(vec![]));
+        for width in [400.0, 1440.0] {
+            let text = grade_text(&book, width);
+            assert!(text.iter().any(|label| label == "Descriptori"));
+            assert!(text.iter().any(|label| label == "25"));
+        }
+        let rows = subject_rows(&book);
+        assert!(matches!(rows[0].combined().scale, Scale::Descriptor));
     }
 
     #[test]

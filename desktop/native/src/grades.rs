@@ -94,6 +94,18 @@ pub struct Mark<'a> {
 pub enum Scale {
     Numeric,
     Qualitative,
+    Descriptor,
+}
+
+pub(crate) fn descriptor_subject(label: &str) -> bool {
+    let normalized = label.trim_end_matches(':').to_lowercase();
+    let mut words = normalized.split_whitespace();
+    matches!(
+        words.next(),
+        Some("educație" | "educaţie" | "educatie" | "educația" | "educaţia" | "educatia")
+    ) && words.next() == Some("pentru")
+        && words.next() == Some("societate")
+        && words.next().is_none()
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -126,7 +138,7 @@ pub fn estimate(
             (Scale::Numeric, Grade::Numeric(score @ 100..=1000)) => usize::from(score),
             (Scale::Numeric, _) => continue,
             (Scale::Qualitative, Grade::Qualitative(qualifier)) => qualifier as usize,
-            (Scale::Qualitative, _) => return None,
+            _ => return None,
         };
         total += score;
         eligible += 1;
@@ -149,6 +161,7 @@ pub fn estimate(
             ][rank - 1];
             Some(Estimate::Qualitative(qualifier))
         }
+        Scale::Descriptor => None,
     }
 }
 

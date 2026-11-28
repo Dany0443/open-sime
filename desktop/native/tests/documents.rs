@@ -1,5 +1,5 @@
 use open_sime_native::{
-    grades::{Grade, Period},
+    grades::{Grade, Period, Scale},
     portal::{
         Role,
         client::{
@@ -385,9 +385,49 @@ fn timetable_and_grade_fixtures_retain_details() {
     assert!(marks[0].marks[2].thesis);
     assert!(matches!(marks[1].marks[0].value, Grade::Qualitative(_)));
     assert!(matches!(marks[2].marks[0].value, Grade::Other));
+    assert!(matches!(marks[2].scale, Scale::Descriptor));
     let [first, second] = docs.semester_sources(fixture!("dashboard_student_a_sanitized.html"));
     assert!(matches!(first, Ok(ReportSource::Inline(_))));
     assert!(matches!(second, Ok(ReportSource::Ajax(_))));
+}
+
+#[test]
+fn descriptor_codes_stay_neutral_even_when_they_fit_the_numeric_scale() {
+    let html = fixture!("report_sem1_marks_theses_qualifiers.html")
+        .replace("Educație pentru societate", "EDUCAŢIA  PENTRU SOCIETATE")
+        .replace(">25</span>", ">7, 25</span>");
+    let report = Documents.report_rows(&html, Period::First).unwrap();
+    let descriptors = &report[2];
+    assert!(matches!(descriptors.scale, Scale::Descriptor));
+    assert_eq!(
+        descriptors
+            .marks
+            .iter()
+            .map(|mark| mark.label.as_str())
+            .collect::<Vec<_>>(),
+        ["7", "25"]
+    );
+    assert!(
+        descriptors
+            .marks
+            .iter()
+            .all(|mark| matches!(mark.value, Grade::Other))
+    );
+    assert!(matches!(report[0].marks[0].value, Grade::Numeric(800)));
+
+    let dashboard = fixture!("dashboard_student_a_sanitized.html").replace(
+        "Matematica:&lt;/span&gt;",
+        "Educație pentru societate:&lt;/span&gt;",
+    );
+    let recent = Documents
+        .overview(&dashboard)
+        .unwrap()
+        .data
+        .recent_grades
+        .unwrap();
+    assert_eq!(recent[0].mark.label, "10");
+    assert!(matches!(recent[0].mark.value, Grade::Other));
+    assert!(matches!(recent[1].mark.value, Grade::Qualitative(_)));
 }
 
 #[test]

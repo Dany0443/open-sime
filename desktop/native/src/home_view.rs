@@ -1652,7 +1652,7 @@ mod tests {
     }
 
     #[test]
-    fn semester_average_uses_the_reported_value_and_ignores_qualifier_only_subjects() {
+    fn semester_average_uses_the_reported_value_and_ignores_non_numeric_scales() {
         let rows = [
             Subject {
                 label: "Synthetic math".into(),
@@ -1674,6 +1674,13 @@ mod tests {
                 teacher: None,
                 scale: Scale::Qualitative,
                 reported_average: Some(1000),
+                marks: Vec::new(),
+            },
+            Subject {
+                label: "Educație pentru societate".into(),
+                teacher: None,
+                scale: Scale::Descriptor,
+                reported_average: Some(500),
                 marks: Vec::new(),
             },
         ];

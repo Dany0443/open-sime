@@ -92,6 +92,20 @@ fn qualifier_estimates_round_midpoints_up_and_reject_mixed_scales() {
 }
 
 #[test]
+fn descriptors_cannot_produce_a_provisional_average() {
+    let marks = [mark("a", Grade::Numeric(700), Period::First, false)];
+    assert_eq!(
+        estimate(
+            "Synthetic mathematics",
+            Scale::Descriptor,
+            Period::First,
+            &marks
+        ),
+        None
+    );
+}
+
+#[test]
 fn semester_average_requires_verified_rules_and_complete_numeric_marks() {
     use open_sime_native::grades::{VerifiedRules, semester_average};
     let subject = "Synthetic mathematics";
