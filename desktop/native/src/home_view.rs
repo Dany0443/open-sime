@@ -946,16 +946,21 @@ fn recent_marks<'a>(
                 .map(|grade| (grade.subject.as_str(), &grade.mark)),
         );
     }
-    if recent.is_empty() {
-        for subject in reports.into_iter().flatten().flatten() {
-            recent.extend(
-                subject
-                    .marks
-                    .iter()
-                    .filter(|mark| mark.date.is_some())
-                    .map(|mark| (subject.label.as_str(), mark)),
-            );
-        }
+    // A verified report can include a mark that has not reached the dashboard
+    // widget yet. Keep the dashboard's records on overlapping dates, since the
+    // two sources do not provide a shared mark identity.
+    let newest_dashboard = recent.iter().filter_map(|(_, mark)| mark.date).max();
+    for subject in reports.into_iter().flatten().flatten() {
+        recent.extend(
+            subject
+                .marks
+                .iter()
+                .filter(|mark| {
+                    mark.date
+                        .is_some_and(|day| newest_dashboard.is_none_or(|latest| day > latest))
+                })
+                .map(|mark| (subject.label.as_str(), mark)),
+        );
     }
     recent.sort_by_key(|(_, mark)| Reverse(mark.date));
     recent
@@ -1261,6 +1266,35 @@ mod tests {
             Some([Some(850.0), Some(850.0), None]),
         );
         assert_eq!(grade_averages([None, None]), None);
+    }
+
+    #[test]
+    fn latest_grade_uses_report_marks_newer_than_the_dashboard() {
+        use open_sime_native::portal::{
+            client::{GradeDocuments, OverviewDocuments},
+            documents::Documents,
+        };
+
+        let data = Documents.overview(include_str!(
+            "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+        )).unwrap().data;
+        let reports = Documents.report_rows(include_str!(
+            "../../../android/app/src/test/resources/fixtures/portal/report_sem1_marks_theses_qualifiers.html"
+        ), open_sime_native::grades::Period::First).unwrap();
+        let recent = recent_marks(Some(&data), [Some(&reports), None]);
+        let dates: Vec<_> = recent.iter().filter_map(|(_, mark)| mark.date).collect();
+        assert_eq!(
+            dates,
+            [
+                date("2026-11-15"),
+                date("2026-10-25"),
+                date("2026-10-22"),
+                date("2026-10-20"),
+                date("2026-10-19"),
+            ]
+        );
+        assert_eq!(recent[0].0, "Fizica");
+        assert!(recent[0].1.thesis);
     }
 
     #[test]
