@@ -1022,6 +1022,15 @@ fn verified(view: View<'_, PortalData>) -> Option<&PortalData> {
 }
 
 impl eframe::App for Desktop {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if self.agenda.account_state() == AccountState::SignedIn
+            && self.subject_details.is_none()
+            && ctx.memory(|memory| memory.top_modal_layer().is_none())
+        {
+            tune_wheel_scroll(self.section, &mut input.events);
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.agenda.poll();
         // Egui still blocks the underlying widgets on the sheet's closing frame.
@@ -1077,6 +1086,22 @@ impl eframe::App for Desktop {
     }
 }
 
+fn tune_wheel_scroll(section: Section, events: &mut [egui::Event]) {
+    if !matches!(section, Section::Home | Section::Grades) {
+        return;
+    }
+    for event in events {
+        if let egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta,
+            modifiers: egui::Modifiers::NONE,
+        } = event
+        {
+            delta.y *= 1.5;
+        }
+    }
+}
+
 // School dates use Europe/Chisinau rather than the machine's current timezone.
 // Modern Moldova uses the European summer-time change at 01:00 UTC.
 fn today() -> LocalDate {
@@ -1120,6 +1145,35 @@ fn main() -> eframe::Result {
             Ok(Box::new(Desktop::new(&cc.egui_ctx)))
         }),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn faster_wheel_scroll_only_applies_to_unmodified_lines_on_home_and_grades() {
+    use egui::{Event, Modifiers, MouseWheelUnit};
+
+    for (section, speed) in [
+        (Section::Home, 1.5),
+        (Section::Grades, 1.5),
+        (Section::Timetable, 1.0),
+    ] {
+        for (unit, modifiers, expected) in [
+            (MouseWheelUnit::Line, Modifiers::NONE, speed),
+            (MouseWheelUnit::Point, Modifiers::NONE, 1.0),
+            (MouseWheelUnit::Page, Modifiers::NONE, 1.0),
+            (MouseWheelUnit::Line, Modifiers::CTRL, 1.0),
+            (MouseWheelUnit::Line, Modifiers::SHIFT, 1.0),
+        ] {
+            let mut input = [Event::MouseWheel {
+                unit,
+                delta: egui::vec2(0.25, -2.0),
+                modifiers,
+            }];
+            tune_wheel_scroll(section, &mut input);
+            assert!(matches!(input[0], Event::MouseWheel { delta, .. }
+                if delta == egui::vec2(0.25, -2.0 * expected)));
+        }
+    }
 }
 
 #[cfg(test)]
