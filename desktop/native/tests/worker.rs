@@ -75,6 +75,8 @@ impl AgendaTransport for Fake {
     ) -> Result<String, SessionError> {
         if query == 8 {
             preview(format!("{page} dashboard"));
+        } else if query == 10 {
+            preview(format!("{page} semester one"));
         }
         self.load(page, query)
     }
@@ -82,7 +84,7 @@ impl AgendaTransport for Fake {
     fn load(&mut self, page: &String, query: u8) -> Result<String, SessionError> {
         self.entered.send(page.clone()).unwrap();
         self.release.recv().unwrap();
-        if query == 3 {
+        if matches!(query, 3 | 10) {
             return Err(SessionError::RateLimited {
                 retry_after: Duration::from_secs(30),
             });
@@ -95,6 +97,35 @@ impl AgendaTransport for Fake {
         }
         Ok(page.clone())
     }
+}
+
+#[test]
+fn rate_limited_sync_keeps_the_verified_partial_report_for_its_student() {
+    use open_sime_native::{LoadError, app::SyncState};
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    assert!(app.sync([10, 1]));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(
+        app.data(&10),
+        View::Loading { preview: Some(partial), .. } if partial == "a semester one"
+    ));
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(
+        app.data(&10),
+        View::Unavailable { error: LoadError::RateLimited { .. }, previous: Some(partial) }
+            if partial == "a semester one"
+    ));
+    assert_eq!(app.verified_at(&10), None);
+    assert_eq!(app.sync_state(), SyncState::Incomplete);
+    assert!(!app.retry_after().is_zero());
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert!(app.select_student("b"));
+    assert!(matches!(app.data(&10), View::Idle));
 }
 
 #[test]

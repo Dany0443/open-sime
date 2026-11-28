@@ -188,7 +188,7 @@ impl<T> StudentData<T> {
             return false;
         }
         self.pending = None;
-        self.preview = None;
+        let preview = self.preview.take();
         if self.student.as_deref() != Some(response_student) {
             self.error = Some(LoadError::StudentMismatch);
         } else {
@@ -206,7 +206,18 @@ impl<T> StudentData<T> {
                     };
                     self.verified = Some((data, timestamp));
                 }
-                Err(error) => self.error = Some(error),
+                Err(error) => {
+                    // Rate limiting stops further reads, but a preview already
+                    // verified for this request is still useful. It never
+                    // advances the last complete refresh.
+                    if matches!(error, LoadError::RateLimited { .. })
+                        && self.verified.is_none()
+                        && let Some(data) = preview
+                    {
+                        self.verified = Some((data, None));
+                    }
+                    self.error = Some(error);
+                }
             }
         }
         true
