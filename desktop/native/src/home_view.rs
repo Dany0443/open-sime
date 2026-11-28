@@ -162,23 +162,37 @@ pub fn home(
 fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p: Palette) {
     let locale = Locale::current(ui.ctx());
     panel(ui, p.low, 32, 20, |ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), 40.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.label(appearance::display(
-                    locale.text(Message::TodaysLessons),
-                    20.0,
-                ));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(locale.long_date(now.day))
-                            .color(p.muted)
-                            .size(14.0),
-                    );
-                });
-            },
-        );
+        let title = appearance::display(locale.text(Message::TodaysLessons), 20.0);
+        let date = RichText::new(locale.long_date(now.day))
+            .color(p.muted)
+            .size(14.0);
+        let measure = |text: RichText| {
+            egui::WidgetText::from(text)
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Body,
+                )
+                .size()
+                .x
+        };
+        if measure(title.clone()) + measure(date.clone()) + 12.0 <= ui.available_width() {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 40.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    ui.label(title);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(date).halign(egui::Align::LEFT));
+                    });
+                },
+            );
+        } else {
+            ui.add(egui::Label::new(title).wrap());
+            ui.add(egui::Label::new(date).wrap());
+        }
         let Some(lessons) = schedule_view::day_lessons(schedule, now.day) else {
             schedule_view::notice(ui, schedule, false);
             return;
@@ -1215,6 +1229,65 @@ mod tests {
             } else {
                 assert!(average.right() < absences.left());
                 assert_eq!(average.bottom(), last.bottom());
+            }
+        }
+    }
+
+    #[test]
+    fn todays_lessons_title_and_date_fit_in_each_language() {
+        let day = "2026-09-23".parse().unwrap();
+        for locale in [Locale::Ro, Locale::Ru, Locale::En] {
+            for width in [220.0, 420.0] {
+                let ctx = egui::Context::default();
+                appearance::apply(&ctx);
+                locale.apply(&ctx);
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 480.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            live(
+                                ui,
+                                &View::Idle,
+                                SchoolClock { day, minute: 0 },
+                                Palette::current(ctx),
+                            )
+                        });
+                    },
+                );
+                let bounds = |label: &str| {
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|item| match &item.shape {
+                            egui::Shape::Text(text) if text.galley.job.text == label => {
+                                let bounds =
+                                    egui::Rect::from_min_size(text.pos, text.galley.size());
+                                assert!(
+                                    item.clip_rect.expand(1.0).contains_rect(bounds),
+                                    "{label}: {bounds:?}, clip {:?}",
+                                    item.clip_rect
+                                );
+                                assert!(bounds.right() <= width - 20.0);
+                                Some(bounds)
+                            }
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                let title = bounds(locale.text(Message::TodaysLessons));
+                let date = bounds(&locale.long_date(day));
+                if width < 300.0 {
+                    assert!(date.top() >= title.bottom());
+                } else {
+                    assert!(date.left() > title.right());
+                    assert!(date.top() < title.bottom());
+                }
             }
         }
     }
