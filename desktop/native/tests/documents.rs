@@ -179,6 +179,56 @@ fn report_keeps_full_marks_with_decorated_apex_headers_and_an_average_only_subje
 }
 
 #[test]
+fn ajax_report_keeps_joined_grade_columns() {
+    let html = include_str!("fixtures/report_ajax_joined_headers.html");
+    let subjects = Documents.report_rows(html, Period::First).unwrap();
+    assert_eq!(subjects.len(), 2);
+    assert_eq!(subjects[0].label, "Disciplina A");
+    assert_eq!(subjects[0].reported_average, Some(800));
+    assert_eq!(
+        subjects[0]
+            .marks
+            .iter()
+            .map(|mark| (mark.label.as_str(), mark.period, mark.thesis))
+            .collect::<Vec<_>>(),
+        [
+            ("8", Period::First, false),
+            ("7", Period::First, false),
+            ("9", Period::First, true)
+        ]
+    );
+    assert_eq!(subjects[1].marks[0].label, "FB");
+
+    let duplicate = html.replace(
+        "<td headers=\"TEZASANITIZED\"></td>",
+        "<td headers=\"LISTA_EVALUATIONEXTRA\">10</td>",
+    );
+    assert!(Documents.report_rows(&duplicate, Period::First).is_err());
+
+    let second = html.replace("LISTA_EVALUATIONSANITIZED", "LISTA_EVALUATION2");
+    assert!(Documents.report_rows(&second, Period::First).is_err());
+}
+
+#[test]
+fn ajax_report_requires_a_report_marker_for_confirmed_empty() {
+    let html = include_str!("fixtures/report_ajax_no_data.html");
+    assert!(
+        Documents
+            .report_rows(html, Period::Second)
+            .unwrap()
+            .is_empty()
+    );
+    for incomplete in [
+        "",
+        "<!-- nodatafound -->",
+        "<div>No data found</div>",
+        "<table></table><span class=\"nodatafound\"></span>",
+    ] {
+        assert!(Documents.report_rows(incomplete, Period::Second).is_err());
+    }
+}
+
+#[test]
 fn report_does_not_guess_which_semester_a_numbered_header_belongs_to() {
     let html = fixture!("report_sem1_marks_theses_qualifiers.html")
         .replace("LISTA_EVALUATION", "report_LISTA_EVALUATION_2_835")
@@ -789,6 +839,11 @@ fn concrete_documents_load_reports_and_calendar_for_two_students() {
             "PLUGIN=AJAX_SEM2_SANITIZED_2",
             &b_report,
             &unassigned_dashboard,
+            &a_dashboard,
+            "PLUGIN=AJAX_SEM1_SANITIZED_1",
+            include_str!("fixtures/report_ajax_joined_headers.html"),
+            "PLUGIN=AJAX_SEM2_SANITIZED_1",
+            include_str!("fixtures/report_ajax_no_data.html"),
         ]
         .into_iter()
         .map(str::to_owned)
@@ -882,6 +937,10 @@ fn concrete_documents_load_reports_and_calendar_for_two_students() {
             .iter()
             .all(|mark| mark.period == Period::Unknown)
     );
+    let verified = grades(&signed.initial_student);
+    assert!(verified.fresh());
+    assert_eq!(verified.first.unwrap()[0].marks.len(), 3);
+    assert!(verified.second.unwrap().is_empty());
 }
 
 #[test]

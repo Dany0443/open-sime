@@ -584,6 +584,7 @@ struct ReportColumns {
     marks: &'static [&'static str],
     thesis: &'static [&'static str],
     average: &'static [&'static str],
+    joined: bool,
 }
 
 // UNVERIFIED aliases and decorated headers mirror Android's report lookup.
@@ -591,35 +592,62 @@ const SEMESTER_COLUMNS: ReportColumns = ReportColumns {
     marks: &["LISTA_EVALUATION", "EVALUATION", "NOTE", "MARKS"],
     thesis: &["TEZA", "NOTA_TEZA", "THESIS"],
     average: &["MED_SEM", "MEDIA_SEM", "MEDIA"],
+    joined: false,
 };
 
-// UNVERIFIED combined-report columns are limited to the Android parser's
-// explicitly numbered semesters. An ordinary column cannot identify a term.
+// These columns appeared with joined decorations in the live AJAX report.
+// The verified AJAX region supplies the semester, even without an ID suffix.
+const AJAX_JOINED_COLUMNS: ReportColumns = ReportColumns {
+    marks: &["LISTA_EVALUATION"],
+    thesis: &["TEZA"],
+    average: &["MED_SEM"],
+    joined: true,
+};
+
+// UNVERIFIED combined-report aliases require an explicit semester number.
+// An ordinary column cannot identify a term.
 const COMBINED_COLUMNS: [ReportColumns; 2] = [
     ReportColumns {
-        marks: &["LISTA_EVALUATION_1", "EVAL_SEM1", "NOTE_SEM1", "SEM1_NOTE"],
+        marks: &[
+            "LISTA_EVALUATION_1",
+            "LISTA_EVALUATION1",
+            "EVAL_SEM1",
+            "NOTE_SEM1",
+            "SEM1_NOTE",
+        ],
         thesis: &["TEZA_SEM1", "TEZA1", "NOTA_TEZA1"],
         average: &["MED_SEM1", "MED_SEM_1", "MEDIA_SEM1", "SEM1_MED"],
+        joined: false,
     },
     ReportColumns {
-        marks: &["LISTA_EVALUATION_2", "EVAL_SEM2", "NOTE_SEM2", "SEM2_NOTE"],
+        marks: &[
+            "LISTA_EVALUATION_2",
+            "LISTA_EVALUATION2",
+            "EVAL_SEM2",
+            "NOTE_SEM2",
+            "SEM2_NOTE",
+        ],
         thesis: &["TEZA_SEM2", "TEZA2", "NOTA_TEZA2"],
         average: &["MED_SEM2", "MED_SEM_2", "MEDIA_SEM2", "SEM2_MED"],
+        joined: false,
     },
 ];
 
-fn report_column_matches(token: &str, names: &[&str]) -> bool {
-    names.iter().any(|name| report_header_matches(token, name))
-        && !COMBINED_COLUMNS
-            .iter()
-            .flat_map(|columns| {
-                columns
-                    .marks
-                    .iter()
-                    .chain(columns.thesis)
-                    .chain(columns.average)
-            })
-            .any(|name| !names.contains(name) && report_header_matches(token, name))
+fn report_column_matches(token: &str, names: &[&str], joined_period: Option<Period>) -> bool {
+    names.iter().any(|name| {
+        report_header_matches(token, name) || (joined_period.is_some() && token.contains(name))
+    }) && !COMBINED_COLUMNS
+        .iter()
+        .zip([Period::First, Period::Second])
+        .filter(|(_, period)| Some(*period) != joined_period)
+        .flat_map(|(columns, _)| {
+            columns
+                .marks
+                .iter()
+                .chain(columns.thesis)
+                .chain(columns.average)
+        })
+        .any(|name| !names.contains(name) && report_header_matches(token, name))
 }
 
 fn report(
@@ -639,13 +667,13 @@ fn report(
         {
             continue;
         }
-        let cell = |names: &[&str]| {
+        let cell = |names: &[&str], joined_period| {
             let mut matches = row.child_elements().filter(|cell| {
                 cell.value().name() == "td"
                     && cell.value().attr("headers").is_some_and(|headers| {
-                        headers
-                            .split_ascii_whitespace()
-                            .any(|token| report_column_matches(&token.to_ascii_uppercase(), names))
+                        headers.split_ascii_whitespace().any(|token| {
+                            report_column_matches(&token.to_ascii_uppercase(), names, joined_period)
+                        })
                     })
             });
             let value = matches.next();
@@ -655,17 +683,18 @@ fn report(
             Ok(value)
         };
         // UNVERIFIED alternate subject and teacher headings mirror Android.
-        let Some(subject) = cell(&["DISCIPLINA", "DISCIPLINE", "MATERIA", "OBIECT"])?
+        let Some(subject) = cell(&["DISCIPLINA", "DISCIPLINE", "MATERIA", "OBIECT"], None)?
             .and_then(|cell| label(&text(cell)))
         else {
             continue;
         };
         let descriptor = descriptor_subject(&subject);
-        let evaluations = cell(columns.marks)?;
-        let average = cell(columns.average)?;
+        let joined = columns.joined.then_some(period);
+        let evaluations = cell(columns.marks, joined)?;
+        let average = cell(columns.average, joined)?;
         let mut grades =
             evaluations.map_or_else(Vec::new, |cell| marks(cell, period, false, 0, descriptor));
-        if let Some(thesis) = cell(columns.thesis)? {
+        if let Some(thesis) = cell(columns.thesis, joined)? {
             grades.extend(marks(thesis, period, true, grades.len(), descriptor));
         }
         // An average-only row is valid within a grade report. An average-only
@@ -674,7 +703,9 @@ fn report(
             if average.is_none() {
                 continue;
             }
-        } else {
+        } else if evaluations.is_some() || !columns.joined {
+            // The joined-header fallback must find the semester's main grade
+            // column. A thesis alone cannot establish that it found the report.
             has_evaluations = true;
         }
         // The web view shows undated marks first, followed by ascending dates.
@@ -692,7 +723,8 @@ fn report(
         };
         subjects.push(Subject {
             label: subject,
-            teacher: cell(&["PROFESOR", "CADRU", "TEACHER"])?.and_then(|cell| label(&text(cell))),
+            teacher: cell(&["PROFESOR", "CADRU", "TEACHER"], None)?
+                .and_then(|cell| label(&text(cell))),
             scale,
             reported_average: average.and_then(|cell| {
                 let value = text(cell);
@@ -815,7 +847,14 @@ impl GradeDocuments for Documents {
                 Period::Second => &COMBINED_COLUMNS[1],
                 Period::Unknown => return Err(error),
             };
-            unique_report(&doc, period, columns).ok_or(error)
+            if doc.select(&selector("table")).next().is_none()
+                && doc.select(&selector(".nodatafound")).next().is_some()
+            {
+                return Ok(Vec::new());
+            }
+            unique_report(&doc, period, columns)
+                .or_else(|| unique_report(&doc, period, &AJAX_JOINED_COLUMNS))
+                .ok_or(error)
         })
     }
 }
