@@ -31,7 +31,7 @@ use open_sime_native::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 type Agenda = App<PortalClient<Https, Documents>>;
@@ -318,7 +318,7 @@ impl Desktop {
         }
     }
 
-    fn signed_in(&mut self, ui: &mut egui::Ui) {
+    fn signed_in(&mut self, ui: &mut egui::Ui, regained_focus: bool) {
         let locale = Locale::current(ui.ctx());
         let Some(current) = self.agenda.selected_student() else {
             return;
@@ -431,12 +431,21 @@ impl Desktop {
         }
         let query = self.query();
         self.agenda.prioritize_sync(&query);
+        let today_schedule = CalendarRange::school_week(now.day)
+            .ok()
+            .map(PortalQuery::Timetable);
         let viewed_day = (self.section == Section::Timetable).then_some(self.day);
-        if self.startup_refresh_pending
-            && self
-                .agenda
+        let started = if self.startup_refresh_pending {
+            self.agenda
                 .sync(refresh_queries(query, now.day, viewed_day))
-        {
+        } else {
+            regained_focus
+                && self.agenda.sync_if_stale(
+                    Instant::now(),
+                    visible_queries(self.section, query, today_schedule),
+                )
+        };
+        if started {
             self.startup_refresh_pending = false;
             ui.ctx().request_repaint();
         }
@@ -481,9 +490,6 @@ impl Desktop {
                 ui.ctx().request_repaint_after(Duration::from_secs(1));
             }
         });
-        let today_schedule = CalendarRange::school_week(now.day)
-            .ok()
-            .map(PortalQuery::Timetable);
         let teacher_calendar = PortalQuery::teacher_calendar(now.day);
         for resource in visible_queries(self.section, query, today_schedule) {
             if self.agenda.load_if_idle(resource) {
@@ -1040,6 +1046,13 @@ impl eframe::App for Desktop {
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.agenda.poll();
+        let regained_focus = ctx.input(|input| {
+            input.focused
+                && input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::WindowFocused(true)))
+        });
         // Egui still blocks the underlying widgets on the sheet's closing frame.
         if let Some(trigger) = self.restore_subject_focus {
             if ctx.memory(|memory| memory.top_modal_layer().is_none()) {
@@ -1080,7 +1093,7 @@ impl eframe::App for Desktop {
             )
             .show(ctx, |ui| {
                 if self.agenda.account_state() == AccountState::SignedIn {
-                    self.signed_in(ui);
+                    self.signed_in(ui, regained_focus);
                 } else {
                     self.login(ui);
                 }

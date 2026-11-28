@@ -354,6 +354,36 @@ fn sync_waits_for_startup_and_refreshes_every_resource_once() {
 }
 
 #[test]
+fn focus_refresh_waits_for_stale_data_and_throttles_failed_attempts() {
+    use open_sime_native::app::SyncState;
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    let stale_after = Duration::from_secs(300);
+    assert!(app.sync([0]));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    let completed = app.last_complete_sync().unwrap();
+
+    assert!(!app.sync_if_stale(completed + stale_after - Duration::from_secs(1), [0, 4]));
+    let resumed = completed + stale_after;
+    assert!(app.sync_if_stale(resumed, [0, 4]));
+    assert!(!app.sync_if_stale(resumed, [0, 4]));
+    assert!(matches!(app.data(&0), View::Loading { previous: Some(data), .. } if data == "a"));
+    for _ in 0..2 {
+        assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+        release.send(()).unwrap();
+        notify.recv_timeout(timeout).unwrap();
+        app.poll();
+    }
+    assert_eq!(app.sync_state(), SyncState::Incomplete);
+    assert_eq!(app.last_complete_sync(), Some(completed));
+    assert!(!app.sync_if_stale(resumed + Duration::from_secs(1), [0, 4]));
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+}
+
+#[test]
 fn tab_changes_wait_for_the_active_load_and_only_fetch_the_visible_tab() {
     let (mut app, entered, release, notify) = sync_app();
     let timeout = Duration::from_secs(2);
@@ -414,6 +444,7 @@ fn sync_drops_remaining_requests_on_student_switch_or_rate_limit() {
     assert_eq!(app.sync_state(), SyncState::Incomplete);
     assert!(matches!(app.data(&1), View::Idle));
     assert!(!app.retry_after().is_zero());
+    assert!(!app.sync_if_stale(Instant::now() + Duration::from_secs(600), [1]));
     assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 

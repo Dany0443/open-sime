@@ -34,6 +34,8 @@ pub enum SyncState {
     Incomplete,
 }
 
+const FOCUS_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
+
 struct Sync<Q> {
     pending: VecDeque<Q>,
     active: Option<Q>,
@@ -55,6 +57,7 @@ pub struct App<T: AgendaTransport> {
     parked: HashMap<String, StudentCache<T>>,
     sync: Option<Sync<T::Query>>,
     sync_state: SyncState,
+    last_sync_started: Option<Instant>,
     last_complete_sync: Option<Instant>,
 }
 
@@ -70,6 +73,7 @@ impl<T: AgendaTransport> Default for App<T> {
             parked: HashMap::new(),
             sync: None,
             sync_state: SyncState::Idle,
+            last_sync_started: None,
             last_complete_sync: None,
         }
     }
@@ -118,6 +122,7 @@ where
         self.data.clear();
         self.parked.clear();
         self.clear_sync();
+        self.last_sync_started = None;
         self.account = AccountState::SignedOut;
     }
 
@@ -239,8 +244,26 @@ where
     }
 
     /// Refresh the selected student's resources in order, with at most one
-    /// load in flight. Only an explicit sync starts this batch.
+    /// load in flight.
     pub fn sync(&mut self, queries: impl IntoIterator<Item = T::Query>) -> bool {
+        self.start_sync(Instant::now(), queries)
+    }
+
+    /// Called when the desktop regains focus. A failed refresh still counts
+    /// toward the interval so repeated focus changes cannot retry it rapidly.
+    pub fn sync_if_stale(
+        &mut self,
+        now: Instant,
+        queries: impl IntoIterator<Item = T::Query>,
+    ) -> bool {
+        let recently_synced = [self.last_sync_started, self.last_complete_sync]
+            .into_iter()
+            .flatten()
+            .any(|time| now.saturating_duration_since(time) < FOCUS_REFRESH_INTERVAL);
+        !recently_synced && !self.has_pending_load() && self.start_sync(now, queries)
+    }
+
+    fn start_sync(&mut self, now: Instant, queries: impl IntoIterator<Item = T::Query>) -> bool {
         if self.account != AccountState::SignedIn
             || self.sync.is_some()
             || !self.retry_after().is_zero()
@@ -262,6 +285,7 @@ where
             failed: false,
         });
         self.sync_state = SyncState::Running;
+        self.last_sync_started = Some(now);
         self.advance_sync();
         true
     }
