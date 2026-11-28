@@ -1,5 +1,7 @@
 //! Student-scoped data available from the portal dashboard.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::{
     attendance::{Absence, Attendance, Coverage, ReportedTotals, Status},
     grades::Period,
@@ -60,6 +62,13 @@ impl AttendanceReport {
         if first.total.checked_add(second.total) != Some(rows.len()) {
             return false;
         }
+        let mut ids = HashSet::with_capacity(rows.len());
+        if rows
+            .iter()
+            .any(|row| row.id.trim().is_empty() || !ids.insert(&row.id))
+        {
+            return false;
+        }
         let excused = rows
             .iter()
             .filter(|row| row.status == Status::Excused)
@@ -70,6 +79,30 @@ impl AttendanceReport {
             .count();
         !matches!((first.excused, second.excused), (Some(a), Some(b)) if a.checked_add(b) != Some(excused))
             && !matches!((first.unexcused, second.unexcused), (Some(a), Some(b)) if a.checked_add(b) != Some(unexcused))
+    }
+
+    fn matches_complete_snapshot(&self, old: &Self) -> bool {
+        let (Some(fresh), Some(previous)) = (&self.rows, &old.rows) else {
+            return false;
+        };
+        if fresh.len() >= previous.len()
+            || self.first != old.first
+            || self.second != old.second
+            || !old.details_match_totals(previous)
+        {
+            return false;
+        }
+        let by_id: HashMap<_, _> = previous.iter().map(|row| (row.id.as_str(), row)).collect();
+        fresh.iter().all(|row| {
+            by_id.get(row.id.as_str()).is_some_and(|cached| {
+                row.date == cached.date
+                    && row.subject == cached.subject
+                    && row.status == cached.status
+                    && row.lesson_number == cached.lesson_number
+                    && row.lesson_time == cached.lesson_time
+                    && (row.period == Period::Unknown || row.period == cached.period)
+            })
+        })
     }
 
     pub fn for_period(&self, period: Period) -> Attendance<'_> {
@@ -131,12 +164,15 @@ impl Overview {
 
     pub(crate) fn preserve_verified(&mut self, previous: Overview) {
         let old = previous.attendance;
+        let keep_details = self.attendance.matches_complete_snapshot(&old)
+            || (self.attendance.rows.is_none() && old.rows.is_some());
         self.has_cached_sections =
             restore_if_missing(&mut self.recent_grades, previous.recent_grades)
                 | restore_if_missing(&mut self.homework, previous.homework)
                 | restore_if_missing(&mut self.attendance.first, old.first)
                 | restore_if_missing(&mut self.attendance.second, old.second);
-        if restore_if_missing(&mut self.attendance.rows, old.rows) {
+        if keep_details {
+            self.attendance.rows = old.rows;
             self.has_cached_sections = true;
             // The inferred semester was supported by the earlier totals.
             if self.attendance.first != old.first || self.attendance.second != old.second {
@@ -154,6 +190,34 @@ fn restore_if_missing<T>(current: &mut Option<T>, previous: Option<T>) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+#[test]
+fn duplicate_attendance_ids_do_not_establish_complete_details() {
+    let row = Absence {
+        id: "synthetic-duplicate".into(),
+        subject: "Istorie".into(),
+        date: "2026-10-24".parse().unwrap(),
+        lesson_number: Some(1),
+        lesson_time: None,
+        period: Period::Unknown,
+        status: Status::Unexcused,
+    };
+    let report = AttendanceReport {
+        first: Some(ReportedTotals {
+            total: 2,
+            excused: Some(0),
+            unexcused: Some(2),
+        }),
+        second: Some(ReportedTotals {
+            total: 0,
+            excused: Some(0),
+            unexcused: Some(0),
+        }),
+        rows: Some(vec![row.clone(), row]),
+    };
+    assert!(!report.has_complete_details());
 }
 
 #[cfg(test)]

@@ -697,6 +697,52 @@ fn partial_dashboard_keeps_verified_sections_and_marks_refresh_incomplete() {
 }
 
 #[test]
+fn matching_partial_absences_keep_the_previously_verified_details() {
+    use open_sime_native::{
+        attendance::Status,
+        portal::{
+            client::{PortalClient, PortalData},
+            http::Https,
+        },
+        worker::AgendaTransport,
+    };
+    type Client = PortalClient<Https, Documents>;
+    let raw = fixture!("dashboard_student_a_sanitized.html");
+    let (prefix, rest) = raw.split_once("id=\"P1_JSON_ABSENCES\"").unwrap();
+    let (attribute, suffix) = rest.split_once("\">").unwrap();
+    let (first, _) = attribute.split_once("},{&quot;").unwrap();
+    let missing_row = format!("{prefix}id=\"P1_JSON_ABSENCES\"{first}}}]\">{suffix}");
+    let overview =
+        |body: &str| PortalData::Overview(Box::new(Documents.overview(body).unwrap().data));
+    let merge = |incoming: &str| {
+        let merged = Client::merge_verified(overview(incoming), Some(overview(raw)));
+        assert!(!Client::fully_refreshed(&merged));
+        let PortalData::Overview(merged) = merged else {
+            unreachable!()
+        };
+        merged
+    };
+    let cached = merge(&missing_row);
+    assert!(cached.has_cached_sections);
+    assert_eq!(cached.attendance.rows.as_ref().unwrap().len(), 2);
+
+    let changed = missing_row.replace("&quot;nemotivat&quot;", "&quot;motivat&quot;");
+    let fresh = merge(&changed);
+    assert!(!fresh.has_cached_sections);
+    let rows = fresh.attendance.rows.as_ref().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, Status::Excused);
+
+    let changed_totals = missing_row.replace(
+        "name=\"P1_TOTAL_ABSENCES1\" value=\"2\"",
+        "name=\"P1_TOTAL_ABSENCES1\" value=\"3\"",
+    );
+    let fresh = merge(&changed_totals);
+    assert!(!fresh.has_cached_sections);
+    assert_eq!(fresh.attendance.rows.as_ref().unwrap().len(), 1);
+}
+
+#[test]
 fn public_dialog_supports_the_current_portal_escape_format() {
     let public = r#"<a href="javascript:apex.theme42.dialog('\u002Fords\u002Fr\u002Fagenda\u002Fmain\u002Flogin_desktop?p101_user_type=1\u0026cs=SANITIZED',{},this)">Părinte</a>"#;
     assert_eq!(
