@@ -149,6 +149,48 @@ fn grades_find_prefixed_report_ids_without_confusing_semesters() {
 }
 
 #[test]
+fn report_keeps_full_marks_with_decorated_apex_headers_and_an_average_only_subject() {
+    let html = fixture!("report_sem1_marks_theses_qualifiers.html")
+        .replace("headers=\"DISCIPLINA\"", "headers=\"report_DISCIPLINA_835\"")
+        .replace(
+            "headers=\"LISTA_EVALUATION\"",
+            "headers=\"report_LISTA_EVALUATION_835\"",
+        )
+        .replace(
+            "    <td headers=\"report_LISTA_EVALUATION_835\"><span title=\"25.10.2026\">25</span></td>\n    <td headers=\"MED_SEM\"></td>",
+            "    <td headers=\"MED_SEM\">7,00</td>",
+        );
+    let subjects = Documents.report_rows(&html, Period::First).unwrap();
+    assert_eq!(subjects.len(), 3);
+    assert_eq!(subjects[0].marks.len(), 3);
+    assert!(subjects[0].marks.iter().any(|mark| mark.thesis));
+    assert_eq!(subjects[1].marks.len(), 2);
+    assert_eq!(subjects[2].reported_average, Some(700));
+    assert!(subjects[2].marks.is_empty());
+
+    let averages_only = html
+        .replace("LISTA_EVALUATION", "unrecognized")
+        .replace("headers=\"TEZA\"", "headers=\"unrecognized\"");
+    assert!(
+        Documents
+            .report_rows(&averages_only, Period::First)
+            .is_err()
+    );
+}
+
+#[test]
+fn report_does_not_guess_which_semester_a_numbered_header_belongs_to() {
+    let html = fixture!("report_sem1_marks_theses_qualifiers.html")
+        .replace("LISTA_EVALUATION", "report_LISTA_EVALUATION_2_835")
+        .replace("TEZA", "TEZA_SEM2")
+        .replace("MED_SEM", "MED_SEM2");
+    assert!(Documents.report_rows(&html, Period::First).is_err());
+    let subjects = Documents.report_rows(&html, Period::Second).unwrap();
+    assert_eq!(subjects.len(), 3);
+    assert_eq!(subjects[0].marks.len(), 3);
+}
+
+#[test]
 fn grade_reports_keep_plain_groups_and_dates_embedded_in_thesis_titles() {
     let report = fixture!("report_sem1_marks_theses_qualifiers.html")
         .replace(
@@ -673,7 +715,12 @@ fn concrete_documents_load_reports_and_calendar_for_two_students() {
     let semester_report = fixture!("report_sem1_marks_theses_qualifiers.html");
     let second_report = semester_report
         .replace("Fizica", "Matematica")
-        .replace(">8</span>", ">7</span>");
+        .replace(">8</span>", ">7</span>")
+        .replace("headers=\"DISCIPLINA\"", "headers=\"DISCIPLINA_835\"")
+        .replace(
+            "headers=\"LISTA_EVALUATION\"",
+            "headers=\"LISTA_EVALUATION_835\"",
+        );
     let b_report = semester_report
         .replace("Fizica", "Istoria")
         .replace(">8</span>", ">6</span>");
@@ -770,6 +817,8 @@ fn concrete_documents_load_reports_and_calendar_for_two_students() {
     let a = grades(&signed.initial_student);
     let first = a.first.unwrap();
     let second_term = a.second.unwrap();
+    assert_eq!(first.len(), 3);
+    assert_eq!(second_term.len(), 3);
     assert_eq!(first[0].label, "Fizica");
     assert_eq!(first[0].marks.len(), 3);
     assert_eq!(second_term[0].label, "Matematica");

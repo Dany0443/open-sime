@@ -555,11 +555,10 @@ fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> V
 }
 
 fn report_header_matches(token: &str, name: &str) -> bool {
-    let prefix_len = token.len().saturating_sub(name.len());
-    token
-        .get(prefix_len..)
-        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(name))
-        && (prefix_len == 0 || matches!(token.as_bytes()[prefix_len - 1], b'_' | b'-'))
+    let boundary = |index| matches!(token.as_bytes().get(index), None | Some(b'_' | b'-'));
+    token.match_indices(name).any(|(start, matched)| {
+        (start == 0 || boundary(start - 1)) && boundary(start + matched.len())
+    })
 }
 
 struct ReportColumns {
@@ -568,8 +567,7 @@ struct ReportColumns {
     average: &'static [&'static str],
 }
 
-// UNVERIFIED aliases and prefixed headers mirror Android's report lookup.
-// A suffix match keeps numbered columns distinct from ordinary columns.
+// UNVERIFIED aliases and decorated headers mirror Android's report lookup.
 const SEMESTER_COLUMNS: ReportColumns = ReportColumns {
     marks: &["LISTA_EVALUATION", "EVALUATION", "NOTE", "MARKS"],
     thesis: &["TEZA", "NOTA_TEZA", "THESIS"],
@@ -611,6 +609,7 @@ fn report(
     columns: &ReportColumns,
 ) -> Result<Vec<Subject>, SessionError> {
     let mut subjects = Vec::new();
+    let mut has_evaluations = false;
     for row in scope.select(&selector("tr")) {
         if scope.value().name() == "table"
             && row
@@ -627,7 +626,7 @@ fn report(
                     && cell.value().attr("headers").is_some_and(|headers| {
                         headers
                             .split_ascii_whitespace()
-                            .any(|token| report_column_matches(token, names))
+                            .any(|token| report_column_matches(&token.to_ascii_uppercase(), names))
                     })
             });
             let value = matches.next();
@@ -643,12 +642,19 @@ fn report(
             continue;
         };
         let evaluations = cell(columns.marks)?;
+        let average = cell(columns.average)?;
         let mut grades = evaluations.map_or_else(Vec::new, |cell| marks(cell, period, false, 0));
         if let Some(thesis) = cell(columns.thesis)? {
             grades.extend(marks(thesis, period, true, grades.len()));
         }
+        // An average-only row is valid within a grade report. An average-only
+        // table cannot establish that the semester's marks were supplied.
         if evaluations.is_none() && grades.is_empty() {
-            return Err(INCOMPLETE);
+            if average.is_none() {
+                continue;
+            }
+        } else {
+            has_evaluations = true;
         }
         // The web view shows undated marks first, followed by ascending dates.
         grades.sort_by_key(|mark| mark.date);
@@ -665,7 +671,7 @@ fn report(
             label: subject,
             teacher: cell(&["PROFESOR", "CADRU", "TEACHER"])?.and_then(|cell| label(&text(cell))),
             scale,
-            reported_average: cell(columns.average)?.and_then(|cell| {
+            reported_average: average.and_then(|cell| {
                 let value = text(cell);
                 match parse_token(&value)?.value {
                     Grade::Numeric(average) => Some(average),
@@ -675,10 +681,10 @@ fn report(
             marks: grades,
         });
     }
-    if subjects.is_empty() {
-        Err(INCOMPLETE)
-    } else {
+    if has_evaluations {
         Ok(subjects)
+    } else {
+        Err(INCOMPLETE)
     }
 }
 
