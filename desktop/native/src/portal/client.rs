@@ -117,6 +117,47 @@ pub trait OverviewDocuments {
 pub struct Gradebook {
     pub first: Result<Vec<Subject>, SessionError>,
     pub second: Result<Vec<Subject>, SessionError>,
+    cached: [bool; 2],
+}
+
+impl Gradebook {
+    pub fn new(
+        first: Result<Vec<Subject>, SessionError>,
+        second: Result<Vec<Subject>, SessionError>,
+    ) -> Self {
+        Self {
+            first,
+            second,
+            cached: [false; 2],
+        }
+    }
+
+    pub fn fresh(&self) -> bool {
+        self.first.is_ok() && self.second.is_ok() && !self.cached.contains(&true)
+    }
+
+    pub fn semester_cached(&self, period: Period) -> bool {
+        match period {
+            Period::First => self.cached[0],
+            Period::Second => self.cached[1],
+            Period::Unknown => self.cached.contains(&true),
+        }
+    }
+
+    fn preserve_verified(&mut self, previous: Gradebook) {
+        for (index, (next, old)) in [
+            (&mut self.first, previous.first),
+            (&mut self.second, previous.second),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if next.is_err() && old.is_ok() {
+                *next = old;
+                self.cached[index] = true;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
@@ -154,6 +195,52 @@ fn sync_queries_include_only_distinct_relevant_weeks() {
     assert!(
         PortalQuery::for_sync(today, Some(historical_day)).eq(base.into_iter().chain([historical]))
     );
+}
+
+#[cfg(test)]
+#[test]
+fn partial_grade_refreshes_keep_only_the_previously_verified_semester() {
+    use crate::grades::Scale;
+    use crate::portal::{documents::Documents, http::Https};
+
+    type Client = PortalClient<Https, Documents>;
+    let report = |label: &str| {
+        Ok(vec![Subject {
+            label: label.into(),
+            teacher: None,
+            scale: Scale::Numeric,
+            reported_average: None,
+            marks: Vec::new(),
+        }])
+    };
+    let initial = PortalData::Grades(Gradebook::new(report("First"), report("Second")));
+    let partial = || {
+        PortalData::Grades(Gradebook::new(
+            report("Updated first"),
+            Err(SessionError::Unavailable),
+        ))
+    };
+    assert!(!Client::fully_refreshed(&partial()));
+    let merged = Client::merge_verified(partial(), Some(initial));
+    assert!(!Client::fully_refreshed(&merged));
+    let PortalData::Grades(book) = &merged else {
+        unreachable!()
+    };
+    assert_eq!(book.first.as_ref().unwrap()[0].label, "Updated first");
+    assert_eq!(book.second.as_ref().unwrap()[0].label, "Second");
+    assert!(!book.semester_cached(Period::First));
+    assert!(book.semester_cached(Period::Second));
+
+    let recovered = Client::merge_verified(
+        PortalData::Grades(Gradebook::new(report("Updated first"), Ok(Vec::new()))),
+        Some(merged),
+    );
+    assert!(Client::fully_refreshed(&recovered));
+    let PortalData::Grades(book) = recovered else {
+        unreachable!()
+    };
+    assert!(book.second.as_ref().unwrap().is_empty());
+    assert!(!book.semester_cached(Period::Second));
 }
 
 pub enum PortalData {
@@ -411,7 +498,7 @@ impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
         if let (Err(error), Err(_)) = (&first, &second) {
             return Err(*error);
         }
-        Ok(Gradebook { first, second })
+        Ok(Gradebook::new(first, second))
     }
 
     fn semester_report(
@@ -481,6 +568,19 @@ impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments + GradeDocuments + Ov
 {
     type Query = PortalQuery;
     type Data = PortalData;
+
+    fn merge_verified(mut fresh: PortalData, previous: Option<PortalData>) -> PortalData {
+        if let (PortalData::Grades(current), Some(PortalData::Grades(previous))) =
+            (&mut fresh, previous)
+        {
+            current.preserve_verified(previous);
+        }
+        fresh
+    }
+
+    fn fully_refreshed(data: &PortalData) -> bool {
+        !matches!(data, PortalData::Grades(book) if !book.fresh())
+    }
 
     fn load(&mut self, page: &StudentPage, query: PortalQuery) -> Result<PortalData, SessionError> {
         match query {

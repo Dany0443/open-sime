@@ -150,7 +150,7 @@ pub fn profile(
         locale.text(Message::TeachersSection),
         24.0,
     ));
-    let grade_fresh = matches!(&grade_view, View::Ready(PortalData::Grades(book)) if book.first.is_ok() && book.second.is_ok());
+    let grade_fresh = matches!(&grade_view, View::Ready(PortalData::Grades(book)) if book.fresh());
     let schedule_fresh = matches!(&schedule_view, View::Ready(PortalData::Timetable(_)));
     let loading = matches!(&grade_view, View::Idle | View::Loading { .. })
         || matches!(&schedule_view, View::Loading { .. });
@@ -277,13 +277,13 @@ mod tests {
 
     #[test]
     fn combines_whole_names_and_keeps_abbreviated_teachers_separate() {
-        let grades = Gradebook {
-            first: Ok(vec![
+        let grades = Gradebook::new(
+            Ok(vec![
                 subject("Istorie", "Alex Test"),
                 subject("Fizică", "A. Test"),
             ]),
-            second: Ok(vec![subject("Istorie", " Alex  Test ")]),
-        };
+            Ok(vec![subject("Istorie", " Alex  Test ")]),
+        );
         let day = "2026-11-27".parse().unwrap();
         let timetable = Timetable::verify(
             CalendarRange::school_week(day).unwrap(),
@@ -312,10 +312,10 @@ mod tests {
     #[test]
     fn late_grade_reports_do_not_populate_the_next_students_teacher_cards() {
         let book = |teacher| {
-            PortalData::Grades(Gradebook {
-                first: Ok(vec![subject("Istorie", teacher)]),
-                second: Ok(Vec::new()),
-            })
+            PortalData::Grades(Gradebook::new(
+                Ok(vec![subject("Istorie", teacher)]),
+                Ok(Vec::new()),
+            ))
         };
         let mut grades = StudentData::default();
         grades.select("student-a");

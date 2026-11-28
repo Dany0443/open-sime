@@ -136,13 +136,17 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
     let p = Palette::current(ui.ctx());
     if book.first.is_err() {
         ui.label(locale.text(Message::ReportFirstUnavailable));
+    } else if book.semester_cached(Period::First) {
+        ui.label(locale.text(Message::ReportFirstCached));
     }
     if book.second.is_err() {
         ui.label(locale.text(Message::ReportSecondUnavailable));
+    } else if book.semester_cached(Period::Second) {
+        ui.label(locale.text(Message::ReportSecondCached));
     }
     let rows = subject_rows(book);
     if rows.is_empty() {
-        if book.first.is_ok() && book.second.is_ok() {
+        if book.fresh() {
             egui::Frame::new()
                 .fill(p.low)
                 .corner_radius(32)
@@ -250,7 +254,7 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
                         }
                     }
                     if !has_marks && !row.ambiguous {
-                        let message = if book.first.is_ok() && book.second.is_ok() {
+                        let message = if book.fresh() {
                             empty_mark_text(row)
                         } else {
                             Message::DataUnavailable
@@ -771,10 +775,7 @@ mod tests {
         music.marks[0].date = Some(day);
         let mut music_second = subject("Muzică", "Profesor de test", Period::Second);
         music_second.marks.clear();
-        let book = Gradebook {
-            first: Ok(vec![music]),
-            second: Ok(vec![music_second]),
-        };
+        let book = Gradebook::new(Ok(vec![music]), Ok(vec![music_second]));
         let date = Locale::Ro.short_date(day);
         for width in [400.0, 1000.0] {
             let text = grade_text(&book, width);
@@ -786,14 +787,8 @@ mod tests {
     #[test]
     fn failed_report_does_not_confirm_an_empty_gradebook() {
         use open_sime_native::portal::SessionError;
-        let partial = Gradebook {
-            first: Ok(Vec::new()),
-            second: Err(SessionError::Unavailable),
-        };
-        let complete = Gradebook {
-            first: Ok(Vec::new()),
-            second: Ok(Vec::new()),
-        };
+        let partial = Gradebook::new(Ok(Vec::new()), Err(SessionError::Unavailable));
+        let complete = Gradebook::new(Ok(Vec::new()), Ok(Vec::new()));
         let title = Locale::Ro.text(Message::NoDisciplinesTitle);
         assert!(
             !grade_text(&partial, 400.0)
@@ -878,10 +873,7 @@ mod tests {
         let mut second = subject("Matematică", "Profesor de test", Period::Second);
         second.marks[0].label = "7".into();
         second.marks[0].value = Grade::Numeric(700);
-        let book = Gradebook {
-            first: Ok(vec![first]),
-            second: Ok(vec![second]),
-        };
+        let book = Gradebook::new(Ok(vec![first]), Ok(vec![second]));
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.allocate_ui_with_layout(
@@ -922,13 +914,13 @@ mod tests {
 
     #[test]
     fn semester_reports_share_one_subject_row_and_keep_both_marks() {
-        let book = Gradebook {
-            first: Ok(vec![subject("Matematică", "Profesor A", Period::First)]),
-            second: Ok(vec![
+        let book = Gradebook::new(
+            Ok(vec![subject("Matematică", "Profesor A", Period::First)]),
+            Ok(vec![
                 subject("Matematică", "Profesor B", Period::Second),
                 subject("Fizică", "Profesor A", Period::Second),
             ]),
-        };
+        );
         let rows = subject_rows(&book);
         assert_eq!(rows.len(), 2);
         let math = &rows[0];
@@ -943,13 +935,13 @@ mod tests {
 
     #[test]
     fn duplicate_labels_within_a_report_do_not_show_unverified_marks() {
-        let book = Gradebook {
-            first: Ok(vec![
+        let book = Gradebook::new(
+            Ok(vec![
                 subject("Matematică", "Profesor A", Period::First),
                 subject("Matematică", "Profesor B", Period::First),
             ]),
-            second: Ok(vec![subject("Fizică", "Profesor A", Period::Second)]),
-        };
+            Ok(vec![subject("Fizică", "Profesor A", Period::Second)]),
+        );
         let rows = subject_rows(&book);
         assert!(rows[0].ambiguous);
         assert_eq!(rows[0].marks(Period::First).count(), 0);

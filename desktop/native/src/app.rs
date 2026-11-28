@@ -136,7 +136,7 @@ where
                         self.logout();
                         self.account = AccountState::SessionExpired;
                     } else if let Some(data) = self.data.get_mut(&query) {
-                        data.finish(request, &student, result);
+                        data.finish_with(request, &student, result, T::merge_verified);
                     }
                 }
                 Err(TryRecvError::Empty) => break,
@@ -242,7 +242,8 @@ where
         }
         let mut sync = self.sync.take().expect("running sync");
         if let Some(query) = sync.active.take() {
-            sync.failed |= !matches!(self.data(&query), View::Ready(_));
+            sync.failed |=
+                !matches!(self.data(&query), View::Ready(data) if T::fully_refreshed(data));
         }
         if !self.retry_after().is_zero() {
             sync.failed |= !sync.pending.is_empty();

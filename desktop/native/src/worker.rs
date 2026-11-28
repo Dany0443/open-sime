@@ -23,6 +23,15 @@ pub trait AgendaTransport: LoginTransport {
     type Query: Send + Clone + 'static;
     type Data: Send + 'static;
 
+    /// Resolve partial results against the last verified data for this query and student.
+    fn merge_verified(fresh: Self::Data, _previous: Option<Self::Data>) -> Self::Data {
+        fresh
+    }
+
+    fn fully_refreshed(_data: &Self::Data) -> bool {
+        true
+    }
+
     /// Loads from the dashboard already checked by the current session.
     fn load(&mut self, page: &Self::Page, query: Self::Query) -> Result<Self::Data, SessionError>;
 }

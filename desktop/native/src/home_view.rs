@@ -1139,14 +1139,14 @@ mod tests {
                 })
                 .collect(),
         };
-        let mut book = Gradebook {
-            first: Ok(vec![
+        let mut book = Gradebook::new(
+            Ok(vec![
                 subject("Fizică", &[Grade::Numeric(600), Grade::Numeric(800)]),
                 subject("Matematică", &[Grade::Numeric(1000)]),
                 subject("Muzică", &[Grade::Qualitative(Qualifier::VeryGood)]),
             ]),
-            second: Ok(vec![subject("Fizică", &[Grade::Numeric(1000)])]),
-        };
+            Ok(vec![subject("Fizică", &[Grade::Numeric(1000)])]),
+        );
         assert_eq!(
             grade_averages(available_reports(None, Some(&book))),
             Some([Some(900.0), Some(850.0), Some(1000.0)])
@@ -1172,16 +1172,16 @@ mod tests {
             Some([Some(900.0), Some(900.0), None])
         );
 
-        let latest = Gradebook {
-            first: Err(SessionError::Unavailable),
-            second: Ok(vec![Subject {
+        let latest = Gradebook::new(
+            Err(SessionError::Unavailable),
+            Ok(vec![Subject {
                 label: "Synthetic geography".into(),
                 teacher: None,
                 scale: Scale::Numeric,
                 reported_average: Some(800),
                 marks: Vec::new(),
             }]),
-        };
+        );
         assert_eq!(
             grade_averages(available_reports(Some(&data), Some(&latest))),
             Some([Some(850.0), Some(900.0), Some(800.0)]),

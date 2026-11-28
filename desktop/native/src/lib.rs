@@ -21,6 +21,21 @@ pub enum LoadError {
     StudentMismatch,
 }
 
+#[cfg(test)]
+#[test]
+fn stale_tickets_cannot_merge_with_another_students_verified_data() {
+    let mut data = StudentData::default();
+    data.select("synthetic-a");
+    let delayed = data.begin().unwrap();
+    data.select("synthetic-b");
+    let current = data.begin().unwrap();
+    assert!(data.finish(current, "synthetic-b", Ok(10)));
+    assert!(!data.finish_with(delayed, "synthetic-a", Ok(5), |_, _| {
+        panic!("the old ticket must be rejected before merging")
+    }));
+    assert!(matches!(data.view(), View::Ready(&10)));
+}
+
 pub enum View<'a, T> {
     Idle,
     Loading {
@@ -88,6 +103,16 @@ impl<T> StudentData<T> {
         response_student: &str,
         result: Result<T, LoadError>,
     ) -> bool {
+        self.finish_with(request, response_student, result, |fresh, _| fresh)
+    }
+
+    pub(crate) fn finish_with(
+        &mut self,
+        request: Request,
+        response_student: &str,
+        result: Result<T, LoadError>,
+        merge_verified: impl FnOnce(T, Option<T>) -> T,
+    ) -> bool {
         if !self
             .pending
             .as_ref()
@@ -100,7 +125,10 @@ impl<T> StudentData<T> {
             self.error = Some(LoadError::StudentMismatch);
         } else {
             match result {
-                Ok(data) => self.verified = Some((data, Instant::now())),
+                Ok(data) => {
+                    let previous = self.verified.take().map(|(data, _)| data);
+                    self.verified = Some((merge_verified(data, previous), Instant::now()));
+                }
                 Err(error) => self.error = Some(error),
             }
         }

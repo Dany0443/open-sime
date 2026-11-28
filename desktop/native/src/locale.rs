@@ -347,6 +347,8 @@ strings! {
     RefreshIn => ["Actualizare peste {count} s", "Обновление через {count} с", "Refresh in {count} s"],
     ReportFirstUnavailable => ["Raportul pentru semestrul I este indisponibil.", "Отчёт за первый семестр недоступен.", "The first semester report is unavailable."],
     ReportSecondUnavailable => ["Raportul pentru semestrul II este indisponibil.", "Отчёт за второй семестр недоступен.", "The second semester report is unavailable."],
+    ReportFirstCached => ["Se afișează notele verificate anterior pentru semestrul I.", "Показаны ранее проверенные оценки за первый семестр.", "Showing previously verified grades for the first semester."],
+    ReportSecondCached => ["Se afișează notele verificate anterior pentru semestrul II.", "Показаны ранее проверенные оценки за второй семестр.", "Showing previously verified grades for the second semester."],
     RetryIn => ["Încearcă din nou peste {count} s.", "Повторите попытку через {count} с.", "Try again in {count} s."],
     RoleParent => ["Părinte", "Родитель", "Parent"],
     RoleStudent => ["Elev", "Ученик", "Student"],

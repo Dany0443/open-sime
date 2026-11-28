@@ -420,11 +420,7 @@ impl Desktop {
                 ));
                 ui.ctx().request_repaint();
             }
-            let grades_partial = matches!(
-                self.agenda.data(&PortalQuery::Grades),
-                View::Ready(PortalData::Grades(book)) if book.first.is_err() || book.second.is_err()
-            );
-            if sync == SyncState::Incomplete || (sync == SyncState::Complete && grades_partial) {
+            if sync == SyncState::Incomplete {
                 ui.label(locale.text(Message::SyncIncomplete));
             }
             if !wait.is_zero() {
@@ -636,6 +632,7 @@ impl Desktop {
             self.subject_details = None;
             return;
         };
+        cached |= book.semester_cached(Period::Unknown);
         let overview = self.agenda.data(&PortalQuery::Overview);
         cached |= using_cached(&overview);
         let overview = match verified(overview) {
