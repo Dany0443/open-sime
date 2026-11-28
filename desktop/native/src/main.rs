@@ -352,6 +352,7 @@ impl Desktop {
                 ..
             }
         );
+        topbar::sync_progress(ui, self.agenda.sync_state() == SyncState::Running);
         let action = topbar::show(
             ui,
             self.section.title(locale, simple),
@@ -403,14 +404,22 @@ impl Desktop {
         let sync = self.agenda.sync_state();
         ui.horizontal_wrapped(|ui| {
             let wait = self.agenda.retry_after();
+            let palette = Palette::current(ui.ctx());
             if ui
                 .add_enabled(
                     wait.is_zero() && sync != SyncState::Running,
-                    egui::Button::new(locale.text(if sync == SyncState::Running {
-                        Message::SyncSyncing
-                    } else {
-                        Message::SyncNow
-                    })),
+                    appearance::pill(
+                        RichText::new(locale.text(if sync == SyncState::Running {
+                            Message::SyncSyncing
+                        } else {
+                            Message::SyncNow
+                        }))
+                        .color(palette.on_secondary_container),
+                        palette.secondary_container,
+                        24,
+                    )
+                    .stroke(palette.control_border())
+                    .min_size(egui::vec2(48.0, 48.0)),
                 )
                 .clicked()
             {
@@ -421,7 +430,11 @@ impl Desktop {
                 ui.ctx().request_repaint();
             }
             if sync == SyncState::Incomplete {
-                ui.label(locale.text(Message::SyncIncomplete));
+                let status = ui.label(locale.text(Message::SyncIncomplete));
+                ui.ctx().accesskit_node_builder(status.id, |node| {
+                    node.set_role(egui::accesskit::Role::Status);
+                    node.set_live(egui::accesskit::Live::Polite);
+                });
             }
             if !wait.is_zero() {
                 ui.label(locale.format(

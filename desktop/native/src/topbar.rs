@@ -1,4 +1,4 @@
-use eframe::egui::{self, Align, Align2, Color32, Response, Sense, Stroke, StrokeKind, vec2};
+use eframe::egui::{self, Align, Align2, Color32, Rect, Response, Sense, Stroke, StrokeKind, vec2};
 
 use crate::{
     appearance::{self, Palette},
@@ -11,6 +11,46 @@ use crate::{
 pub enum AccountAction {
     Profile,
     Logout,
+}
+
+pub fn sync_progress(ui: &mut egui::Ui, running: bool) {
+    let id = ui.make_persistent_id("sync-progress-start");
+    if !running {
+        ui.ctx().data_mut(|data| data.remove::<f64>(id));
+        return;
+    }
+
+    let palette = Palette::current(ui.ctx());
+    let track = Rect::from_min_size(
+        ui.available_rect_before_wrap().min,
+        vec2(ui.available_width(), 3.0),
+    );
+    let response = ui.interact(track, id.with("indicator"), Sense::hover());
+    let label = Locale::current(ui.ctx()).text(Message::SyncSyncing);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(egui::accesskit::Role::ProgressIndicator);
+    });
+    let painter = ui.painter().with_clip_rect(track);
+    painter.rect_filled(track, 0, palette.highest);
+    if appearance::options(ui.ctx()).reduce_motion {
+        painter.rect_filled(track, 0, palette.primary.gamma_multiply(0.40));
+        return;
+    }
+
+    let now = ui.input(|input| input.time);
+    let started = ui
+        .ctx()
+        .data_mut(|data| *data.get_temp_mut_or_insert_with(id, || now));
+    let phase = ((now - started) / 1.4).rem_euclid(1.0) as f32;
+    let fraction = 0.2 + 0.3 * (1.0 - (2.0 * phase - 1.0).abs());
+    let start_x = track.left() + (2.0 * phase - 1.0) * track.width();
+    let band = Rect::from_min_size(
+        egui::pos2(start_x, track.top()),
+        vec2(fraction * track.width(), 3.0),
+    );
+    painter.rect_filled(band, 1, palette.primary);
+    ui.ctx().request_repaint();
 }
 
 pub fn show(
@@ -221,4 +261,72 @@ fn menu_item(ui: &mut egui::Ui, label: &str, icon: Icon, p: Palette) -> Response
         p.text,
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_indicator_is_indeterminate_and_respects_reduced_motion() {
+        for reduce_motion in [false, true] {
+            let ctx = egui::Context::default();
+            appearance::configure(
+                &ctx,
+                appearance::AppearanceOptions {
+                    reduce_motion,
+                    ..Default::default()
+                },
+            );
+            ctx.enable_accesskit();
+            let frame = |time, running| {
+                let mut track = None;
+                let output = ctx.run(
+                    egui::RawInput {
+                        time: Some(time),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let before = ui.cursor();
+                            if running {
+                                track = Some(Rect::from_min_size(
+                                    ui.available_rect_before_wrap().min,
+                                    vec2(ui.available_width(), 3.0),
+                                ));
+                            }
+                            sync_progress(ui, running);
+                            assert_eq!(ui.cursor(), before);
+                        });
+                    },
+                );
+                let node = output
+                    .platform_output
+                    .accesskit_update
+                    .unwrap()
+                    .nodes
+                    .into_iter()
+                    .find(|(_, node)| node.role() == egui::accesskit::Role::ProgressIndicator);
+                assert_eq!(node.is_some(), running);
+                if let Some((_, node)) = node {
+                    assert_eq!(node.numeric_value(), None);
+                }
+                output
+                    .shapes
+                    .into_iter()
+                    .filter_map(|item| match item.shape {
+                        egui::Shape::Rect(shape) if Some(item.clip_rect) == track => {
+                            Some(shape.rect)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let initial = frame(1.0, true);
+            let next = frame(1.7, true);
+            assert!(!initial.is_empty());
+            assert_eq!(initial == next, reduce_motion);
+            assert!(frame(2.0, false).is_empty());
+        }
+    }
 }
