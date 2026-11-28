@@ -31,57 +31,61 @@ pub fn show(
     let records = report.records();
     let summary = report.reported();
     let n = if period == Period::First { 1 } else { 2 };
+    let value_size = (ui.ctx().content_rect().width() * 0.07).clamp(28.0, 44.0);
 
     ui.spacing_mut().item_spacing.y = 8.0;
-    ui.columns(3, |cols| {
-        let stats = [
-            (
-                Message::AbsTotal,
-                summary.map(|s| s.total),
-                p.primary_container,
-                p.on_primary_container,
-            ),
-            (
-                Message::AbsExcused,
-                summary.and_then(|s| s.excused),
-                p.success_container,
-                p.on_success_container,
-            ),
-            (
-                Message::AbsUnexcused,
-                summary.and_then(|s| s.unexcused),
-                p.error_container,
-                p.on_error_container,
-            ),
-        ];
-        for (index, (ui, (label, count, fill, text))) in cols.iter_mut().zip(stats).enumerate() {
-            let radius = match index {
-                0 => egui::CornerRadius {
-                    nw: 32,
-                    ne: 12,
-                    sw: 32,
-                    se: 12,
-                },
-                1 => egui::CornerRadius::same(12),
-                _ => egui::CornerRadius {
-                    nw: 12,
-                    ne: 32,
-                    sw: 12,
-                    se: 32,
-                },
-            };
-            panel(ui, fill, radius, 16, p, |ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 28.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.label(appearance::display(locale.text(label), 13.0).color(text));
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.columns(3, |cols| {
+            let stats = [
+                (
+                    Message::AbsTotal,
+                    summary.map(|s| s.total),
+                    p.primary_container,
+                    p.on_primary_container,
+                ),
+                (
+                    Message::AbsExcused,
+                    summary.and_then(|s| s.excused),
+                    p.success_container,
+                    p.on_success_container,
+                ),
+                (
+                    Message::AbsUnexcused,
+                    summary.and_then(|s| s.unexcused),
+                    p.error_container,
+                    p.on_error_container,
+                ),
+            ];
+            for (index, (ui, (label, count, fill, text))) in cols.iter_mut().zip(stats).enumerate()
+            {
+                let radius = match index {
+                    0 => egui::CornerRadius {
+                        nw: 32,
+                        ne: 12,
+                        sw: 32,
+                        se: 12,
                     },
-                );
-                let value = count.map_or_else(|| "—".to_owned(), |n| n.to_string());
-                ui.label(appearance::display(value, 38.0).color(text));
-            });
-        }
+                    1 => egui::CornerRadius::same(12),
+                    _ => egui::CornerRadius {
+                        nw: 12,
+                        ne: 32,
+                        sw: 12,
+                        se: 32,
+                    },
+                };
+                panel(ui, fill, radius, 16, p, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let label = locale.text(label);
+                    ui.add(
+                        egui::Label::new(appearance::display(label, 13.0).color(text)).truncate(),
+                    )
+                    .on_hover_text(label);
+                    let value = count.map_or_else(|| "—".to_owned(), |n| n.to_string());
+                    ui.label(appearance::display(value, value_size).color(text));
+                });
+            }
+        });
     });
     ui.add_space(8.0);
 
@@ -198,7 +202,7 @@ fn subject_groups(
     let mut selection = None;
     for (subject, rows) in groups {
         let id = ui.make_persistent_id(("absence-subject", subject));
-        panel(ui, p.container, 24, 12, p, |ui| {
+        panel(ui, p.container, 24, 0, p, |ui| {
             let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 id,
@@ -213,33 +217,43 @@ fn subject_groups(
                 }] += 1;
                 counts
             });
-            ui.horizontal_wrapped(|ui| {
-                let toggle = ui.add_sized([48.0, 48.0], egui::Button::new("").frame(false));
-                let at = toggle.rect.center();
-                let points = if open {
-                    [
-                        egui::vec2(-4.0, -2.0),
-                        egui::vec2(0.0, 2.0),
-                        egui::vec2(4.0, -2.0),
-                    ]
-                } else {
-                    [
-                        egui::vec2(-2.0, -4.0),
-                        egui::vec2(2.0, 0.0),
-                        egui::vec2(-2.0, 4.0),
-                    ]
+            let badges = |ui: &mut egui::Ui, reversed: bool| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let total = |ui: &mut egui::Ui| {
+                    chip(
+                        ui,
+                        locale.plural(
+                            rows.len(),
+                            [
+                                Message::AbsCountOne,
+                                Message::AbsCountFew,
+                                Message::AbsCountMany,
+                            ],
+                        ),
+                        p.highest,
+                        p.muted,
+                    );
                 };
-                let stroke = egui::Stroke::new(2.0_f32, p.muted);
-                ui.painter()
-                    .line_segment([at + points[0], at + points[1]], stroke);
-                ui.painter()
-                    .line_segment([at + points[1], at + points[2]], stroke);
-                toggle.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, subject)
-                });
-                if toggle.clicked() {
-                    state.toggle(ui);
+                let statuses = [
+                    (counts[1], Status::Unexcused),
+                    (counts[0], Status::Excused),
+                    (counts[2], Status::Unknown),
+                ];
+                if reversed {
+                    for (count, status) in
+                        statuses.into_iter().rev().filter(|(count, _)| *count > 0)
+                    {
+                        status_chip(ui, status, Some(count), p);
+                    }
+                    total(ui);
+                } else {
+                    total(ui);
+                    for (count, status) in statuses.into_iter().filter(|(count, _)| *count > 0) {
+                        status_chip(ui, status, Some(count), p);
+                    }
                 }
+            };
+            let mut title = |ui: &mut egui::Ui| {
                 if grades.is_some_and(|book| grade_view::has_subject(book, subject)) {
                     let result = ui.add(
                         egui::Button::new(appearance::display(subject, 16.0).color(p.primary))
@@ -250,45 +264,93 @@ fn subject_groups(
                     if result.clicked() {
                         selection = Some((subject.to_owned(), result.id));
                     }
-                } else if ui
-                    .add(
-                        egui::Button::new(appearance::display(subject, 16.0))
-                            .frame(false)
-                            .wrap()
-                            .min_size(egui::vec2(0.0, 48.0)),
-                    )
-                    .clicked()
-                {
-                    state.toggle(ui);
+                } else {
+                    ui.label(appearance::display(subject, 16.0));
                 }
-                chip(
-                    ui,
-                    locale.plural(
-                        rows.len(),
-                        [
-                            Message::AbsCountOne,
-                            Message::AbsCountFew,
-                            Message::AbsCountMany,
-                        ],
-                    ),
-                    p.highest,
-                    p.muted,
+            };
+            let header = ui
+                .scope_builder(
+                    egui::UiBuilder::new()
+                        .id_salt("summary")
+                        .sense(egui::Sense::click()),
+                    |ui| {
+                        let width = ui.available_width();
+                        ui.set_min_size(egui::vec2(width, 48.0));
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(16, 12))
+                            .show(ui, |ui| {
+                                if ui.available_width() < 380.0 {
+                                    title(ui);
+                                    ui.horizontal_wrapped(|ui| badges(ui, false));
+                                } else {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(ui.available_width(), 24.0),
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            badges(ui, true);
+                                            ui.add_space(6.0);
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(ui.available_width(), 24.0),
+                                                egui::Layout::left_to_right(egui::Align::Center),
+                                                title,
+                                            );
+                                        },
+                                    );
+                                }
+                            });
+                    },
+                )
+                .response
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            header.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, subject)
+            });
+            if header.has_focus() {
+                ui.painter().rect_stroke(
+                    header.rect,
+                    8,
+                    egui::Stroke::new(2.0_f32, p.primary),
+                    egui::StrokeKind::Inside,
                 );
-                for (count, status) in
-                    counts
-                        .into_iter()
-                        .zip([Status::Excused, Status::Unexcused, Status::Unknown])
-                {
-                    if count > 0 {
-                        status_chip(ui, status, Some(count), p);
-                    }
+            }
+            if header.clicked() {
+                header.request_focus();
+                state.toggle(ui);
+                let now = ui.input(|input| input.time);
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(id.with("opened"), now));
+                state.store(ui.ctx());
+            }
+            if state.is_open() {
+                let opened_at = ui
+                    .ctx()
+                    .data(|data| data.get_temp::<f64>(id.with("opened")));
+                let opacity = if appearance::options(ui.ctx()).reduce_motion {
+                    1.0
+                } else {
+                    opened_at.map_or(1.0, |at| {
+                        let elapsed = ui.input(|input| (input.time - at) / 0.16);
+                        crate::cubic_ease(elapsed.clamp(0.0, 1.0) as f32, 0.22, 0.36)
+                    })
+                };
+                if opacity < 1.0 {
+                    ui.ctx().request_repaint();
                 }
-            });
-            state.show_body_unindented(ui, |ui| {
-                for record in rows {
-                    row(ui, record, p);
-                }
-            });
+                egui::Frame::new()
+                    .inner_margin(egui::Margin {
+                        left: 12,
+                        right: 12,
+                        top: 0,
+                        bottom: 12,
+                    })
+                    .show(ui, |ui| {
+                        ui.multiply_opacity(opacity);
+                        ui.add_space(6.0 * (1.0 - opacity));
+                        for record in rows {
+                            row(ui, record, p);
+                        }
+                    });
+            }
         });
     }
     selection
@@ -296,50 +358,102 @@ fn subject_groups(
 
 pub fn row(ui: &mut egui::Ui, record: &Absence, p: Palette) {
     let locale = Locale::current(ui.ctx());
-    panel(ui, p.high, 24, 12, p, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
-            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(56.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, 18, p.highest);
-            ui.painter().text(
-                rect.center() - egui::vec2(0.0, 9.0),
-                egui::Align2::CENTER_CENTER,
-                record.date.month_and_day().1,
-                egui::FontId::proportional(20.0),
-                p.text,
-            );
-            ui.painter().text(
-                rect.center() + egui::vec2(0.0, 12.0),
-                egui::Align2::CENTER_CENTER,
-                locale.short_month(record.date),
-                egui::FontId::proportional(12.0),
-                p.muted,
-            );
-            ui.vertical(|ui| {
-                ui.horizontal_wrapped(|ui| {
+    let hovered = ui.rect_contains_pointer(egui::Rect::from_min_size(
+        ui.next_widget_position(),
+        egui::vec2(ui.available_width(), 80.0),
+    ));
+    let compact = ui.ctx().content_rect().width() < 480.0 || ui.available_width() < 300.0;
+    panel(
+        ui,
+        if hovered { p.high } else { p.container },
+        24,
+        12,
+        p,
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                let (rect, date) =
+                    ui.allocate_exact_size(egui::Vec2::splat(56.0), egui::Sense::hover());
+                date.on_hover_text(locale.long_date(record.date));
+                ui.painter().rect_filled(rect, 18, p.highest);
+                ui.painter().text(
+                    rect.center() - egui::vec2(0.0, 9.0),
+                    egui::Align2::CENTER_CENTER,
+                    record.date.month_and_day().1,
+                    egui::FontId::proportional(20.0),
+                    p.text,
+                );
+                ui.painter().text(
+                    rect.center() + egui::vec2(0.0, 12.0),
+                    egui::Align2::CENTER_CENTER,
+                    locale.short_month(record.date),
+                    egui::FontId::proportional(12.0),
+                    p.muted,
+                );
+                let body = |ui: &mut egui::Ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
                     ui.label(appearance::display(&record.subject, 16.0));
-                    status_chip(ui, record.status, None, p);
-                });
-                let date = locale.long_date(record.date);
-                if let Some(number) = record.lesson_number {
-                    let lesson =
-                        locale.format(Message::LessonPeriod, &[("period", number.to_string())]);
-                    ui.label(
-                        RichText::new(format!("{lesson} · {date}"))
-                            .color(p.muted)
-                            .size(13.0),
-                    );
+                    if let Some(number) = record.lesson_number {
+                        let lesson =
+                            locale.format(Message::LessonPeriod, &[("period", number.to_string())]);
+                        ui.label(RichText::new(lesson).color(p.muted).size(14.0));
+                    }
+                };
+                if compact {
+                    ui.vertical(|ui| {
+                        body(ui);
+                        status_chip(ui, record.status, None, p);
+                    });
                 } else {
-                    ui.label(RichText::new(date).color(p.muted).size(13.0));
+                    let (status, fill, text) = status_style(record.status, p);
+                    let label = locale.text(status);
+                    let galley = egui::WidgetText::from(appearance::display(label, 12.0))
+                        .into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Extend),
+                            f32::INFINITY,
+                            egui::TextStyle::Body,
+                        );
+                    let badge_width = galley.size().x.ceil() + 18.0;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 56.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(badge_width, 24.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| chip(ui, label, fill, text),
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(
+                                    ui.available_width(),
+                                    if record.lesson_number.is_some() {
+                                        40.0
+                                    } else {
+                                        20.0
+                                    },
+                                ),
+                                egui::Layout::top_down(egui::Align::Min),
+                                body,
+                            );
+                        },
+                    );
                 }
             });
-        });
-    });
+        },
+    );
 }
 
 fn status_chip(ui: &mut egui::Ui, status: Status, count: Option<usize>, p: Palette) {
     let locale = Locale::current(ui.ctx());
-    let (label, fill, text) = match status {
+    let (label, fill, text) = status_style(status, p);
+    let label = locale.text(label);
+    let text_label = count.map_or_else(|| label.to_owned(), |count| format!("{label} · {count}"));
+    chip(ui, text_label, fill, text);
+}
+
+fn status_style(status: Status, p: Palette) -> (Message, Color32, Color32) {
+    match status {
         Status::Excused => (
             Message::AbsStatusExcused,
             p.success_container,
@@ -351,10 +465,7 @@ fn status_chip(ui: &mut egui::Ui, status: Status, count: Option<usize>, p: Palet
             p.on_error_container,
         ),
         Status::Unknown => (Message::AbsStatusUnknown, p.highest, p.muted),
-    };
-    let label = locale.text(label);
-    let text_label = count.map_or_else(|| label.to_owned(), |count| format!("{label} · {count}"));
-    chip(ui, text_label, fill, text);
+    }
 }
 
 fn empty(ui: &mut egui::Ui, title: &str, body: &str, p: Palette) {
@@ -391,6 +502,112 @@ fn panel<R>(
 mod tests {
     use super::*;
     use open_sime_native::attendance::ReportedTotals;
+
+    #[test]
+    fn chronological_badges_fit_the_row_at_wide_and_compact_widths() {
+        let record = Absence {
+            id: "synthetic".into(),
+            subject: "Synthetic course".into(),
+            date: "2026-10-01".parse().unwrap(),
+            lesson_number: Some(2),
+            period: Period::First,
+            status: Status::Unexcused,
+        };
+        for (width, compact) in [(400.0, true), (820.0, false)] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        row(ui, &record, Palette::current(ctx));
+                    });
+                },
+            );
+            let text = |label| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|item| match &item.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let subject = text(record.subject.as_str());
+            let badge = text(Locale::Ro.text(Message::AbsStatusUnexcused));
+            assert!(badge.pos.x + badge.galley.size().x < width - 20.0);
+            if compact {
+                assert!(badge.pos.y > subject.pos.y);
+            } else {
+                assert!(badge.pos.x > width / 2.0);
+            }
+        }
+    }
+
+    #[test]
+    fn subject_summary_toggles_from_the_row_background_and_keyboard() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let record = Absence {
+            id: "synthetic".into(),
+            subject: "Synthetic course".into(),
+            date: "2026-10-01".parse().unwrap(),
+            lesson_number: Some(2),
+            period: Period::First,
+            status: Status::Excused,
+        };
+        let draw = |time, events| {
+            let mut open = false;
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(820.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        subject_groups(ui, &[&record], None, Palette::current(ctx));
+                        let id =
+                            ui.make_persistent_id(("absence-subject", record.subject.as_str()));
+                        open = egui::collapsing_header::CollapsingState::load(ctx, id)
+                            .is_some_and(|state| state.is_open());
+                    });
+                },
+            );
+            open
+        };
+        let pos = egui::pos2(420.0, 32.0);
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+            pressed,
+        };
+        assert!(!draw(0.0, vec![egui::Event::PointerMoved(pos)]));
+        assert!(!draw(0.1, vec![click(true)]));
+        assert!(draw(0.2, vec![click(false)]));
+        assert!(!draw(
+            0.4,
+            vec![egui::Event::Key {
+                key: egui::Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        ));
+    }
 
     #[test]
     fn unassigned_lessons_are_shown_but_do_not_confirm_an_empty_semester() {
