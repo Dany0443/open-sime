@@ -9,7 +9,10 @@ use open_sime_native::{
     timetable::{CalendarRange, Lesson, LocalDate},
 };
 
-use crate::appearance::{self, Palette};
+use crate::{
+    appearance::{self, Palette},
+    icons::Icon,
+};
 
 pub fn hour(minute: u16) -> String {
     format!("{:02}:{:02}", (minute / 60) % 24, minute % 60)
@@ -54,55 +57,43 @@ impl SchoolWeek {
     }
 }
 
+pub fn selected_weekday(previous: LocalDate, today: LocalDate) -> LocalDate {
+    SchoolWeek::current(today).map_or(today, |week| week.selected(previous, today))
+}
+
 pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
     let locale = Locale::current(ui.ctx());
     let Some(week) = SchoolWeek::current(today) else {
         return;
     };
-    *selected = week.selected(*selected, today);
     let p = Palette::current(ui.ctx());
+    let width = ui.available_width();
+    let gap = if width < 340.0 { 3.0 } else { 6.0 };
+    let width_of_day = ((width - 96.0 - 6.0 * gap) / 5.0).max(0.0);
+    let previous = week.step(*selected, -1);
+    let next = week.step(*selected, 1);
     ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 64.0),
+        egui::vec2(width, 62.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            let compact = ui.available_width() < 340.0;
-            let arrow_width = if compact { 40.0 } else { 48.0 };
-            let gap = if ui.available_width() < 370.0 {
-                3.0
-            } else {
-                6.0
-            };
             ui.spacing_mut().item_spacing.x = gap;
-            let width = ((ui.available_width() - 2.0 * arrow_width - 6.0 * gap) / 5.0).max(0.0);
-            let previous = week.step(*selected, -1);
-            let next = week.step(*selected, 1);
-            let arrow = |ui: &mut egui::Ui, target: Option<LocalDate>, glyph, title| {
-                let response = ui
-                    .add_enabled(
-                        target.is_some(),
-                        appearance::pill(
-                            appearance::display(glyph, 24.0),
-                            p.secondary_container,
-                            24,
-                        )
-                        .stroke(p.control_border())
-                        .min_size(egui::vec2(arrow_width, 48.0)),
-                    )
-                    .on_hover_text(title);
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, target.is_some(), title)
-                });
-                response.clicked().then_some(target).flatten()
-            };
-            if let Some(previous) = arrow(ui, previous, "‹", locale.text(Message::PrevDay)) {
-                *selected = previous;
+            if step_button(
+                ui,
+                Icon::ChevronLeft,
+                locale.text(Message::PrevDay),
+                previous.is_some(),
+                p,
+            ) && let Some(day) = previous
+            {
+                *selected = day;
             }
             for (index, label) in locale.weekdays_short().into_iter().enumerate() {
                 let Some(day) = week.first.shift_days(index as i8) else {
                     break;
                 };
                 let active = day == *selected;
-                let full_date = if day == today {
+                let is_today = day == today;
+                let full_date = if is_today {
                     format!(
                         "{} · {}",
                         locale.long_date(day),
@@ -111,36 +102,60 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
                 } else {
                     locale.long_date(day)
                 };
-                let (fill, foreground, radius) = if active {
-                    (p.primary, p.on_primary, 16)
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(width_of_day, 62.0), egui::Sense::click());
+                let options = appearance::options(ui.ctx());
+                let progress = ui.ctx().animate_bool_with_time_and_easing(
+                    response.id,
+                    active,
+                    if options.reduce_motion || options.high_contrast {
+                        0.0
+                    } else {
+                        0.36
+                    },
+                    |value| crate::cubic_ease(value, 0.16, 0.3),
+                );
+                let pressed = response.is_pointer_button_down_on();
+                let radius = if pressed {
+                    if active { 8 } else { 16 }
                 } else {
-                    (p.high, p.muted, 28)
+                    egui::lerp(24.0..=16.0, progress).round() as u8
                 };
-                let button = appearance::pill("", fill, radius)
-                    .stroke(p.control_border())
-                    .min_size(egui::vec2(width, 64.0));
-                let response = ui.add(button).on_hover_text(&full_date);
-                let center = response.rect.center();
+                let paint = ui.painter().with_clip_rect(rect);
+                paint.rect_filled(rect, radius, p.high);
+                if progress > 0.0 {
+                    paint.rect_filled(rect, radius, p.primary.gamma_multiply(progress));
+                }
+                if response.hovered() || pressed {
+                    let amount = if pressed { 0.12 } else { 0.08 };
+                    paint.rect_filled(rect, radius, p.text.gamma_multiply(amount));
+                }
+                let outline = if response.has_focus() {
+                    egui::Stroke::new(2.0_f32, if active { p.on_primary } else { p.primary })
+                } else {
+                    p.control_border()
+                };
+                paint.rect_stroke(rect, radius, outline, egui::StrokeKind::Inside);
+                let foreground = if active { p.on_primary } else { p.muted };
                 let display =
                     |size| egui::FontId::new(size, egui::FontFamily::Name("display".into()));
-                ui.painter().text(
-                    center - egui::vec2(0.0, 12.0),
+                paint.text(
+                    rect.center() - egui::vec2(0.0, 12.0),
                     egui::Align2::CENTER_CENTER,
                     label,
                     display(12.0),
                     foreground,
                 );
-                ui.painter().text(
-                    center + egui::vec2(0.0, 6.0),
+                paint.text(
+                    rect.center() + egui::vec2(0.0, 9.0),
                     egui::Align2::CENTER_CENTER,
                     day.month_and_day().1,
                     display(20.0),
                     foreground,
                 );
-                if day == today {
-                    let rect = response.rect;
-                    ui.painter().circle_filled(
-                        egui::pos2(rect.center().x, rect.bottom() - 8.0),
+                if is_today {
+                    paint.circle_filled(
+                        rect.center_bottom() - egui::vec2(0.0, 5.0),
                         2.5,
                         foreground,
                     );
@@ -148,16 +163,50 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, &full_date)
                 });
-                if response.clicked() {
+                if response.on_hover_text(full_date).clicked() {
                     *selected = day;
                 }
             }
-            if let Some(next) = arrow(ui, next, "›", locale.text(Message::NextDay)) {
-                *selected = next;
+            if step_button(
+                ui,
+                Icon::ChevronRight,
+                locale.text(Message::NextDay),
+                next.is_some(),
+                p,
+            ) && let Some(day) = next
+            {
+                *selected = day;
             }
         },
     );
-    ui.add_space(8.0);
+}
+
+fn step_button(ui: &mut egui::Ui, icon: Icon, title: &str, enabled: bool, p: Palette) -> bool {
+    let response = ui.add_enabled(
+        enabled,
+        appearance::pill("", p.secondary_container, 24)
+            .stroke(p.control_border())
+            .min_size(egui::Vec2::splat(48.0)),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, title));
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect,
+            24,
+            egui::Stroke::new(2.0_f32, p.primary),
+            egui::StrokeKind::Inside,
+        );
+    }
+    icon.paint(
+        ui.painter(),
+        response.rect.center(),
+        if enabled {
+            p.on_secondary_container
+        } else {
+            p.on_secondary_container.gamma_multiply(0.38)
+        },
+    );
+    response.on_hover_text(title).clicked()
 }
 
 pub fn timetable(ui: &mut egui::Ui, view: View<'_, PortalData>, day: LocalDate, now: SchoolClock) {
@@ -278,21 +327,25 @@ fn lesson_list(ui: &mut egui::Ui, lessons: &[Lesson], now: SchoolClock) {
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
     let next = next_index(lessons, now);
+    let wide = ui.ctx().content_rect().width() >= 600.0;
     let mut previous_end = 0;
     for (index, lesson) in lessons.iter().enumerate() {
         let gap = lesson.start_minute.saturating_sub(previous_end);
         if index > 0 && gap >= 5 {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().interact_size.y = 0.0;
-                ui.add_space(96.0);
-                ui.label(
-                    RichText::new(
-                        locale.format(Message::BreakText, &[("time", locale.minutes(gap))]),
-                    )
-                    .size(13.0)
-                    .color(p.muted),
-                );
-            });
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 0.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.add_space(if wide { 120.0 } else { 104.0 });
+                    ui.label(
+                        RichText::new(
+                            locale.format(Message::BreakText, &[("time", locale.minutes(gap))]),
+                        )
+                        .size(13.0)
+                        .color(p.muted),
+                    );
+                },
+            );
         }
         lesson_card(
             ui,
@@ -315,6 +368,7 @@ fn lesson_card(
     p: Palette,
 ) {
     let locale = Locale::current(ui.ctx());
+    let wide = ui.ctx().content_rect().width() >= 600.0;
     let (fill, text, subdued, radius, status) = match timing {
         Timing::Past => (
             p.low,
@@ -343,21 +397,26 @@ fn lesson_card(
         .fill(fill)
         .stroke(p.control_border())
         .corner_radius(radius)
-        .inner_margin(16)
+        .inner_margin(if wide {
+            egui::Margin::symmetric(20, 18)
+        } else {
+            egui::Margin::same(16)
+        })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().interact_size.y = 0.0;
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
                 ui.vertical(|ui| {
-                    ui.set_width(64.0);
-                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.set_width(if wide { 80.0 } else { 64.0 });
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(appearance::display(hour(lesson.start_minute), 18.0).color(text));
                     ui.label(
                         RichText::new(hour(lesson.end_minute))
                             .size(14.0)
                             .color(subdued),
                     );
+                    ui.add_space(6.0);
                     ui.label(
                         RichText::new(
                             locale.format(Message::LessonPeriod, &[("period", period.to_string())]),
@@ -428,38 +487,21 @@ fn lesson_card(
 }
 
 pub fn meta(ui: &mut egui::Ui, label: &str, room: bool, color: egui::Color32) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
-        let center = rect.center();
-        if room {
-            ui.painter().add(egui::Shape::convex_polygon(
-                [
-                    egui::vec2(-4.5, -1.0),
-                    egui::vec2(4.5, -1.0),
-                    egui::vec2(0.0, 7.0),
-                ]
-                .map(|offset| center + offset)
-                .to_vec(),
-                color,
-                egui::Stroke::NONE,
-            ));
-            ui.painter().circle_stroke(
-                center - egui::vec2(0.0, 3.0),
-                3.2,
-                egui::Stroke::new(2.5_f32, color),
-            );
-        } else {
-            ui.painter()
-                .circle_filled(center - egui::vec2(0.0, 3.5), 3.0, color);
-            ui.painter().rect_filled(
-                egui::Rect::from_center_size(center + egui::vec2(0.0, 4.0), egui::vec2(12.0, 5.0)),
-                2.0,
-                color,
-            );
-        }
-        ui.label(RichText::new(label).size(14.0).color(color));
-    });
+    let text = ui.painter().layout(
+        label.to_owned(),
+        egui::FontId::proportional(14.0),
+        color,
+        (ui.available_width() - 20.0).max(1.0),
+    );
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(20.0 + text.size().x, text.size().y.max(16.0)),
+        egui::Sense::hover(),
+    );
+    let icon = if room { Icon::Room } else { Icon::Person };
+    icon.paint_sized(ui.painter(), rect.min + egui::vec2(8.0, 8.0), 16.0, color);
+    let pos = rect.left_center() + egui::vec2(20.0, -text.size().y * 0.5);
+    ui.painter().galley(pos, text, color);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
 }
 
 pub fn chip(ui: &mut egui::Ui, label: impl Into<String>, fill: egui::Color32, text: egui::Color32) {
@@ -496,6 +538,59 @@ mod tests {
         let next_week = SchoolWeek::current(next_monday).unwrap();
         assert_eq!(next_week.selected(friday, next_monday), next_monday);
         assert_eq!(Locale::Ro.long_date(monday), "Luni, 29 decembrie");
+    }
+
+    #[test]
+    fn weekday_picker_exposes_the_selected_day_and_disabled_week_edges() {
+        let today = date("2026-01-05");
+        for (width, selected_day, previous_disabled, next_disabled) in [
+            (320.0, today, true, false),
+            (720.0, date("2026-01-09"), false, true),
+        ] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            ctx.enable_accesskit();
+            let mut selected = selected_day;
+            let result = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| picker(ui, &mut selected, today));
+                },
+            );
+            let update = result.platform_output.accesskit_update.unwrap();
+            let node = |label: &str| {
+                update
+                    .nodes
+                    .iter()
+                    .find_map(|(_, node)| (node.label() == Some(label)).then_some(node))
+                    .unwrap()
+            };
+            let previous = node(Locale::Ro.text(Message::PrevDay));
+            let next = node(Locale::Ro.text(Message::NextDay));
+            assert_eq!(previous.is_disabled(), previous_disabled);
+            assert_eq!(next.is_disabled(), next_disabled);
+            for arrow in [previous, next] {
+                let rect = arrow.bounds().unwrap();
+                assert!(rect.width() >= 48.0 && rect.height() >= 48.0);
+                assert!(rect.x0 >= 0.0 && rect.x1 <= f64::from(width));
+            }
+            let label = if selected_day == today {
+                format!(
+                    "{} · {}",
+                    Locale::Ro.long_date(today),
+                    Locale::Ro.text(Message::Today)
+                )
+            } else {
+                Locale::Ro.long_date(selected_day)
+            };
+            assert_eq!(node(&label).toggled(), Some(egui::accesskit::Toggled::True));
+        }
     }
 
     #[test]

@@ -394,7 +394,7 @@ impl Desktop {
         let seconds = unix_seconds();
         let now = school_clock(seconds);
         if self.section == Section::Timetable {
-            schedule_view::picker(ui, &mut self.day, now.day);
+            self.day = schedule_view::selected_weekday(self.day, now.day);
         }
         if matches!(self.section, Section::Home | Section::Timetable) {
             ui.ctx()
@@ -455,6 +455,10 @@ impl Desktop {
             }
         }
         ui.separator();
+        if self.section == Section::Timetable {
+            schedule_view::picker(ui, &mut self.day, now.day);
+            ui.add_space(8.0);
+        }
         let entrance = view_entrance(ui.ctx(), self.section, &mut self.section_entered);
         let selected = egui::ScrollArea::vertical()
             .id_salt((
