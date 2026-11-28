@@ -116,28 +116,43 @@ pub fn apply(ctx: &egui::Context) {
         strong.clone(),
         fonts.families[&egui::FontFamily::Proportional].clone(),
     );
-    #[cfg(target_os = "linux")]
-    for (name, filename, family) in [
-        (
-            "Roboto",
-            "Roboto-Regular.ttf",
-            egui::FontFamily::Proportional,
-        ),
-        ("Roboto Bold", "Roboto-Bold.ttf", strong),
-    ] {
-        if let Ok(font) = std::fs::read(format!("/usr/share/fonts/truetype/{filename}")) {
-            fonts
-                .font_data
-                .insert(name.into(), egui::FontData::from_owned(font).into());
-            fonts
-                .families
-                .entry(family)
-                .or_default()
-                .insert(0, name.into());
+    if let Some((directory, regular, bold)) = system_typeface() {
+        for (filename, family) in [(regular, egui::FontFamily::Proportional), (bold, strong)] {
+            if let Ok(font) = std::fs::read(directory.join(filename)) {
+                fonts
+                    .font_data
+                    .insert(filename.into(), egui::FontData::from_owned(font).into());
+                fonts
+                    .families
+                    .entry(family)
+                    .or_default()
+                    .insert(0, filename.into());
+            }
         }
     }
     ctx.set_fonts(fonts);
     configure(ctx, AppearanceOptions::default());
+}
+
+fn system_typeface() -> Option<(std::path::PathBuf, &'static str, &'static str)> {
+    #[cfg(target_os = "linux")]
+    return Some((
+        "/usr/share/fonts/truetype".into(),
+        "Roboto-Regular.ttf",
+        "Roboto-Bold.ttf",
+    ));
+
+    #[cfg(target_os = "windows")]
+    return std::env::var_os("WINDIR").map(|root| {
+        (
+            std::path::PathBuf::from(root).join("Fonts"),
+            "segoeui.ttf",
+            "segoeuib.ttf",
+        )
+    });
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    None
 }
 
 pub fn configure(ctx: &egui::Context, options: AppearanceOptions) {

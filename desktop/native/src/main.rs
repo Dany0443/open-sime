@@ -982,13 +982,19 @@ fn main() -> eframe::Result {
         println!("Open SIME Native {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    let viewport = egui::ViewportBuilder::default()
+        .with_app_id("md.sime.opensime.native")
+        .with_inner_size([1000.0, 720.0])
+        .with_min_inner_size([380.0, 540.0]);
+    let viewport =
+        match eframe::icon_data::from_png_bytes(include_bytes!("../../src-tauri/icons/icon.png")) {
+            Ok(icon) => viewport.with_icon(icon),
+            Err(_) => viewport,
+        };
     eframe::run_native(
         "Open SIME Native",
         eframe::NativeOptions {
-            viewport: egui::ViewportBuilder::default()
-                .with_app_id("md.sime.opensime.native")
-                .with_inner_size([1000.0, 720.0])
-                .with_min_inner_size([380.0, 540.0]),
+            viewport,
             ..Default::default()
         },
         Box::new(|cc| {
