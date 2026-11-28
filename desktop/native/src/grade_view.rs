@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::locale::{Locale, Message};
 use eframe::egui::{self, Color32, RichText, Stroke};
 use open_sime_native::{
+    attendance::{Absence, Status},
     grades::{Estimate, Grade, Period, Qualifier, Scale},
     overview::Overview,
     portal::client::Gradebook,
@@ -845,6 +846,7 @@ pub fn details(
                     });
                 }
                 section(ui, Message::TabAbsences, |ui| {
+                    let records = details.absences.as_deref().unwrap_or_default();
                     if let Some(counts) = &details.absence_counts {
                         ui.label(locale.format(
                             Message::AttendanceCounts,
@@ -853,14 +855,13 @@ pub fn details(
                                 ("unexcused", counts.unexcused.to_string()),
                             ],
                         ));
-                    }
-                    if let Some(absences) = &details.absences {
-                        for record in absences {
-                            crate::attendance_view::row(ui, record, p);
-                        }
-                    }
-                    if details.absence_counts.is_none() {
+                    } else if records.is_empty() {
                         ui.label(locale.text(overview_status(&data)));
+                    } else {
+                        known_absence_counts(ui, records, locale, p);
+                    }
+                    for record in records {
+                        crate::attendance_view::row(ui, record, p);
                     }
                 });
                 subject_schedule(ui, details, &data, crate::today(), p);
@@ -876,6 +877,26 @@ pub fn details(
         ctx.request_repaint();
     }
     false
+}
+
+fn known_absence_counts(ui: &mut egui::Ui, records: &[&Absence], locale: Locale, p: Palette) {
+    let [mut excused, mut unexcused, mut unknown] = [0; 3];
+    for record in records {
+        match record.status {
+            Status::Excused => excused += 1,
+            Status::Unexcused => unexcused += 1,
+            Status::Unknown => unknown += 1,
+        }
+    }
+    ui.label(RichText::new(locale.text(Message::SubjectKnownAbsences)).color(p.muted));
+    ui.label(locale.format(
+        Message::SubjectKnownAbsenceCounts,
+        &[
+            ("excused", excused.to_string()),
+            ("unexcused", unexcused.to_string()),
+            ("unknown", unknown.to_string()),
+        ],
+    ));
 }
 
 fn overview_status(data: &DetailSources<'_>) -> Message {
@@ -962,6 +983,43 @@ fn section(ui: &mut egui::Ui, title: Message, content: impl FnOnce(&mut egui::Ui
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subject_details_labels_partial_absence_counts_and_preserves_unknown_status() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        Locale::En.apply(&ctx);
+        let records = [
+            ("1", Status::Excused),
+            ("2", Status::Unexcused),
+            ("3", Status::Unknown),
+            ("4", Status::Unknown),
+        ]
+        .map(|(id, status)| Absence {
+            id: id.into(),
+            subject: "Synthetic mathematics".into(),
+            date: "2026-10-19".parse().unwrap(),
+            lesson_number: None,
+            lesson_time: None,
+            period: Period::Unknown,
+            status,
+        });
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                known_absence_counts(ui, &records.each_ref(), Locale::En, Palette::current(ctx));
+            });
+        });
+        let text: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(text.contains(&"Absences in available records"));
+        assert!(text.contains(&"Excused: 1 · Unexcused: 1 · Unclassified: 2"));
+    }
 
     #[test]
     fn dashboard_keeps_available_marks_visible_when_reports_cannot_load() {

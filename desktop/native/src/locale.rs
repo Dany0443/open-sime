@@ -275,6 +275,8 @@ strings! {
     AllHomework => ["Toate temele", "Все задания", "All homework"],
     AllMarks => ["Toate notele", "Все оценки", "All grades"],
     AttendanceCounts => ["Motivate: {excused} · Nemotivate: {unexcused}", "Уважительные: {excused} · Неуважительные: {unexcused}", "Excused: {excused} · Unexcused: {unexcused}"],
+    SubjectKnownAbsences => ["Absențe din înregistrările disponibile", "Пропуски из доступных записей", "Absences in available records"],
+    SubjectKnownAbsenceCounts => ["Motivate: {excused} · Nemotivate: {unexcused} · Neclasificate: {unknown}", "Уважительные: {excused} · Неуважительные: {unexcused} · Не классифицированы: {unknown}", "Excused: {excused} · Unexcused: {unexcused} · Unclassified: {unknown}"],
     AttendanceIncomplete => ["Detaliile absențelor sunt incomplete sau indisponibile.", "Данные о пропусках неполные или недоступны.", "Attendance details are incomplete or unavailable."],
     AuthFailed => ["Autentificarea nu a reușit. Încearcă din nou.", "Не удалось войти. Попробуйте ещё раз.", "Sign-in failed. Try again."],
     AuthLead => ["Folosește contul tău de pe agenda.sime.md.", "Используйте свою учётную запись agenda.sime.md.", "Use your agenda.sime.md account."],
