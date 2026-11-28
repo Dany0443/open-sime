@@ -202,7 +202,8 @@ impl PortalDocuments for Documents {
 }
 
 fn ajax_fields(doc: &Html, plugin: &str) -> Result<AjaxFields, SessionError> {
-    let required = |id| input(doc, id).map(str::to_owned).ok_or(INCOMPLETE);
+    let field = |id| input(doc, id).or_else(|| attr(doc, &format!("input[name='{id}']"), "value"));
+    let required = |id| field(id).map(str::to_owned).ok_or(INCOMPLETE);
     let flow_item = |query, default| {
         attr(doc, query, "value")
             .map(str::trim)
@@ -216,7 +217,9 @@ fn ajax_fields(doc: &Html, plugin: &str) -> Result<AjaxFields, SessionError> {
             .ok_or(INCOMPLETE)?
             .to_owned(),
         salt: required("pSalt")?,
-        protected: required("pPageItemsProtected")?,
+        // Android and the web client accept an omitted page-level field.
+        // The per-student checksum remains mandatory in the AJAX request.
+        protected: field("pPageItemsProtected").unwrap_or_default().to_owned(),
         flow: flow_item("input#pFlowId, input[name='p_flow_id']", "104"),
         step: flow_item("input#pFlowStepId, input[name='p_flow_step_id']", "1"),
         plugin: plugin.to_owned(),
@@ -464,6 +467,12 @@ fn portal_date(value: &str) -> Option<LocalDate> {
     format!("{year}-{month}-{day}").parse().ok()
 }
 
+fn thesis_label(value: &str) -> bool {
+    value
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|word| matches!(word.to_lowercase().as_str(), "teza" | "teză"))
+}
+
 fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> Vec<RecordedMark> {
     // Read a leaf element once and retain plain text alongside wrapped marks.
     let sources = cell.descendants().filter_map(|node| {
@@ -496,26 +505,40 @@ fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> V
                     .into_iter()
                     .find_map(|name| tag.attr(name).filter(|value| !value.is_empty()))
             });
-            is_thesis |= tag.classes().any(|class| class == "nota-teza");
+            is_thesis |= tag.classes().any(thesis_label);
         }
         Some((value, title, is_thesis))
     });
     let mut parsed = Vec::new();
     for (raw, title, thesis) in sources {
-        // A comma followed by a space separates marks. A decimal comma
-        // within a mark, such as 7,50, is part of its value.
         let raw = raw.trim().trim_matches(',');
-        let mut tokens: Vec<_> = raw.split(", ").filter_map(parse_token).collect();
-        if tokens.len() > 1
-            && tokens
-                .iter()
-                .any(|token| matches!(token.value, Grade::Other))
-        {
-            // Free-text evaluations can contain commas of their own.
-            tokens.clear();
-            tokens.extend(parse_token(raw));
+        let Some(whole) = parse_token(raw) else {
+            continue;
+        };
+        let mut tokens = vec![whole];
+        if matches!(tokens[0].value, Grade::Other) {
+            // Split only if every part is a known mark. Try separators that
+            // preserve a decimal comma before checking a compact list.
+            for separator in [", ", " ", ","] {
+                let group: Vec<_> = raw.split(separator).filter_map(parse_token).collect();
+                if group.len() > 1
+                    && group
+                        .iter()
+                        .all(|token| !matches!(token.value, Grade::Other))
+                {
+                    tokens = group;
+                    break;
+                }
+            }
         }
-        let date = title.and_then(portal_date);
+        let date = title.and_then(|title| {
+            title
+                .split(|character: char| {
+                    !character.is_ascii_digit() && character != '.' && character != '-'
+                })
+                .find_map(|part| portal_date(part.trim_matches('.')))
+        });
+        let thesis = thesis || title.is_some_and(thesis_label);
         for token in tokens {
             parsed.push(RecordedMark {
                 id: (offset + parsed.len()).to_string(),
@@ -531,14 +554,22 @@ fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> V
     parsed
 }
 
+fn report_header_matches(token: &str, name: &str) -> bool {
+    let prefix_len = token.len().saturating_sub(name.len());
+    token
+        .get(prefix_len..)
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(name))
+        && (prefix_len == 0 || matches!(token.as_bytes()[prefix_len - 1], b'_' | b'-'))
+}
+
 struct ReportColumns {
     marks: &'static [&'static str],
     thesis: &'static [&'static str],
     average: &'static [&'static str],
 }
 
-// UNVERIFIED aliases mirror the Android parser. Match whole header tokens
-// so a combined report's term-specific columns cannot match an ordinary report.
+// UNVERIFIED aliases and prefixed headers mirror Android's report lookup.
+// A suffix match keeps numbered columns distinct from ordinary columns.
 const SEMESTER_COLUMNS: ReportColumns = ReportColumns {
     marks: &["LISTA_EVALUATION", "EVALUATION", "NOTE", "MARKS"],
     thesis: &["TEZA", "NOTA_TEZA", "THESIS"],
@@ -559,6 +590,20 @@ const COMBINED_COLUMNS: [ReportColumns; 2] = [
         average: &["MED_SEM2", "MED_SEM_2", "MEDIA_SEM2", "SEM2_MED"],
     },
 ];
+
+fn report_column_matches(token: &str, names: &[&str]) -> bool {
+    names.iter().any(|name| report_header_matches(token, name))
+        && !COMBINED_COLUMNS
+            .iter()
+            .flat_map(|columns| {
+                columns
+                    .marks
+                    .iter()
+                    .chain(columns.thesis)
+                    .chain(columns.average)
+            })
+            .any(|name| !names.contains(name) && report_header_matches(token, name))
+}
 
 fn report(
     scope: ElementRef<'_>,
@@ -582,7 +627,7 @@ fn report(
                     && cell.value().attr("headers").is_some_and(|headers| {
                         headers
                             .split_ascii_whitespace()
-                            .any(|token| names.iter().any(|name| token.eq_ignore_ascii_case(name)))
+                            .any(|token| report_column_matches(token, names))
                     })
             });
             let value = matches.next();
@@ -597,10 +642,13 @@ fn report(
         else {
             continue;
         };
-        let evaluations = cell(columns.marks)?.ok_or(INCOMPLETE)?;
-        let mut grades = marks(evaluations, period, false, 0);
+        let evaluations = cell(columns.marks)?;
+        let mut grades = evaluations.map_or_else(Vec::new, |cell| marks(cell, period, false, 0));
         if let Some(thesis) = cell(columns.thesis)? {
             grades.extend(marks(thesis, period, true, grades.len()));
+        }
+        if evaluations.is_none() && grades.is_empty() {
+            return Err(INCOMPLETE);
         }
         // The web view shows undated marks first, followed by ascending dates.
         grades.sort_by_key(|mark| mark.date);
@@ -650,6 +698,27 @@ fn inline_report(doc: &Html, period: Period, number: u8) -> Option<Vec<Subject>>
             if let Ok(rows) = report(scope, period, &SEMESTER_COLUMNS) {
                 return Some(rows);
             }
+        }
+    }
+    // UNVERIFIED scoped region IDs also appear in Android's fallback list.
+    for alias in [format!("semester_reg_{number}"), format!("sem_{number}")] {
+        let selector = selector(&format!("[id*='{alias}' i]"));
+        let mut reports = doc.select(&selector).filter_map(|scope| {
+            let id = scope.value().attr("id")?.to_ascii_lowercase();
+            let matches = id.match_indices(&alias).any(|(start, value)| {
+                (start == 0 || matches!(id.as_bytes()[start - 1], b'_' | b'-'))
+                    && matches!(
+                        id.as_bytes().get(start + value.len()),
+                        None | Some(b'_' | b'-')
+                    )
+            });
+            if !matches {
+                return None;
+            }
+            report(scope, period, &SEMESTER_COLUMNS).ok()
+        });
+        if let Some(rows) = reports.next() {
+            return reports.next().is_none().then_some(rows);
         }
     }
     None

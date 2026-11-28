@@ -596,8 +596,17 @@ fn regular_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, with_date: 
     grade_badge(ui, mark, p, egui::Vec2::splat(side), font, with_date);
 }
 
+pub const LARGE_BADGE_HEIGHT: f32 = 48.0;
+
 pub fn large_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
-    grade_badge(ui, mark, p, egui::vec2(56.0, 48.0), 24.0, false);
+    grade_badge(
+        ui,
+        mark,
+        p,
+        egui::vec2(56.0, LARGE_BADGE_HEIGHT),
+        24.0,
+        false,
+    );
 }
 
 fn grade_badge(

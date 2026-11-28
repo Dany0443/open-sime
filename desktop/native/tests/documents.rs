@@ -119,11 +119,69 @@ fn grades_find_androids_semester_region_and_apex_header_tokens() {
 }
 
 #[test]
+fn grades_find_prefixed_report_ids_without_confusing_semesters() {
+    let html = fixture!("dashboard_student_a_sanitized.html")
+        .replace(
+            "id=\"SEMESTER_REG_1\"",
+            "id=\"gradebook_semester_reg_1_panel\"",
+        )
+        .replace("headers=\"DISCIPLINA\"", "headers=\"col_DISCIPLINA\"")
+        .replace(
+            "headers=\"LISTA_EVALUATION\"",
+            "headers=\"report_LISTA_EVALUATION\"",
+        );
+    let [first, second] = Documents.semester_sources(&html);
+    let Ok(ReportSource::Inline(rows)) = first else {
+        panic!("expected first-semester marks from the scoped report");
+    };
+    assert_eq!(rows[0].marks.len(), 2);
+    assert!(
+        rows[0]
+            .marks
+            .iter()
+            .all(|mark| mark.period == Period::First)
+    );
+    assert!(matches!(second, Ok(ReportSource::Ajax(_))));
+
+    let distinct_region = html.replace("semester_reg_1_panel", "semester_reg_10_panel");
+    let [first, _] = Documents.semester_sources(&distinct_region);
+    assert!(matches!(first, Ok(ReportSource::Ajax(_))));
+}
+
+#[test]
+fn grade_reports_keep_plain_groups_and_dates_embedded_in_thesis_titles() {
+    let report = fixture!("report_sem1_marks_theses_qualifiers.html")
+        .replace(
+            r#"<span title="12.10.2026">8</span>, <span title="19.10.2026">10</span>"#,
+            "7,50 8 10",
+        )
+        .replace(
+            r#"title="15.11.2026" class="nota-teza""#,
+            r#"title="Teză: 15.11.2026""#,
+        );
+    let subjects = Documents.report_rows(&report, Period::First).unwrap();
+    let marks = &subjects[0].marks;
+    assert_eq!(
+        marks
+            .iter()
+            .map(|mark| mark.label.as_str())
+            .collect::<Vec<_>>(),
+        ["7,50", "8", "10", "9"]
+    );
+    assert!(matches!(marks[0].value, Grade::Numeric(750)));
+    assert_eq!(marks[3].date, Some("2026-11-15".parse().unwrap()));
+    assert!(marks[3].thesis);
+}
+
+#[test]
 fn grades_keep_both_semesters_from_androids_combined_report_shape() {
     let html = fixture!("dashboard_student_a_sanitized.html")
         .replace("id=\"SEMESTER_REG_1\"", "id=\"combined-report\"")
         .replace("headers=\"LISTA_EVALUATION\"", "headers=\"LISTA_EVALUATION_1\"")
         .replace("<td headers=\"MED_SEM\">", "<td headers=\"LISTA_EVALUATION_2\"><span title=\"20.02.2027\">7</span></td><td headers=\"MED_SEM1\">");
+    let html = html
+        .replace("LISTA_EVALUATION_1", "report_SEM1_NOTE")
+        .replace("LISTA_EVALUATION_2", "report_SEM2_NOTE");
     let expected = [
         (Period::First, &["8", "10"][..]),
         (Period::Second, &["7"][..]),
@@ -555,6 +613,7 @@ fn concrete_documents_load_reports_and_calendar_for_two_students() {
                     assert!(referer.as_str().contains("ID_501"));
                     assert_eq!(request.field("p_flow_id"), Some("105"));
                     assert_eq!(request.field("p_flow_step_id"), Some("2"));
+                    assert!(payload.contains(r#""protected":"""#));
                     r#""v":"ID_101","ck":"A_ITEM_CHECKSUM_SANITIZED""#
                 } else {
                     assert!(referer.as_str().contains("ID_601"));
@@ -606,6 +665,11 @@ fn concrete_documents_load_reports_and_calendar_for_two_students() {
         )
         .replace("ITEM_CHECKSUM_SANITIZED", "A_ITEM_CHECKSUM_SANITIZED")
         .replace("headers=\"LISTA_EVALUATION\"", "headers=\"incomplete\"");
+    let a_dashboard = a_dashboard
+        .lines()
+        .filter(|line| !line.contains("pPageItemsProtected"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let semester_report = fixture!("report_sem1_marks_theses_qualifiers.html");
     let second_report = semester_report
         .replace("Fizica", "Matematica")

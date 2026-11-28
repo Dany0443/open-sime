@@ -616,7 +616,7 @@ fn metrics(
             }
         })
     };
-    let last_grade = |ui: &mut egui::Ui| {
+    let last_grade = |ui: &mut egui::Ui, peer_height: f32| {
         metric_card(
             ui,
             p.tertiary_container,
@@ -627,11 +627,15 @@ fn metrics(
                 se: 12,
             },
             |ui| {
+                let top = ui.cursor().top();
                 ui.label(
                     appearance::display(locale.text(Message::LastGrade), 14.0)
                         .color(p.on_tertiary_container),
                 );
+                let content_height = (peer_height - 40.0).max(120.0);
                 if let Some((subject, mark)) = last {
+                    let remaining = content_height - (ui.cursor().top() - top);
+                    ui.add_space((remaining - grade_view::LARGE_BADGE_HEIGHT).max(0.0));
                     ui.horizontal_wrapped(|ui| {
                         grade_view::large_badge(ui, mark, p);
                         mark_text(
@@ -662,20 +666,20 @@ fn metrics(
     if wide {
         let width = (ui.available_width() - 24.0) / 3.3;
         ui.horizontal_top(|ui| {
-            let row = [
-                column(ui, width * 1.3, metric),
-                column(ui, width, absences),
-                column(ui, width, last_grade),
-            ];
-            paint_metric_row(ui, &row);
+            let average = column(ui, width * 1.3, metric);
+            let attendance = column(ui, width, absences);
+            let height = average.rect.height().max(attendance.rect.height());
+            let latest = column(ui, width, |ui| last_grade(ui, height));
+            paint_metric_row(ui, &[average, attendance, latest]);
         });
     } else {
         let average = metric(ui);
         paint_metric_row(ui, &[average]);
         let width = (ui.available_width() - 12.0) / 2.0;
         ui.horizontal_top(|ui| {
-            let row = [column(ui, width, absences), column(ui, width, last_grade)];
-            paint_metric_row(ui, &row);
+            let attendance = column(ui, width, absences);
+            let latest = column(ui, width, |ui| last_grade(ui, attendance.rect.height()));
+            paint_metric_row(ui, &[attendance, latest]);
         });
     }
 }
@@ -857,7 +861,7 @@ fn mark_text(
 ) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(appearance::display(name, 15.0).color(color));
+        ui.add(egui::Label::new(appearance::display(name, 15.0).color(color)).wrap());
         if let Some(day) = mark.date {
             ui.label(RichText::new(date(day)).color(color).size(13.0));
         }
@@ -1537,6 +1541,65 @@ mod tests {
         );
         assert_eq!(recent[0].0, "Fizica");
         assert!(recent[0].1.thesis);
+    }
+
+    #[test]
+    fn latest_grade_uses_the_bottom_of_its_metric_card() {
+        let mark = RecordedMark {
+            id: "test-latest".into(),
+            value: Grade::Numeric(700),
+            label: "7".into(),
+            date: Some(date("2026-11-23")),
+            period: open_sime_native::grades::Period::First,
+            thesis: false,
+            assessment: None,
+        };
+        for width in [420.0, 1100.0] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            let palette = Palette::current(&ctx);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        metrics(
+                            ui,
+                            None,
+                            [None; 2],
+                            Some(("Disciplina de test", &mark)),
+                            palette,
+                        );
+                    });
+                },
+            );
+            let latest_card = output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Rect(rect) if rect.fill == palette.tertiary_container => {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let grade = output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == "7" => Some(text),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(grade.pos.y > latest_card.center().y);
+            assert!(latest_card.contains(grade.pos + grade.galley.size()));
+            assert!(latest_card.bottom() - grade.pos.y - grade.galley.size().y < 44.0);
+        }
     }
 
     #[test]
