@@ -40,7 +40,7 @@ pub struct SubjectSources<'a> {
     pub subjects: &'a [Subject],
     pub homework: Option<&'a [Homework]>,
     pub timetable: Option<&'a Timetable>,
-    pub attendance: Option<[&'a Attendance<'a>; 2]>,
+    pub attendance: Option<[&'a Attendance<'a>; 3]>,
 }
 
 pub struct AbsenceCounts {
@@ -93,18 +93,20 @@ impl<'a> SubjectSources<'a> {
 
         let mut absences = None;
         let mut absence_counts = None;
-        if let Some([first, second]) = self.attendance
+        if let Some([first, second, unknown]) = self.attendance
             && first.period() == Period::First
             && second.period() == Period::Second
-            && [first, second]
+            && unknown.period() == Period::Unknown
+            && [first, second, unknown]
                 .iter()
                 .any(|report| report.coverage() != Coverage::Unavailable)
         {
             let mut records: Vec<_> = first
                 .subject_records(label)
                 .chain(second.subject_records(label))
+                .chain(unknown.subject_records(label))
                 .collect();
-            records.sort_by_key(|row| Reverse(row.date));
+            records.sort_by_key(|row| (Reverse(row.date), row.lesson_number.unwrap_or(u32::MAX)));
             if [first, second].iter().all(|report| {
                 report.coverage() == Coverage::Complete && !report.has_unassigned_records()
             }) && records.iter().all(|row| row.status != Status::Unknown)

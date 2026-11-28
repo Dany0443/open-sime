@@ -693,40 +693,57 @@ pub fn task_row(ui: &mut egui::Ui, task: &Homework, today: LocalDate, p: Palette
         ui.horizontal_wrapped(|ui| {
             ui.label(appearance::display(&task.subject, 15.0));
             if let Some(day) = task.due {
-                let (label, fill, text) = if day == today {
-                    (
-                        format!(
-                            "{}, {}",
-                            locale.text(Message::Today),
-                            locale.short_date(day)
-                        ),
-                        p.tertiary_container,
-                        p.on_tertiary_container,
-                    )
-                } else if today.shift_days(1) == Some(day) {
-                    (
-                        format!(
-                            "{}, {}",
-                            locale.text(Message::Tomorrow),
-                            locale.short_date(day)
-                        ),
-                        p.tertiary_container,
-                        p.on_tertiary_container,
-                    )
-                } else if day < today {
-                    (locale.short_date(day), p.highest, p.muted)
-                } else {
-                    (
-                        locale.short_date(day),
-                        p.primary_container,
-                        p.on_primary_container,
-                    )
+                let label = format!(
+                    "{}, {}",
+                    locale.relative_day(day, today),
+                    locale.short_date(day)
+                );
+                let (fill, text) = match day.days_since(today) {
+                    ..0 => (p.highest, p.muted),
+                    0 | 1 => (p.warning_container, p.on_warning_container),
+                    _ => (p.primary_container, p.on_primary_container),
                 };
                 chip(ui, label, fill, text);
             }
         });
         ui.label(RichText::new(&task.description).color(p.muted));
     });
+}
+
+pub fn homework(ui: &mut egui::Ui, tasks: Option<&[Homework]>, today: LocalDate) {
+    let p = Palette::current(ui.ctx());
+    let locale = Locale::current(ui.ctx());
+    match tasks {
+        None => {
+            ui.label(RichText::new(locale.text(Message::HomeworkUnavailable)).color(p.muted));
+        }
+        Some([]) => panel(ui, p.low, 32, 20, |ui| {
+            empty(
+                ui,
+                locale.text(Message::NoHomeworkTitle),
+                locale.text(Message::NoHomeworkListSub),
+                p,
+            )
+        }),
+        Some(tasks) => {
+            let tasks = ordered_homework(tasks, today);
+            for group in tasks.chunk_by(|left, right| left.due == right.due) {
+                let title = match group[0].due {
+                    Some(due) => format!(
+                        "{}, {}",
+                        locale.relative_day(due, today),
+                        locale.long_date(due)
+                    ),
+                    None => locale.text(Message::NoDueDate).to_owned(),
+                };
+                ui.label(appearance::display(title, 20.0));
+                for task in group {
+                    task_row(ui, task, today, p);
+                }
+                ui.add_space(12.0);
+            }
+        }
+    }
 }
 
 pub fn ordered_homework(tasks: &[Homework], today: LocalDate) -> Vec<&Homework> {

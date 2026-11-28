@@ -6,6 +6,7 @@ fn row(id: &str, subject: &str, period: Period, status: Status) -> Absence {
         id: id.into(),
         subject: subject.into(),
         date: "2026-11-24".parse().unwrap(),
+        lesson_number: None,
         period,
         status,
     }
@@ -77,4 +78,26 @@ fn known_records_without_a_portal_total_are_partial() {
     let result = Attendance::reconcile(Period::Unknown, None, Some(&rows));
     assert_eq!(result.coverage(), Coverage::Partial);
     assert_eq!(result.subject_records("Istorie").count(), 1);
+}
+
+#[test]
+fn chronological_rows_use_the_portal_lesson_order_within_a_day() {
+    let rows = [
+        Absence {
+            lesson_number: Some(6),
+            ..row("sixth", "Istorie", Period::First, Status::Excused)
+        },
+        Absence {
+            lesson_number: Some(2),
+            ..row("second", "Fizică", Period::First, Status::Unknown)
+        },
+        row("unknown", "Biologie", Period::First, Status::Unexcused),
+    ];
+    let report = Attendance::reconcile(Period::First, None, Some(&rows));
+    let ids: Vec<_> = report
+        .records()
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect();
+    assert_eq!(ids, ["second", "sixth", "unknown"]);
 }

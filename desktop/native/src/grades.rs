@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Period {
     First,
     Second,

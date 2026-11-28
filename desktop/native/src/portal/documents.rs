@@ -515,6 +515,7 @@ fn absences(raw: &str) -> Option<Vec<Absence>> {
                 id: format!("{date}:{}:{subject}", row.order),
                 subject,
                 date,
+                lesson_number: (row.order != 0).then_some(row.order),
                 period: Period::Unknown,
                 status,
             })

@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use crate::locale::{Locale, Message};
 use eframe::egui::{self, Color32, RichText, Stroke};
 use open_sime_native::{
-    attendance::Status,
     grades::{Estimate, Grade, Period, Qualifier, Scale},
     overview::Overview,
     portal::client::Gradebook,
@@ -101,6 +100,21 @@ const PERIODS: [(Period, Message); 3] = [
     (Period::Second, Message::Semester2),
     (Period::Unknown, Message::SubjectUnknownPeriod),
 ];
+
+pub fn has_subject(book: &Gradebook, label: &str) -> bool {
+    let mut found = false;
+    for report in [&book.first, &book.second]
+        .into_iter()
+        .filter_map(|report| report.as_ref().ok())
+    {
+        let mut subjects = report.iter().filter(|subject| subject.label == label);
+        found |= subjects.next().is_some();
+        if subjects.next().is_some() {
+            return false;
+        }
+    }
+    found
+}
 
 pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)> {
     let locale = Locale::current(ui.ctx());
@@ -323,6 +337,7 @@ pub fn details(
         [
             data.attendance.for_period(Period::First),
             data.attendance.for_period(Period::Second),
+            data.attendance.for_period(Period::Unknown),
         ]
     });
     let sources = SubjectSources {
@@ -331,7 +346,9 @@ pub fn details(
         subjects: &subject,
         homework: overview.and_then(|data| data.homework.as_deref()),
         timetable,
-        attendance: attendance.as_ref().map(|[first, second]| [first, second]),
+        attendance: attendance
+            .as_ref()
+            .map(|[first, second, unknown]| [first, second, unknown]),
     };
     let Some(details) = sources.details(student, label) else {
         return true;
@@ -446,13 +463,8 @@ pub fn details(
                         ));
                     }
                     if let Some(absences) = details.absences.filter(|rows| !rows.is_empty()) {
-                        for row in absences {
-                            let status = match row.status {
-                                Status::Excused => locale.text(Message::AbsStatusExcused),
-                                Status::Unexcused => locale.text(Message::AbsStatusUnexcused),
-                                Status::Unknown => locale.text(Message::AbsStatusUnknown),
-                            };
-                            ui.label(format!("{} · {status}", locale.long_date(row.date)));
+                        for record in absences {
+                            crate::attendance_view::row(ui, record, p);
                         }
                     } else if details.absence_counts.is_none() {
                         ui.label(locale.text(Message::SubjectUnavailable));

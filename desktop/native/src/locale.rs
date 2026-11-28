@@ -52,29 +52,41 @@ impl Locale {
         output
     }
 
-    pub fn lesson_count(self, count: usize) -> String {
+    pub fn plural(self, count: usize, [one, few, many]: [Message; 3]) -> String {
         let key = match self {
-            Self::Ru if count % 10 == 1 && count % 100 != 11 => Message::LessonCountOne,
+            Self::Ru if count % 10 == 1 && count % 100 != 11 => one,
             Self::Ru if (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100)) => {
-                Message::LessonCountFew
+                few
             }
-            Self::Ru => Message::LessonCountMany,
-            _ if count == 1 => Message::LessonCountOne,
-            _ => Message::LessonCountMany,
+            Self::Ru => many,
+            _ if count == 1 => one,
+            _ => many,
         };
         self.format(key, &[("count", count.to_string())])
+    }
+
+    pub fn lesson_count(self, count: usize) -> String {
+        self.plural(
+            count,
+            [
+                Message::LessonCountOne,
+                Message::LessonCountFew,
+                Message::LessonCountMany,
+            ],
+        )
     }
 
     pub fn weekdays_short(self) -> [&'static str; 5] {
         SHORT_DAYS[self.index()]
     }
 
+    pub fn short_month(self, day: LocalDate) -> &'static str {
+        SHORT_MONTHS[self.index()][usize::from(day.month_and_day().0 - 1)]
+    }
+
     pub fn short_date(self, day: LocalDate) -> String {
-        let (month, number) = day.month_and_day();
-        format!(
-            "{number} {}",
-            SHORT_MONTHS[self.index()][usize::from(month - 1)]
-        )
+        let number = day.month_and_day().1;
+        format!("{number} {}", self.short_month(day))
     }
 
     pub fn long_date(self, day: LocalDate) -> String {
@@ -84,6 +96,26 @@ impl Locale {
             DAYS[self.index()][usize::try_from(day.days_since_monday()).unwrap()],
             MONTHS[self.index()][usize::from(month - 1)],
         )
+    }
+
+    pub fn relative_day(self, day: LocalDate, today: LocalDate) -> String {
+        match day.days_since(today) {
+            0 => self.text(Message::Today).to_owned(),
+            1 => self.text(Message::Tomorrow).to_owned(),
+            -1 => self.text(Message::Yesterday).to_owned(),
+            days if days > 0 => self.plural(
+                days as usize,
+                [Message::InDaysOne, Message::InDaysFew, Message::InDaysMany],
+            ),
+            days => self.plural(
+                days.unsigned_abs() as usize,
+                [
+                    Message::DaysAgoOne,
+                    Message::DaysAgoFew,
+                    Message::DaysAgoMany,
+                ],
+            ),
+        }
     }
 
     pub fn minutes(self, total: u16) -> String {
@@ -289,7 +321,6 @@ strings! {
     RefreshIn => ["Actualizare peste {count} s", "Обновление через {count} с", "Refresh in {count} s"],
     ReportFirstUnavailable => ["Raportul pentru semestrul I este indisponibil.", "Отчёт за первый семестр недоступен.", "The first semester report is unavailable."],
     ReportSecondUnavailable => ["Raportul pentru semestrul II este indisponibil.", "Отчёт за второй семестр недоступен.", "The second semester report is unavailable."],
-    ReportedTotal => ["Total raportat: {count}", "Всего по отчёту: {count}", "Reported total: {count}"],
     RetryIn => ["Încearcă din nou peste {count} s.", "Повторите попытку через {count} с.", "Try again in {count} s."],
     RoleParent => ["Părinte", "Родитель", "Parent"],
     RoleStudent => ["Elev", "Ученик", "Student"],
@@ -356,6 +387,27 @@ strings! {
     YearAttendanceUnavailable => ["Total anual indisponibil", "Итог за год недоступен", "Yearly total unavailable"],
     TabGradesCompact => ["Reușita", "Оценки", "Grades"],
     TabHomeworkCompact => ["Teme", "Задания", "Homework"],
+    AbsTotal => ["Total", "Всего", "Total"],
+    AbsBySubject => ["Pe discipline", "По предметам", "By subject"],
+    AbsChronological => ["Cronologic", "Хронология", "Chronological"],
+    AbsencesNoDetailsTitle => ["Detaliile nu sunt disponibile", "Детали недоступны", "Details unavailable"],
+    AbsencesNoDetailsSub => ["Portalul raportează {total} absențe în acest semestru, dar fără detalii pe ore.", "Портал сообщает о {total} пропусках, но без деталей по урокам.", "The portal reports {total} absences, but without lesson breakdown."],
+    NoAbsencesTitle => ["Nicio absență", "Нет пропусков", "No absences"],
+    NoAbsencesSub => ["Nu sunt absențe înregistrate în Semestrul {sem}.", "В {sem} семестре пропусков нет.", "No absences recorded in Semester {sem}."],
+    AbsCountOne => ["{count} absență", "{count} пропуск", "{count} absence"],
+    AbsCountFew => ["{count} absențe", "{count} пропуска", "{count} absences"],
+    AbsCountMany => ["{count} absențe", "{count} пропусков", "{count} absences"],
+    NoDueDate => ["Fără termen", "Без срока сдачи", "No due date"],
+    NoHomeworkListSub => ["Temele noi apar aici după sincronizare.", "Новые домашние задания появятся здесь после синхронизации.", "New homework assignments will appear here after sync."],
+    Yesterday => ["Ieri", "Вчера", "Yesterday"],
+    InDaysOne => ["Peste {count} zi", "Через {count} день", "In {count} day"],
+    InDaysFew => ["Peste {count} zile", "Через {count} дня", "In {count} days"],
+    InDaysMany => ["Peste {count} zile", "Через {count} дней", "In {count} days"],
+    DaysAgoOne => ["Acum {count} zi", "{count} день назад", "{count} day ago"],
+    DaysAgoFew => ["Acum {count} zile", "{count} дня назад", "{count} days ago"],
+    DaysAgoMany => ["Acum {count} zile", "{count} дней назад", "{count} days ago"],
+    AttendanceUnassigned => ["Portalul nu precizează semestrul pentru aceste înregistrări.", "Портал не указывает семестр для этих записей.", "The portal does not identify the semester for these records."],
+    AttendanceKnownDetails => ["Înregistrări disponibile: {details} din {total} raportate.", "Доступно записей: {details} из {total} по отчёту.", "Available records: {details} of {total} reported."],
 }
 
 #[cfg(test)]
@@ -395,6 +447,9 @@ mod tests {
         assert_eq!(Locale::Ru.lesson_count(12), "12 уроков");
         assert_eq!(Locale::Ru.lesson_count(21), "21 урок");
         assert_eq!(Locale::En.lesson_count(2), "2 lessons");
+        let december = "2026-12-01".parse().unwrap();
+        assert_eq!(Locale::En.relative_day(december, day), "In 4 days");
+        assert_eq!(Locale::Ru.relative_day(day, december), "4 дня назад");
     }
 
     #[test]

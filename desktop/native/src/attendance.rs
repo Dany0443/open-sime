@@ -16,6 +16,7 @@ pub struct Absence {
     pub id: String,
     pub subject: String,
     pub date: LocalDate,
+    pub lesson_number: Option<u32>,
     pub period: Period,
     pub status: Status,
 }
@@ -73,7 +74,7 @@ impl<'a> Attendance<'a> {
             }
             records.push(row);
         }
-        records.sort_by_key(|row| Reverse(row.date));
+        records.sort_by_key(|row| (Reverse(row.date), row.lesson_number.unwrap_or(u32::MAX)));
 
         let coverage = if invalid_rows {
             Coverage::Conflicting

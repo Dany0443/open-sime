@@ -81,6 +81,7 @@ fn verified_sources_keep_known_rows_separate_from_complete_counts() {
         id: "synthetic-absence".into(),
         subject: "Matematica".into(),
         date,
+        lesson_number: None,
         period: Period::First,
         status: Status::Unknown,
     }];
@@ -102,13 +103,14 @@ fn verified_sources_keep_known_rows_separate_from_complete_counts() {
         }),
         Some(&[]),
     );
+    let unknown = Attendance::reconcile(Period::Unknown, None, Some(&absences));
     let sources = SubjectSources {
         student: "a",
         current_period: Period::First,
         subjects: &subjects,
         homework: Some(&tasks),
         timetable: Some(&calendar),
-        attendance: Some([&first, &second]),
+        attendance: Some([&first, &second, &unknown]),
     };
     let details = sources.details("a", "Matematica").unwrap();
     assert!(details.homework.unwrap().is_empty());
@@ -132,22 +134,25 @@ fn subject_absence_totals_require_both_semesters_and_identified_periods() {
         id: "synthetic-unassigned".into(),
         subject: "Matematica".into(),
         date: "2026-11-24".parse().unwrap(),
+        lesson_number: None,
         period: Period::Unknown,
         status: Status::Excused,
     }];
     for (rows, confirmed) in [(&[][..], true), (&unknown[..], false)] {
         let first = Attendance::reconcile(Period::First, totals, Some(rows));
         let second = Attendance::reconcile(Period::Second, totals, Some(rows));
+        let unassigned = Attendance::reconcile(Period::Unknown, None, Some(rows));
         let sources = SubjectSources {
             student: "a",
             current_period: Period::First,
             subjects: &subjects,
             homework: None,
             timetable: None,
-            attendance: Some([&first, &second]),
+            attendance: Some([&first, &second, &unassigned]),
         };
         let details = sources.details("a", "Matematica").unwrap();
         assert_eq!(details.absence_counts.is_some(), confirmed);
+        assert_eq!(details.absences.unwrap().len(), rows.len());
         if let Some(counts) = details.absence_counts {
             assert_eq!((counts.excused, counts.unexcused), (0, 0));
         }

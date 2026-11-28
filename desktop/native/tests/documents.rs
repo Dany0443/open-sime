@@ -87,7 +87,11 @@ fn dashboard_parsing_preserves_student_ownership_and_missing_reports() {
         first.data.homework.unwrap()[0].description,
         "Ex. 12 pag. 44"
     );
-    assert_eq!(first.data.attendance.rows.unwrap().len(), 2);
+    let attendance = first.data.attendance.rows.unwrap();
+    assert_eq!(attendance.len(), 2);
+    assert_eq!(attendance[0].lesson_number, Some(2));
+    assert_eq!(attendance[0].period, Period::Unknown);
+    assert_eq!(attendance[1].lesson_number, Some(3));
     assert!(
         docs.overview(second)
             .unwrap()

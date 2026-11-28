@@ -53,12 +53,20 @@ impl LocalDate {
 
     pub fn days_since_monday(self) -> i8 {
         // 0001-01-01 was a Monday in the proleptic Gregorian calendar.
-        let years = u32::from(self.year) - 1;
+        (self.ordinal() % 7) as i8
+    }
+
+    pub fn days_since(self, earlier: Self) -> i32 {
+        self.ordinal() - earlier.ordinal()
+    }
+
+    fn ordinal(self) -> i32 {
+        let years = i32::from(self.year) - 1;
         let before_year = years * 365 + years / 4 - years / 100 + years / 400;
-        let before_month: u32 = (1..self.month)
-            .map(|month| u32::from(month_length(self.year, month)))
+        let before_month: i32 = (1..self.month)
+            .map(|month| i32::from(month_length(self.year, month)))
             .sum();
-        ((before_year + before_month + u32::from(self.day) - 1) % 7) as i8
+        before_year + before_month + i32::from(self.day) - 1
     }
 
     pub fn month_and_day(self) -> (u8, u8) {

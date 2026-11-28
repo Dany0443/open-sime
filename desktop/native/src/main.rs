@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appearance;
+mod attendance_view;
 mod grade_view;
 mod home_view;
 mod locale;
@@ -70,7 +71,7 @@ struct Desktop {
     home_schedule_refresh: bool,
     section: Section,
     day: LocalDate,
-    period: Period,
+    period: Option<Period>,
     error: Option<Message>,
 }
 
@@ -88,7 +89,7 @@ impl Desktop {
             home_schedule_refresh: false,
             section: Section::Home,
             day: today(),
-            period: Period::First,
+            period: None,
             error: None,
         }
     }
@@ -563,6 +564,7 @@ impl Desktop {
         });
         if logout {
             self.home_schedule_refresh = false;
+            self.period = None;
             self.agenda.logout();
             self.username.clear();
             self.section = Section::Home;
@@ -572,6 +574,7 @@ impl Desktop {
         }
         if self.agenda.selected_student() != Some(student.as_str()) {
             self.home_schedule_refresh = false;
+            self.period = None;
         }
         self.agenda.select_student(&student);
         ui.separator();
@@ -585,23 +588,6 @@ impl Desktop {
                 .request_repaint_after(Duration::from_secs(60 - seconds % 60));
         }
         ui.horizontal_wrapped(|ui| {
-            if self.section == Section::Attendance {
-                ui.selectable_value(
-                    &mut self.period,
-                    Period::First,
-                    locale.text(Message::Semester1),
-                );
-                ui.selectable_value(
-                    &mut self.period,
-                    Period::Second,
-                    locale.text(Message::Semester2),
-                );
-                ui.selectable_value(
-                    &mut self.period,
-                    Period::Unknown,
-                    locale.text(Message::SubjectUnknownPeriod),
-                );
-            }
             let wait = self.agenda.retry_after();
             if ui
                 .add_enabled(
@@ -709,10 +695,70 @@ impl Desktop {
                 };
                 match data {
                     Some(PortalData::Grades(book)) => grade_view::grades(ui, book),
-                    Some(data) => {
-                        self.show_data(ui, data);
-                        None
-                    }
+                    Some(PortalData::Overview(data)) => match self.section {
+                        Section::Attendance => {
+                            let period = self.period.get_or_insert_with(|| {
+                                if data.current_period == Period::Second {
+                                    Period::Second
+                                } else {
+                                    Period::First
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                let p = Palette::current(ui.ctx());
+                                for (value, label) in [
+                                    (Period::First, Message::Semester1),
+                                    (Period::Second, Message::Semester2),
+                                ] {
+                                    let selected = value == *period;
+                                    let (fill, color) = if selected {
+                                        (p.primary, p.on_primary)
+                                    } else {
+                                        (p.high, p.muted)
+                                    };
+                                    let label = locale.text(label);
+                                    let response = ui.add(
+                                        appearance::pill(
+                                            appearance::display(label, 14.0).color(color),
+                                            fill,
+                                            if selected { 16 } else { 24 },
+                                        )
+                                        .stroke(p.control_border())
+                                        .min_size(egui::vec2(104.0, 48.0)),
+                                    );
+                                    response.widget_info(|| {
+                                        egui::WidgetInfo::selected(
+                                            egui::WidgetType::Button,
+                                            true,
+                                            selected,
+                                            label,
+                                        )
+                                    });
+                                    if response.clicked() {
+                                        *period = value;
+                                    }
+                                }
+                            });
+                            let grades = match verified(self.agenda.data(&PortalQuery::Grades)) {
+                                Some(PortalData::Grades(grades)) => Some(grades),
+                                _ => None,
+                            };
+                            ui.push_id((&student, *period), |ui| {
+                                attendance_view::show(ui, &data.attendance, *period, grades)
+                            })
+                            .inner
+                        }
+                        Section::Homework => {
+                            home_view::homework(ui, data.homework.as_deref(), now.day);
+                            None
+                        }
+                        Section::Profile => {
+                            self.show_profile(ui, &data.profile);
+                            None
+                        }
+                        _ => None,
+                    },
+                    Some(PortalData::Timetable(_)) => None,
                     None => None,
                 }
             })
@@ -727,7 +773,7 @@ impl Desktop {
             return;
         };
         if self.agenda.account_state() != AccountState::SignedIn
-            || self.section != Section::Grades
+            || !matches!(self.section, Section::Grades | Section::Attendance)
             || self.agenda.selected_student() != Some(student.as_str())
         {
             self.subject_details = None;
@@ -755,70 +801,18 @@ impl Desktop {
         }
     }
 
-    fn show_data(&self, ui: &mut egui::Ui, data: &PortalData) {
+    fn show_profile(&self, ui: &mut egui::Ui, profile: &open_sime_native::overview::Profile) {
         let locale = Locale::current(ui.ctx());
-        match data {
-            PortalData::Overview(data) => match self.section {
-                Section::Profile => {
-                    for (name, value) in [
-                        (locale.text(Message::RoleStudent), &data.profile.name),
-                        (locale.text(Message::ClassLabel), &data.profile.class_name),
-                        (locale.text(Message::SchoolLabel), &data.profile.school_name),
-                        (
-                            locale.text(Message::ClassMasterLabel),
-                            &data.profile.class_master,
-                        ),
-                    ] {
-                        if let Some(value) = value {
-                            ui.label(format!("{name}: {value}"));
-                        }
-                    }
-                }
-                Section::Attendance => {
-                    let report = data.attendance.for_period(self.period);
-                    if let Some(totals) = report.reported() {
-                        ui.label(locale.format(
-                            Message::ReportedTotal,
-                            &[("count", totals.total.to_string())],
-                        ));
-                    }
-                    if report.coverage() != open_sime_native::attendance::Coverage::Complete {
-                        ui.label(locale.text(Message::AttendanceIncomplete));
-                    }
-                    for row in report.records() {
-                        use open_sime_native::attendance::Status;
-                        let status = match row.status {
-                            Status::Excused => locale.text(Message::AbsStatusExcused),
-                            Status::Unexcused => locale.text(Message::AbsStatusUnexcused),
-                            Status::Unknown => locale.text(Message::AbsStatusUnknown),
-                        };
-                        ui.label(format!(
-                            "{} · {} · {status}",
-                            locale.long_date(row.date),
-                            row.subject
-                        ));
-                    }
-                }
-                Section::Homework => {
-                    let p = Palette::current(ui.ctx());
-                    let today = today();
-                    match data.homework.as_deref() {
-                        Some([]) => {
-                            ui.label(locale.text(Message::NoHomeworkTitle));
-                        }
-                        Some(tasks) => {
-                            for task in home_view::ordered_homework(tasks, today) {
-                                home_view::task_row(ui, task, today, p);
-                            }
-                        }
-                        None => {
-                            ui.label(locale.text(Message::HomeworkUnavailable));
-                        }
-                    }
-                }
-                _ => {}
-            },
-            PortalData::Timetable(_) | PortalData::Grades(_) => {}
+        for (label, value) in [
+            (Message::RoleStudent, &profile.name),
+            (Message::ClassLabel, &profile.class_name),
+            (Message::SchoolLabel, &profile.school_name),
+            (Message::ClassMasterLabel, &profile.class_master),
+        ] {
+            if let Some(value) = value {
+                let name = locale.text(label);
+                ui.label(format!("{name}: {value}"));
+            }
         }
     }
 }
@@ -846,6 +840,7 @@ impl eframe::App for Desktop {
         let signed_in = self.agenda.account_state() == AccountState::SignedIn;
         if !signed_in {
             self.home_schedule_refresh = false;
+            self.period = None;
         }
         if signed_in {
             self.navigation(ctx);
