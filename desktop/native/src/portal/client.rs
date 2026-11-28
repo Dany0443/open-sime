@@ -570,16 +570,24 @@ impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments + GradeDocuments + Ov
     type Data = PortalData;
 
     fn merge_verified(mut fresh: PortalData, previous: Option<PortalData>) -> PortalData {
-        if let (PortalData::Grades(current), Some(PortalData::Grades(previous))) =
-            (&mut fresh, previous)
-        {
-            current.preserve_verified(previous);
+        match (&mut fresh, previous) {
+            (PortalData::Grades(current), Some(PortalData::Grades(previous))) => {
+                current.preserve_verified(previous);
+            }
+            (PortalData::Overview(current), Some(PortalData::Overview(previous))) => {
+                current.preserve_verified(*previous);
+            }
+            _ => {}
         }
         fresh
     }
 
     fn fully_refreshed(data: &PortalData) -> bool {
-        !matches!(data, PortalData::Grades(book) if !book.fresh())
+        match data {
+            PortalData::Overview(overview) => overview.fully_refreshed(),
+            PortalData::Grades(book) => book.fresh(),
+            PortalData::Timetable(_) => true,
+        }
     }
 
     fn load(&mut self, page: &StudentPage, query: PortalQuery) -> Result<PortalData, SessionError> {

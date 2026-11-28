@@ -541,6 +541,7 @@ impl OverviewDocuments for Documents {
                     second: totals("P1_TOTAL_ABSENCES2", "P1_MOTIVATED2", "P1_UNMOTIVATED2"),
                     rows: input(&doc, "P1_JSON_ABSENCES").and_then(absences),
                 },
+                has_cached_sections: false,
             },
         })
     }
@@ -573,10 +574,29 @@ fn recent(raw: &str) -> Option<Vec<RecentGrade>> {
     let rows = doc
         .select(&selector("li"))
         .enumerate()
-        .filter_map(|(index, row)| {
+        .map(|(index, row)| {
             let field = |query| row.select(&selector(query)).next().map(text);
-            let subject = label(field(".eval-discipline")?.trim_end_matches(':'))?;
-            let value = field(".grade")?;
+            let (subject, date, value) = match (
+                field(".eval-discipline"),
+                field(".eval-date"),
+                field(".grade"),
+            ) {
+                (Some(subject), date, Some(value)) => {
+                    let subject = label(subject.trim_end_matches(':'))?;
+                    (subject, date.as_deref().and_then(portal_date), value)
+                }
+                _ => {
+                    // The portal also includes plain-text rows in the same list.
+                    let plain = row.text().collect::<Vec<_>>().join(" ");
+                    let (date, rest) = plain.trim().split_once(char::is_whitespace)?;
+                    let (subject, value) = rest.rsplit_once(':')?;
+                    (
+                        label(subject)?,
+                        Some(portal_date(date)?),
+                        value.trim().to_owned(),
+                    )
+                }
+            };
             let token = parse_token(&value)?;
             Some(RecentGrade {
                 subject,
@@ -584,14 +604,14 @@ fn recent(raw: &str) -> Option<Vec<RecentGrade>> {
                     id: index.to_string(),
                     value: token.value,
                     label: token.label.to_owned(),
-                    date: field(".eval-date").and_then(|date| portal_date(&date)),
+                    date,
                     period: Period::Unknown,
                     thesis: false,
                     assessment: None,
                 },
             })
         })
-        .collect::<Vec<_>>();
+        .collect::<Option<Vec<_>>>()?;
     (!rows.is_empty()).then_some(rows)
 }
 

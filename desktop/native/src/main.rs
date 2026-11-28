@@ -503,6 +503,9 @@ impl Desktop {
                         Some(PortalData::Overview(overview)) => Some(overview.as_ref()),
                         _ => None,
                     };
+                    if overview.is_some_and(|data| data.has_cached_sections) {
+                        ui.label(locale.text(Message::OverviewCachedSections));
+                    }
                     let grades = match verified(self.agenda.data(&PortalQuery::Grades)) {
                         Some(PortalData::Grades(grades)) => Some(grades),
                         _ => None,
@@ -546,6 +549,9 @@ impl Desktop {
                     }
                     View::Ready(data) => Some(data),
                 };
+                if matches!(data, Some(PortalData::Overview(data)) if data.has_cached_sections) {
+                    ui.label(locale.text(Message::OverviewCachedSections));
+                }
                 match data {
                     Some(PortalData::Grades(book)) => grade_view::grades(ui, book),
                     Some(PortalData::Overview(data)) => match self.section {
@@ -692,6 +698,7 @@ impl Desktop {
             Some(PortalData::Overview(data)) => Some(data.as_ref()),
             _ => None,
         };
+        cached |= overview.is_some_and(|data| data.has_cached_sections);
         let mut timetable_pending = false;
         let timetable = week.and_then(|range| {
             let view = self.agenda.data(&PortalQuery::Timetable(range));

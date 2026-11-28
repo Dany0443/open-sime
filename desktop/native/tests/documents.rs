@@ -109,6 +109,11 @@ fn dashboard_parsing_preserves_student_ownership_and_missing_reports() {
     assert_eq!(b_grades[0].label, "Istoria");
     assert!(first.data.inline_grades[1].is_none());
     assert!(second.data.inline_grades[1].is_none());
+    let recent = first.data.recent_grades.as_ref().unwrap();
+    assert_eq!(recent.len(), 2);
+    assert_eq!(recent[1].subject, "Educație fizică");
+    assert!(matches!(recent[1].mark.value, Grade::Qualitative(_)));
+    assert_eq!(recent[1].mark.date, Some("2026-10-19".parse().unwrap()));
     assert_eq!(
         first.data.homework.unwrap()[0].description,
         "Ex. 12 pag. 44"
@@ -158,6 +163,50 @@ fn timetable_and_grade_fixtures_retain_details() {
         .unwrap(),
         ReportSource::Ajax(_)
     ));
+}
+
+#[test]
+fn partial_dashboard_keeps_verified_sections_and_marks_refresh_incomplete() {
+    use open_sime_native::{
+        portal::{
+            client::{PortalClient, PortalData},
+            http::Https,
+        },
+        worker::AgendaTransport,
+    };
+    type Client = PortalClient<Https, Documents>;
+    let raw = fixture!("dashboard_student_a_sanitized.html");
+    let overview = |body| PortalData::Overview(Box::new(Documents.overview(body).unwrap().data));
+    let initial = overview(raw);
+    assert!(Client::fully_refreshed(&initial));
+
+    let partial = raw
+        .replace(
+            "19.10.2026 Educație fizică: FB",
+            "unrecognized synthetic row",
+        )
+        .replace("id=\"P1_HOMEWORK\"", "id=\"synthetic_omitted_homework\"")
+        .replace(
+            "id=\"P1_JSON_ABSENCES\"",
+            "id=\"synthetic_omitted_absences\"",
+        );
+    let partial = overview(&partial);
+    assert!(!Client::fully_refreshed(&partial));
+    let merged = Client::merge_verified(partial, Some(initial));
+    assert!(!Client::fully_refreshed(&merged));
+    let PortalData::Overview(merged) = merged else {
+        unreachable!()
+    };
+    assert!(merged.has_cached_sections);
+    assert_eq!(merged.recent_grades.as_ref().unwrap().len(), 2);
+    assert_eq!(
+        merged.homework.as_ref().unwrap()[0].description,
+        "Ex. 12 pag. 44"
+    );
+    assert_eq!(merged.attendance.rows.as_ref().unwrap().len(), 2);
+
+    let recovered = Client::merge_verified(overview(raw), Some(PortalData::Overview(merged)));
+    assert!(Client::fully_refreshed(&recovered));
 }
 
 #[test]

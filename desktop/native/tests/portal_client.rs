@@ -423,6 +423,7 @@ impl open_sime_native::portal::client::OverviewDocuments for Documents {
                     second: None,
                     rows: None,
                 },
+                has_cached_sections: false,
             },
         })
     }

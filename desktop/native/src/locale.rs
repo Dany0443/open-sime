@@ -388,6 +388,7 @@ strings! {
     SubjectWeekEmpty => ["Nicio oră pentru această disciplină în perioada verificată.", "За проверенный период уроков по этому предмету нет.", "No lessons for this subject in the verified period."],
     SubjectUnknownPeriod => ["Perioadă neidentificată", "Период не определён", "Unidentified period"],
     SyncCached => ["Actualizare eșuată. Se afișează datele verificate anterior.", "Не удалось синхронизировать данные. Показаны ранее проверенные данные.", "Sync failed. Showing previously verified data."],
+    OverviewCachedSections => ["Unele date afișate provin dintr-o actualizare anterioară.", "Часть данных отображается из предыдущего обновления.", "Some of the displayed data is from an earlier refresh."],
     SyncFailed => ["Sincronizarea datelor de pe pagina Acasă a eșuat.", "Не удалось синхронизировать данные главной страницы.", "Could not sync the Home dashboard."],
     SyncNow => ["Sincronizează acum", "Синхронизировать сейчас", "Sync now"],
     SyncSyncing => ["Se sincronizează", "Синхронизация...", "Syncing..."],

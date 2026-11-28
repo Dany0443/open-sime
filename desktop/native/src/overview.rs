@@ -46,4 +46,33 @@ pub struct Overview {
     pub recent_grades: Option<Vec<RecentGrade>>,
     pub homework: Option<Vec<Homework>>,
     pub attendance: AttendanceReport,
+    pub has_cached_sections: bool,
+}
+
+impl Overview {
+    pub(crate) fn fully_refreshed(&self) -> bool {
+        !self.has_cached_sections
+            && self.recent_grades.is_some()
+            && self.homework.is_some()
+            && self.attendance.first.is_some()
+            && self.attendance.second.is_some()
+            && self.attendance.rows.is_some()
+    }
+
+    pub(crate) fn preserve_verified(&mut self, previous: Overview) {
+        self.has_cached_sections =
+            restore_if_missing(&mut self.recent_grades, previous.recent_grades)
+                | restore_if_missing(&mut self.homework, previous.homework)
+                | restore_if_missing(&mut self.attendance.first, previous.attendance.first)
+                | restore_if_missing(&mut self.attendance.second, previous.attendance.second)
+                | restore_if_missing(&mut self.attendance.rows, previous.attendance.rows);
+    }
+}
+
+fn restore_if_missing<T>(current: &mut Option<T>, previous: Option<T>) -> bool {
+    if current.is_none() && previous.is_some() {
+        *current = previous;
+        return true;
+    }
+    false
 }

@@ -136,7 +136,13 @@ where
                         self.logout();
                         self.account = AccountState::SessionExpired;
                     } else if let Some(data) = self.data.get_mut(&query) {
-                        data.finish_with(request, &student, result, T::merge_verified);
+                        data.finish_with(
+                            request,
+                            &student,
+                            result,
+                            T::merge_verified,
+                            T::fully_refreshed,
+                        );
                     }
                 }
                 Err(TryRecvError::Empty) => break,
