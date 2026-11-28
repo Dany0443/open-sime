@@ -36,7 +36,16 @@ cargo run --locked --manifest-path desktop/native/Cargo.toml
 cargo test --locked --manifest-path desktop/native/Cargo.toml
 ```
 
-The Linux client supports Wayland and X11. The desktop CI configuration builds the Rust client on Linux, Windows, and both macOS architectures. Local Linux and macOS packaging scripts live in [desktop/native](desktop/native). The [Tauri build instructions](docs/desktop-builds.md) apply to the existing published desktop client.
+The Linux client supports Wayland and X11. The desktop CI configuration builds the Rust client on Linux, Windows, and both macOS architectures. The native packaging scripts live in [desktop/native](desktop/native). The [Tauri build instructions](docs/desktop-builds.md) apply to the existing published desktop client.
+
+On Windows, build a portable ZIP from the repository root with PowerShell 7.
+
+```powershell
+cargo build --locked --release --manifest-path desktop/native/Cargo.toml
+pwsh -File desktop/native/package-windows.ps1 desktop/native/target/release/open-sime-native.exe 'Open SIME Native.zip'
+```
+
+Extract the archive and open `Open SIME Native.exe`.
 
 For a Linux AppImage intended to run across distributions, build the release binary on the oldest distribution you plan to support. The AppImage packager uses that binary as-is, including its glibc requirements. For example, a native build made on Debian 12 can be packaged with `desktop/native/package-appimage.sh` and tested there before distributing it to users on newer systems.
 

@@ -176,6 +176,11 @@ jobs:
       - name: Build and check the native executable
         run: cargo run --locked --release -- --version
 
+      - name: Package and check Windows ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/windows-package.ps1 target/release/open-sime-native.exe
+
       - name: Package and check macOS app
         if: runner.os == 'macOS'
         run: |
