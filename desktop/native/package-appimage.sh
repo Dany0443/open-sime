@@ -52,6 +52,7 @@ Name=$app_name
 Comment=School agenda client
 Exec=open-sime-native
 Icon=$app_id
+StartupWMClass=$app_id
 Terminal=false
 Categories=Education;
 DESKTOP
