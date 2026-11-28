@@ -12,7 +12,7 @@ use crate::{
     LoadError, StudentData, View,
     portal::{
         DashboardBatch, Role,
-        login::{LoginError, Student},
+        login::{LoginError, SignedIn, Student, sign_in},
     },
     worker::{AgendaTransport, Cooldown, Event, Worker},
 };
@@ -93,6 +93,18 @@ where
         password: String,
         notify: impl Fn() + Send + 'static,
     ) -> io::Result<()> {
+        self.start_session(
+            move || sign_in(transport()?, role, &username, &password),
+            notify,
+        )
+    }
+
+    /// Runs either a manual sign-in or restoration on the same account worker.
+    pub fn start_session(
+        &mut self,
+        initialize: impl FnOnce() -> Result<SignedIn<T>, LoginError> + Send + 'static,
+        notify: impl Fn() + Send + 'static,
+    ) -> io::Result<()> {
         if matches!(
             self.account,
             AccountState::SigningIn | AccountState::SignedIn
@@ -106,10 +118,7 @@ where
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "portal cooldown"));
         }
         self.worker = Some(Worker::start_with_cooldown(
-            transport,
-            role,
-            username,
-            password,
+            initialize,
             notify,
             self.cooldown.clone(),
         )?);

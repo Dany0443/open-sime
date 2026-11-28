@@ -4,7 +4,7 @@ use super::LoginError;
 
 use crate::portal::destination::PortalUrl;
 
-/// The destination and session are sensitive and must stay in memory.
+/// Contains sensitive session material. Never log it or store it unencrypted.
 pub struct DashboardRedirect {
     endpoint: PortalUrl,
     session: String,
@@ -36,7 +36,11 @@ pub fn parse_redirect(value: &str) -> Result<DashboardRedirect, LoginError> {
         return Err(LoginError::UnexpectedResponse);
     }
     let target = decode_base64(target, false).ok_or(LoginError::UnexpectedResponse)?;
-    let endpoint = PortalUrl::parse(&target).map_err(|_| LoginError::UnexpectedResponse)?;
+    dashboard_redirect(&target)
+}
+
+pub(crate) fn dashboard_redirect(target: &str) -> Result<DashboardRedirect, LoginError> {
+    let endpoint = PortalUrl::parse(target).map_err(|_| LoginError::UnexpectedResponse)?;
     let (_, query) = endpoint
         .as_str()
         .split_once('?')

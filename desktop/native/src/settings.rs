@@ -424,6 +424,16 @@ fn preferences_path() -> Option<PathBuf> {
         .then(|| root.join("open-sime-native").join("preferences.json"))
 }
 
+pub fn saved_session_path() -> Option<PathBuf> {
+    if cfg!(target_os = "windows") {
+        let root = PathBuf::from(env::var_os("LOCALAPPDATA")?);
+        root.is_absolute()
+            .then(|| root.join("open-sime-native").join("session.enc"))
+    } else {
+        preferences_path().map(|path| path.with_file_name("session.enc"))
+    }
+}
+
 fn read_preferences(path: &Path) -> Preferences {
     fs::read(path)
         .ok()

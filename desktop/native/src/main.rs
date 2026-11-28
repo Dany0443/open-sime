@@ -25,14 +25,22 @@ use open_sime_native::{
         client::{PortalClient, PortalData, PortalQuery},
         documents::Documents,
         http::Https,
+        login::{LoginError, sign_in},
+        remember,
     },
     timetable::{CalendarRange, LocalDate, school_time_at_unix_seconds},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use zeroize::Zeroizing;
 
 type Agenda = App<PortalClient<Https, Documents>>;
 
@@ -85,6 +93,10 @@ struct Desktop {
     password: String,
     parent: bool,
     password_visible: bool,
+    remember_session: bool,
+    session_file: Option<PathBuf>,
+    restoring_session: bool,
+    remember_failed: Arc<AtomicBool>,
     settings: settings::Settings,
     student_labels: HashMap<String, student_switcher::StudentLabels>,
     subject_details: Option<OpenSubject>,
@@ -108,6 +120,10 @@ impl Desktop {
             password: String::new(),
             parent: false,
             password_visible: false,
+            remember_session: false,
+            session_file: settings::saved_session_path(),
+            restoring_session: false,
+            remember_failed: Arc::default(),
             settings,
             student_labels: HashMap::new(),
             subject_details: None,
@@ -120,6 +136,37 @@ impl Desktop {
             period: None,
             error: None,
         }
+    }
+
+    fn restore_session(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.session_file.clone().filter(|path| path.is_file()) else {
+            return;
+        };
+        let ctx = ctx.clone();
+        self.restoring_session = true;
+        if self
+            .agenda
+            .start_session(
+                move || remember::resume(&path),
+                move || ctx.request_repaint(),
+            )
+            .is_err()
+        {
+            self.error = Some(Message::AuthRestoreFailed);
+        }
+    }
+
+    fn forget_session(&mut self) -> bool {
+        let failed = self
+            .session_file
+            .as_deref()
+            .is_some_and(|path| remember::forget(path).is_err());
+        if failed {
+            self.error = Some(Message::AuthForgetFailed);
+        } else if self.error == Some(Message::AuthForgetFailed) {
+            self.error = None;
+        }
+        !failed
     }
 
     fn query(&self) -> PortalQuery {
@@ -245,13 +292,24 @@ impl Desktop {
                 Some(&mut self.password_visible),
             );
             ui.add_space(8.0);
+            if self.session_file.is_some() {
+                ui.scope(|ui| {
+                    ui.spacing_mut().interact_size.y = 48.0;
+                    ui.checkbox(
+                        &mut self.remember_session,
+                        locale.text(Message::AuthRemember),
+                    );
+                });
+            }
             let submit = ui
                 .vertical_centered(|ui| {
                     ui.add_enabled(
                         wait.is_zero(),
                         appearance::pill(
                             appearance::display(
-                                if busy {
+                                if busy && self.restoring_session {
+                                    locale.text(Message::AuthRestoring)
+                                } else if busy {
                                     locale.text(Message::LoginChecking)
                                 } else {
                                     locale.text(Message::LoginSubmit)
@@ -275,6 +333,10 @@ impl Desktop {
                     self.error = Some(Message::AuthMissing);
                     return;
                 }
+                if !self.forget_session() {
+                    return;
+                }
+                self.restoring_session = false;
                 self.password_visible = false;
                 let ctx = ui.ctx().clone();
                 let role = if self.parent {
@@ -282,13 +344,29 @@ impl Desktop {
                 } else {
                     Role::Student
                 };
+                let username = self.username.clone();
+                let password = Zeroizing::new(std::mem::take(&mut self.password));
+                let path = self.session_file.clone().filter(|_| self.remember_session);
+                let remember_failed = Arc::clone(&self.remember_failed);
+                remember_failed.store(false, Ordering::Relaxed);
                 self.error = self
                     .agenda
-                    .sign_in(
-                        || Https::new().map(|http| PortalClient::new(http, Documents)),
-                        role,
-                        self.username.clone(),
-                        std::mem::take(&mut self.password),
+                    .start_session(
+                        move || {
+                            let signed = sign_in(
+                                PortalClient::new(Https::new()?, Documents),
+                                role,
+                                &username,
+                                &password,
+                            )?;
+                            drop(password);
+                            if let Some(path) = path
+                                && remember::save(&path, role, &signed).is_err()
+                            {
+                                remember_failed.store(true, Ordering::Relaxed);
+                            }
+                            Ok(signed)
+                        },
                         move || ctx.request_repaint(),
                     )
                     .err()
@@ -306,8 +384,14 @@ impl Desktop {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
         let state_message = match self.agenda.account_state() {
-            AccountState::SignInFailed(open_sime_native::portal::login::LoginError::Rejected) => {
+            AccountState::SignInFailed(LoginError::Rejected) => {
                 Some(Message::ErrInvalidCredentials)
+            }
+            AccountState::SignInFailed(LoginError::SavedSessionExpired) => {
+                Some(Message::ErrSessionExpired)
+            }
+            AccountState::SignInFailed(_) if self.restoring_session && wait.is_zero() => {
+                Some(Message::AuthRestoreFailed)
             }
             AccountState::SignInFailed(_) if wait.is_zero() => Some(Message::AuthFailed),
             AccountState::SessionExpired => Some(Message::ErrSessionExpired),
@@ -390,11 +474,13 @@ impl Desktop {
             self.section = Section::Profile;
             self.scroll_to_top = true;
         }
-        if matches!(action, Some(topbar::AccountAction::Logout)) {
+        if matches!(action, Some(topbar::AccountAction::Logout)) && self.forget_session() {
             self.student_labels.clear();
             self.period = None;
             self.agenda.logout();
             self.username.clear();
+            self.remember_session = false;
+            self.restoring_session = false;
         }
         if self.agenda.account_state() != AccountState::SignedIn {
             return;
@@ -417,6 +503,12 @@ impl Desktop {
         }
         self.agenda.select_student(&student);
         ui.separator();
+        if self.remember_failed.load(Ordering::Relaxed) {
+            ui.label(locale.text(Message::AuthRememberFailed));
+        }
+        if self.error == Some(Message::AuthForgetFailed) {
+            ui.label(locale.text(Message::AuthForgetFailed));
+        }
         let seconds = unix_seconds();
         let now = school_clock(seconds);
         if self.section == Section::Timetable {
@@ -1046,7 +1138,13 @@ impl eframe::App for Desktop {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let previous = self.agenda.account_state();
         self.agenda.poll();
+        if previous != self.agenda.account_state()
+            && self.agenda.account_state() == AccountState::SessionExpired
+        {
+            self.forget_session();
+        }
         let regained_focus = ctx.input(|input| {
             input.focused
                 && input
@@ -1163,7 +1261,9 @@ fn main() -> eframe::Result {
         },
         Box::new(|cc| {
             appearance::apply(&cc.egui_ctx);
-            Ok(Box::new(Desktop::new(&cc.egui_ctx)))
+            let mut desktop = Desktop::new(&cc.egui_ctx);
+            desktop.restore_session(&cc.egui_ctx);
+            Ok(Box::new(desktop))
         }),
     )
 }

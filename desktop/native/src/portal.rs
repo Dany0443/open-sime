@@ -15,8 +15,10 @@ pub mod documents;
 pub mod http;
 pub mod identity;
 pub mod login;
+pub mod remember;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     Student,
     Parent,
@@ -67,6 +69,10 @@ pub struct PortalSession<T: PortalTransport> {
 }
 
 impl<T: PortalTransport> PortalSession<T> {
+    pub(super) fn transport(&self) -> &T {
+        &self.transport
+    }
+
     /// The landing student must come from the verified login dashboard. Parent
     /// links must come from that account's portal navigation.
     pub fn new<'a>(

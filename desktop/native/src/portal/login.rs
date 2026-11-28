@@ -4,7 +4,7 @@ use std::{collections::HashSet, time::Duration};
 
 use super::{PortalSession, PortalTransport, Role, apex::json_string};
 
-mod redirect;
+pub(super) mod redirect;
 pub use redirect::{DashboardRedirect, parse_redirect};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -13,6 +13,7 @@ pub enum LoginError {
     Rejected,
     UnexpectedResponse,
     UnverifiedDashboard,
+    SavedSessionExpired,
     RateLimited { retry_after: Duration },
     Unavailable,
 }
@@ -141,10 +142,34 @@ pub fn sign_in<T: LoginTransport>(
     let form = transport.login_form(dialog)?;
     let redirect = transport.submit(form, role, username, password)?;
     let landing = transport.landing(redirect)?;
+    finish_sign_in(transport, role, landing, None)
+}
+
+pub(super) fn restore<T: LoginTransport>(
+    mut transport: T,
+    role: Role,
+    redirect: T::Redirect,
+    previous_students: &[String],
+) -> Result<SignedIn<T>, LoginError> {
+    let landing = transport.landing(redirect)?;
+    finish_sign_in(transport, role, landing, Some(previous_students))
+}
+
+fn finish_sign_in<T: LoginTransport>(
+    transport: T,
+    role: Role,
+    landing: Landing,
+    previous_students: Option<&[String]>,
+) -> Result<SignedIn<T>, LoginError> {
     let initial = landing
         .student
         .filter(|student| !student.id.trim().is_empty())
         .ok_or(LoginError::UnverifiedDashboard)?;
+    if let Some(previous) = previous_students
+        && !previous.contains(&initial.id)
+    {
+        return Err(LoginError::UnverifiedDashboard);
+    }
     let initial_student = initial.id.clone();
     let mut students = vec![initial];
     if matches!(role, Role::Parent) {

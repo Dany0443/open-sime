@@ -308,6 +308,14 @@ struct ActivePortal {
 }
 
 impl<H, D> PortalClient<H, D> {
+    pub(super) fn session_material(&self) -> Option<(&H, &DashboardRedirect)> {
+        self.active
+            .as_ref()
+            .map(|active| (&self.http, &active.redirect))
+    }
+}
+
+impl<H, D> PortalClient<H, D> {
     pub fn new(http: H, documents: D) -> Self {
         Self {
             http,
@@ -353,7 +361,22 @@ impl<H: PortalHttp, D: PortalDocuments> LoginTransport for PortalClient<H, D> {
     }
 
     fn landing(&mut self, redirect: DashboardRedirect) -> Result<Landing, LoginError> {
-        let response = self.http.get(redirect.endpoint()).map_err(login_error)?;
+        let response = self
+            .http
+            .get(redirect.endpoint())
+            .map_err(|error| match error {
+                HttpError::Expired => LoginError::SavedSessionExpired,
+                error => login_error(error),
+            })?;
+        let path = response
+            .destination
+            .as_str()
+            .split('?')
+            .next()
+            .unwrap_or_default();
+        if path.ends_with("/public") || path.ends_with("/login_desktop") {
+            return Err(LoginError::SavedSessionExpired);
+        }
         let parsed = self
             .documents
             .dashboard(&response.body)
@@ -361,6 +384,7 @@ impl<H: PortalHttp, D: PortalDocuments> LoginTransport for PortalClient<H, D> {
                 SessionError::RateLimited { retry_after } => {
                     LoginError::RateLimited { retry_after }
                 }
+                SessionError::Expired => LoginError::SavedSessionExpired,
                 _ => LoginError::UnverifiedDashboard,
             })?;
         let identities = StudentIdentity::from_landing(

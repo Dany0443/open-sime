@@ -1,11 +1,16 @@
 //! HTTPS transport for an individual portal session.
 
-use std::{io::Read, time::Duration};
+use std::{
+    io::Read,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
+use cookie_store::CookieStore;
 use reqwest::{
-    Method, StatusCode,
+    Method, StatusCode, Url,
     blocking::{Client, RequestBuilder},
-    header::{ACCEPT, LOCATION, ORIGIN, REFERER, RETRY_AFTER},
+    header::{ACCEPT, HeaderValue, LOCATION, ORIGIN, REFERER, RETRY_AFTER},
     redirect::Policy,
 };
 
@@ -19,21 +24,60 @@ use super::{
 const MAX_BODY: u64 = 8 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 
-pub struct Https(Client);
+pub struct Https(Client, Arc<SessionCookies>);
+
+struct SessionCookies(Mutex<CookieStore>);
+
+impl reqwest::cookie::CookieStore for SessionCookies {
+    fn set_cookies(&self, headers: &mut dyn Iterator<Item = &HeaderValue>, url: &Url) {
+        let Ok(mut cookies) = self.0.lock() else {
+            return;
+        };
+        for value in headers.filter_map(|header| header.to_str().ok()) {
+            let _ = cookies.parse(value, url);
+        }
+    }
+
+    fn cookies(&self, url: &Url) -> Option<HeaderValue> {
+        let cookies = self.0.lock().ok()?;
+        let mut header = HeaderValue::from_str(
+            &cookies
+                .get_request_values(url)
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect::<Vec<_>>()
+                .join("; "),
+        )
+        .ok()?;
+        if header.is_empty() {
+            return None;
+        }
+        header.set_sensitive(true);
+        Some(header)
+    }
+}
 
 impl Https {
     pub fn new() -> Result<Self, LoginError> {
+        Self::with_cookies(CookieStore::default())
+    }
+
+    pub(super) fn with_cookies(cookies: CookieStore) -> Result<Self, LoginError> {
+        let cookies = Arc::new(SessionCookies(Mutex::new(cookies)));
         Client::builder()
             .https_only(true)
-            .cookie_store(true)
+            .cookie_provider(Arc::clone(&cookies))
             .redirect(Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(8))
             .timeout(Duration::from_secs(15))
             .user_agent("Open SIME Desktop")
             .build()
-            .map(Self)
+            .map(|client| Self(client, cookies))
             .map_err(|_| LoginError::Unavailable)
+    }
+
+    pub(super) fn with_cookie_store<R>(&self, read: impl FnOnce(&CookieStore) -> R) -> Option<R> {
+        self.1.0.lock().ok().map(|cookies| read(&cookies))
     }
 
     fn xhr(&self, url: &PortalUrl, referer: &PortalUrl, accept: &str) -> RequestBuilder {

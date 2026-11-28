@@ -15,7 +15,7 @@ use crate::{
     LoadError, Request,
     portal::{
         DashboardBatch, Role, SessionError,
-        login::{LoginError, LoginTransport, Student, sign_in},
+        login::{LoginError, LoginTransport, SignedIn, Student, sign_in},
     },
 };
 
@@ -121,20 +121,14 @@ impl<T: AgendaTransport + 'static> Worker<T> {
         notify: impl Fn() + Send + 'static,
     ) -> io::Result<Self> {
         Self::start_with_cooldown(
-            transport,
-            role,
-            username,
-            password,
+            move || sign_in(transport()?, role, &username, &password),
             notify,
             Cooldown::default(),
         )
     }
 
     pub(crate) fn start_with_cooldown(
-        transport: impl FnOnce() -> Result<T, LoginError> + Send + 'static,
-        role: Role,
-        username: String,
-        password: String,
+        initialize: impl FnOnce() -> Result<SignedIn<T>, LoginError> + Send + 'static,
         notify: impl Fn() + Send + 'static,
         cooldown: Cooldown,
     ) -> io::Result<Self> {
@@ -160,20 +154,17 @@ impl<T: AgendaTransport + 'static> Worker<T> {
                 }
                 let retry_after = cooldown.remaining();
                 let login = if retry_after.is_zero() {
-                    transport()
-                        .and_then(|portal| sign_in(portal, role, &username, &password))
-                        .map_err(|error| {
-                            if let LoginError::RateLimited { retry_after } = error {
-                                return LoginError::RateLimited {
-                                    retry_after: cooldown.observe(retry_after),
-                                };
-                            }
-                            error
-                        })
+                    initialize().map_err(|error| {
+                        if let LoginError::RateLimited { retry_after } = error {
+                            return LoginError::RateLimited {
+                                retry_after: cooldown.observe(retry_after),
+                            };
+                        }
+                        error
+                    })
                 } else {
                     Err(LoginError::RateLimited { retry_after })
                 };
-                drop((username, password));
                 let mut login = match login {
                     Ok(login) => login,
                     Err(error) => {
