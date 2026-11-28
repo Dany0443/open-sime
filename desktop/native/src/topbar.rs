@@ -4,6 +4,7 @@ use crate::{
     appearance::{self, Palette},
     icons::Icon,
     locale::{Locale, Message},
+    motion,
     settings::Settings,
 };
 
@@ -50,7 +51,7 @@ pub fn sync_progress(ui: &mut egui::Ui, running: bool) {
         vec2(fraction * track.width(), 3.0),
     );
     painter.rect_filled(band, 1, palette.primary);
-    ui.ctx().request_repaint();
+    motion::repaint_loading(ui.ctx());
 }
 
 pub fn show(
@@ -295,6 +296,37 @@ mod tests {
         assert!((3.0..6.0).contains(&account_menu_gap(0.08)));
         assert_eq!(account_menu_gap(0.16), 6.0);
         assert_eq!(account_menu_gap(1.0), 6.0);
+    }
+
+    #[test]
+    fn loading_progress_uses_timed_repaints_without_delaying_input() {
+        use std::time::Duration;
+
+        let ctx = egui::Context::default();
+        let frame = |index, urgent| {
+            ctx.run(
+                egui::RawInput {
+                    time: Some(f64::from(index) / 60.0),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        sync_progress(ui, true);
+                        appearance::spinner(ui);
+                    });
+                    if urgent {
+                        ctx.request_repaint();
+                    }
+                },
+            )
+            .viewport_output[&egui::ViewportId::ROOT]
+                .repaint_delay
+        };
+        for index in 0..4 {
+            frame(index, false);
+        }
+        assert!((Duration::from_millis(16)..Duration::from_millis(20)).contains(&frame(4, false)));
+        assert_eq!(frame(5, true), Duration::ZERO);
     }
 
     #[test]

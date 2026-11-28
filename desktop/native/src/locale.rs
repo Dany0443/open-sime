@@ -407,6 +407,7 @@ strings! {
     OverviewCachedSections => ["Unele date afișate provin dintr-o actualizare anterioară.", "Часть данных отображается из предыдущего обновления.", "Some of the displayed data is from an earlier refresh."],
     SyncFailed => ["Sincronizarea datelor de pe pagina Acasă a eșuat.", "Не удалось синхронизировать данные главной страницы.", "Could not sync the Home dashboard."],
     SyncSyncing => ["Se sincronizează", "Синхронизация...", "Syncing..."],
+    Loading => ["Se încarcă…", "Загрузка…", "Loading…"],
     SyncLastSynced => ["Ultima sincronizare: {time}", "Последняя синхронизация: {time}", "Last synced: {time}"],
     SyncUnsynced => ["Nesincronizat", "Не синхронизировано", "Not synced"],
     SyncJustNow => ["chiar acum", "только что", "just now"],

@@ -1,6 +1,7 @@
 //! Material 3 Expressive motion for native controls.
 
 use eframe::egui;
+use std::time::Duration;
 
 #[derive(Clone, Copy)]
 pub struct Spec {
@@ -102,6 +103,13 @@ pub fn selection(
         ctx.request_repaint();
     }
     value
+}
+
+pub fn repaint_loading(ctx: &egui::Context) {
+    const FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
+    let predicted = ctx.input(|input| Duration::from_secs_f32(input.predicted_dt));
+    // egui subtracts the predicted frame time from repaint delays.
+    ctx.request_repaint_after(FRAME_INTERVAL + predicted);
 }
 
 #[cfg(test)]

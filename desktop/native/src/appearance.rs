@@ -2,6 +2,11 @@
 
 use eframe::egui::{self, Color32, Stroke};
 
+use crate::{
+    locale::{Locale, Message},
+    motion,
+};
+
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub surface: Color32,
@@ -300,11 +305,41 @@ pub fn display(text: impl Into<String>, size: f32) -> egui::RichText {
 }
 
 pub fn spinner(ui: &mut egui::Ui) {
-    if options(ui.ctx()).reduce_motion {
-        ui.label("…");
-    } else {
-        ui.spinner();
+    let size = ui.spacing().interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+    let label = Locale::current(ui.ctx()).text(Message::Loading);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, label)
+    });
+    if !ui.is_rect_visible(rect) {
+        return;
     }
+
+    let reduced = options(ui.ctx()).reduce_motion;
+    let phase = if reduced {
+        0.0
+    } else {
+        motion::repaint_loading(ui.ctx());
+        ui.input(|input| input.time.rem_euclid(1.3) as f32 / 1.3)
+    };
+    let turn = phase * std::f32::consts::TAU;
+    let start = turn - std::f32::consts::FRAC_PI_2;
+    let sweep = (0.65 - 0.29 * turn.cos()) * std::f32::consts::TAU;
+    let radius = (size / 2.0 - 2.0).max(1.0);
+    let points = (0..=16)
+        .map(|step| {
+            let angle = start + sweep * step as f32 / 16.0;
+            let (sin, cos) = angle.sin_cos();
+            rect.center() + radius * egui::vec2(cos, sin)
+        })
+        .collect();
+    let palette = Palette::current(ui.ctx());
+    ui.painter()
+        .circle_stroke(rect.center(), radius, Stroke::new(2.0_f32, palette.highest));
+    ui.painter().add(egui::Shape::line(
+        points,
+        Stroke::new(2.5_f32, palette.primary),
+    ));
 }
 
 pub fn loading_surface(ui: &mut egui::Ui, height: f32) {
