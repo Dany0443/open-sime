@@ -4,12 +4,14 @@ mod appearance;
 mod attendance_view;
 mod grade_view;
 mod home_view;
+mod icons;
 mod locale;
 mod navigation;
 mod profile_view;
 mod schedule_view;
 mod settings;
 mod student_switcher;
+mod topbar;
 
 use appearance::Palette;
 use eframe::egui::{self, RichText};
@@ -168,13 +170,11 @@ impl Desktop {
             appearance::scallop(ui.painter(), rect.center(), 18.0, p.primary);
             ui.label(appearance::display("Open SIME", 22.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let settings = ui
-                    .add_sized(
-                        [48.0, 48.0],
-                        egui::Button::new(RichText::new("⚙").size(23.0).color(p.muted))
-                            .frame(false),
-                    )
-                    .on_hover_text(locale.text(Message::SettingsTitle));
+                let settings = topbar::icon_button(
+                    ui,
+                    icons::Icon::Settings,
+                    locale.text(Message::SettingsTitle),
+                );
                 if settings.clicked() {
                     self.settings.open(settings.id);
                 }
@@ -327,71 +327,43 @@ impl Desktop {
         let name = details
             .and_then(student_switcher::StudentLabels::name)
             .or(roster_name);
-        let initials = appearance::initials(if self.parent {
+        let avatar = if self.parent {
             locale.text(Message::RoleParent)
         } else {
             name.unwrap_or_else(|| locale.text(Message::RoleStudent))
-        });
-        let p = Palette::current(ui.ctx());
-        let mut logout = false;
-        ui.horizontal(|ui| {
-            let heading_width = (ui.available_width() - 128.0).max(92.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(heading_width, 0.0),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_width(heading_width);
-                    let simple = appearance::options(ui.ctx()).simple;
-                    ui.label(appearance::display(
-                        self.section.title(locale, simple),
-                        26.0,
-                    ));
-                    if self.parent {
-                        let class = details
-                            .and_then(student_switcher::StudentLabels::class_name)
-                            .map(|class| format!("{}{class}", locale.text(Message::ClassPrefix)));
-                        let subtitle = match (name, class) {
-                            (Some(name), Some(class)) => Some(format!("{name} · {class}")),
-                            (Some(name), None) => Some(name.to_owned()),
-                            (None, class) => class,
-                        };
-                        if let Some(subtitle) = subtitle {
-                            ui.label(RichText::new(subtitle).color(p.muted).size(13.0));
-                        }
-                    }
-                },
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button(appearance::display(initials, 15.0), |ui| {
-                    if ui.button(locale.text(Message::TabProfile)).clicked() {
-                        self.section = Section::Profile;
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button(locale.text(Message::Logout)).clicked() {
-                        logout = true;
-                        ui.close();
-                    }
-                })
-                .response
-                .on_hover_text(locale.text(Message::AccountMenuAria));
-                let settings = ui
-                    .button("⚙")
-                    .on_hover_text(locale.text(Message::SettingsTitle));
-                if settings.clicked() {
-                    self.settings.open(settings.id);
-                }
-                let dark = ui.ctx().theme() == egui::Theme::Dark;
-                if ui
-                    .button(if dark { "☀" } else { "☾" })
-                    .on_hover_text(locale.text(Message::ThemeChange))
-                    .clicked()
-                {
-                    self.settings.toggle_theme(ui.ctx());
-                }
-            });
-        });
-        if logout {
+        };
+        let subtitle = if self.parent {
+            let class = details
+                .and_then(student_switcher::StudentLabels::class_name)
+                .map(|class| format!("{}{class}", locale.text(Message::ClassPrefix)));
+            match (name, class) {
+                (Some(name), Some(class)) => Some(format!("{name} • {class}")),
+                (Some(name), None) => Some(name.to_owned()),
+                (None, class) => class,
+            }
+        } else {
+            None
+        };
+        let simple = appearance::options(ui.ctx()).simple;
+        let offline = matches!(
+            self.agenda.data(&PortalQuery::Overview),
+            View::Unavailable {
+                error: open_sime_native::LoadError::Network,
+                ..
+            }
+        );
+        let action = topbar::show(
+            ui,
+            self.section.title(locale, simple),
+            subtitle.as_deref(),
+            avatar,
+            offline,
+            &mut self.settings,
+        );
+        if matches!(action, Some(topbar::AccountAction::Profile)) {
+            self.section = Section::Profile;
+        }
+        if matches!(action, Some(topbar::AccountAction::Logout)) {
             self.student_labels.clear();
             self.period = None;
             self.agenda.logout();

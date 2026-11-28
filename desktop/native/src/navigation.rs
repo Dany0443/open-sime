@@ -1,8 +1,9 @@
-use eframe::egui::{self, Align, Align2, Color32, FontId, Key, Rect, Stroke, StrokeKind, vec2};
+use eframe::egui::{self, Align, Align2, FontId, Key, Rect, Stroke, StrokeKind, vec2};
 
 use crate::{
     Section,
     appearance::{self, Palette},
+    icons::Icon,
     locale::{Locale, Message},
     settings::Settings,
 };
@@ -50,15 +51,15 @@ impl Item {
         }
     }
 
-    fn icon_index(self) -> u8 {
+    fn icon(self) -> Icon {
         match self {
-            Self::Page(Section::Home) => 0,
-            Self::Page(Section::Grades) => 1,
-            Self::Page(Section::Timetable) => 2,
-            Self::Page(Section::Attendance) => 3,
-            Self::Page(Section::Homework) => 4,
-            Self::Page(Section::Profile) => 5,
-            Self::Settings => 6,
+            Self::Page(Section::Home) => Icon::Home,
+            Self::Page(Section::Grades) => Icon::Grades,
+            Self::Page(Section::Timetable) => Icon::Timetable,
+            Self::Page(Section::Attendance) => Icon::Attendance,
+            Self::Page(Section::Homework) => Icon::Homework,
+            Self::Page(Section::Profile) => Icon::Person,
+            Self::Settings => Icon::Settings,
         }
     }
 }
@@ -321,7 +322,7 @@ fn button(
     } else {
         p.muted
     };
-    icon(ui.ctx(), &paint, item, center, color);
+    item.icon().paint(&paint, center, color);
     let font_size = match layout {
         Layout::Drawer => 14.0,
         Layout::Rail => 11.0,
@@ -353,40 +354,6 @@ fn button(
         color,
     );
     response
-}
-
-fn icon(
-    ctx: &egui::Context,
-    paint: &egui::Painter,
-    item: Item,
-    center: egui::Pos2,
-    color: Color32,
-) {
-    // White alpha masks of the seven original Material paths in web/public/app.js.
-    let key = egui::Id::new("navigation-icons");
-    let cached = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(key));
-    let atlas = cached.unwrap_or_else(|| {
-        let png = eframe::icon_data::from_png_bytes(include_bytes!("navigation-icons.png"))
-            .expect("embedded navigation icon atlas");
-        let image = egui::ColorImage::from_rgba_unmultiplied(
-            [png.width as usize, png.height as usize],
-            &png.rgba,
-        );
-        let atlas = ctx.load_texture("navigation-icons", image, egui::TextureOptions::LINEAR);
-        ctx.data_mut(|data| data.insert_temp(key, atlas.clone()));
-        atlas
-    });
-    let index = f32::from(item.icon_index());
-    let uv = Rect::from_min_max(
-        egui::pos2(index / 7.0, 0.0),
-        egui::pos2((index + 1.0) / 7.0, 1.0),
-    );
-    paint.image(
-        atlas.id(),
-        Rect::from_center_size(center, vec2(24.0, 24.0)),
-        uv,
-        color,
-    );
 }
 
 #[cfg(test)]
