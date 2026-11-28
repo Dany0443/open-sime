@@ -107,7 +107,6 @@ struct Desktop {
     section: Section,
     section_entered: Option<(Section, motion::Spring)>,
     scroll_to_top: bool,
-    startup_refresh_pending: bool,
     day: LocalDate,
     period: Option<Period>,
     error: Option<Message>,
@@ -133,7 +132,6 @@ impl Desktop {
             section,
             section_entered: None,
             scroll_to_top: false,
-            startup_refresh_pending: true,
             day: today(),
             period: None,
             error: None,
@@ -404,7 +402,7 @@ impl Desktop {
         }
     }
 
-    fn signed_in(&mut self, ui: &mut egui::Ui, regained_focus: bool) {
+    fn signed_in(&mut self, ui: &mut egui::Ui, focused: bool) {
         let locale = Locale::current(ui.ctx());
         let Some(current) = self.agenda.selected_student() else {
             return;
@@ -529,61 +527,17 @@ impl Desktop {
             .ok()
             .map(PortalQuery::Timetable);
         let viewed_day = (self.section == Section::Timetable).then_some(self.day);
-        let started = if self.startup_refresh_pending {
-            self.agenda
-                .sync(refresh_queries(query, now.day, viewed_day))
-        } else {
-            regained_focus
-                && self.agenda.sync_if_stale(
-                    Instant::now(),
-                    visible_queries(self.section, query, today_schedule),
-                )
-        };
-        if started {
-            self.startup_refresh_pending = false;
+        let sync_before = self.agenda.sync_state();
+        if let Some(delay) = self.agenda.sync_automatically(
+            Instant::now(),
+            focused,
+            refresh_queries(query, now.day, viewed_day, self.section == Section::Profile),
+        ) {
+            ui.ctx().request_repaint_after(delay);
+        }
+        if sync_before != self.agenda.sync_state() {
             ui.ctx().request_repaint();
         }
-        let sync = self.agenda.sync_state();
-        ui.horizontal_wrapped(|ui| {
-            let wait = self.agenda.retry_after();
-            let palette = Palette::current(ui.ctx());
-            if ui
-                .add_enabled(
-                    wait.is_zero() && sync != SyncState::Running,
-                    appearance::pill(
-                        RichText::new(locale.text(if sync == SyncState::Running {
-                            Message::SyncSyncing
-                        } else {
-                            Message::SyncNow
-                        }))
-                        .color(palette.on_secondary_container),
-                        palette.secondary_container,
-                        24,
-                    )
-                    .stroke(palette.control_border())
-                    .min_size(egui::vec2(48.0, 48.0)),
-                )
-                .clicked()
-            {
-                self.agenda
-                    .sync(refresh_queries(query, now.day, viewed_day));
-                ui.ctx().request_repaint();
-            }
-            if sync == SyncState::Incomplete {
-                let status = ui.label(locale.text(Message::SyncIncomplete));
-                ui.ctx().accesskit_node_builder(status.id, |node| {
-                    node.set_role(egui::accesskit::Role::Status);
-                    node.set_live(egui::accesskit::Live::Polite);
-                });
-            }
-            if !wait.is_zero() {
-                ui.label(locale.format(
-                    Message::RefreshIn,
-                    &[("count", wait.as_secs().saturating_add(1).to_string())],
-                ));
-                ui.ctx().request_repaint_after(Duration::from_secs(1));
-            }
-        });
         let teacher_calendar = PortalQuery::teacher_calendar(now.day);
         for resource in visible_queries(self.section, query, today_schedule) {
             if self.agenda.load_if_idle(resource) {
@@ -593,7 +547,6 @@ impl Desktop {
         if self.section == Section::Profile {
             self.load_teacher_sources(teacher_calendar);
         }
-        ui.separator();
         if self.section == Section::Timetable {
             schedule_view::picker(ui, &mut self.day, now.day);
             ui.add_space(8.0);
@@ -930,9 +883,14 @@ fn refresh_queries(
     page: PortalQuery,
     today: LocalDate,
     viewed_day: Option<LocalDate>,
+    include_teachers: bool,
 ) -> impl Iterator<Item = PortalQuery> {
-    std::iter::once(page)
-        .chain(PortalQuery::for_sync(today, viewed_day).filter(move |query| *query != page))
+    std::iter::once(page).chain(
+        PortalQuery::for_sync(today, viewed_day).filter(move |query| {
+            *query != page
+                && (include_teachers || !matches!(query, PortalQuery::TeacherCalendar(_)))
+        }),
+    )
 }
 
 fn using_cached(view: &View<'_, PortalData>) -> bool {
@@ -1148,13 +1106,7 @@ impl eframe::App for Desktop {
         {
             self.forget_session();
         }
-        let regained_focus = ctx.input(|input| {
-            input.focused
-                && input
-                    .events
-                    .iter()
-                    .any(|event| matches!(event, egui::Event::WindowFocused(true)))
-        });
+        let focused = ctx.input(|input| input.focused);
         // Egui still blocks the underlying widgets on the sheet's closing frame.
         if let Some(trigger) = self.restore_subject_focus {
             if ctx.memory(|memory| memory.top_modal_layer().is_none()) {
@@ -1168,7 +1120,6 @@ impl eframe::App for Desktop {
         if !signed_in {
             self.student_labels.clear();
             self.period = None;
-            self.startup_refresh_pending = true;
             self.scroll_to_top = false;
             if self.section_entered.take().is_some() {
                 self.day = today();
@@ -1195,7 +1146,7 @@ impl eframe::App for Desktop {
             )
             .show(ctx, |ui| {
                 if self.agenda.account_state() == AccountState::SignedIn {
-                    self.signed_in(ui, regained_focus);
+                    self.signed_in(ui, focused);
                 } else {
                     self.login(ui);
                 }
@@ -1358,19 +1309,16 @@ fn startup_prioritizes_the_open_page_and_includes_both_grade_reports() {
     let day = "2026-11-24".parse().unwrap();
     let calendar = PortalQuery::Timetable(CalendarRange::school_week(day).unwrap());
     for page in [PortalQuery::Overview, PortalQuery::Grades, calendar] {
-        let mut queries = refresh_queries(page, day, None);
+        let mut queries = refresh_queries(page, day, None, false);
         assert!(queries.next() == Some(page));
         assert!(
-            queries.eq([
-                PortalQuery::Overview,
-                calendar,
-                PortalQuery::Grades,
-                PortalQuery::teacher_calendar(day).unwrap(),
-            ]
-            .into_iter()
-            .filter(|query| *query != page))
+            queries.eq([PortalQuery::Overview, calendar, PortalQuery::Grades,]
+                .into_iter()
+                .filter(|query| *query != page))
         );
     }
+    let profile_queries = refresh_queries(PortalQuery::Overview, day, None, true);
+    assert!(profile_queries.last() == PortalQuery::teacher_calendar(day));
 }
 
 #[cfg(test)]

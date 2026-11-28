@@ -109,7 +109,7 @@ impl AgendaTransport for Fake {
         if query == 2 {
             return Err(SessionError::Expired);
         }
-        if matches!(query, 4 | 24) {
+        if matches!(query, 4 | 24) || (query == 25 && page.1 == 2) {
             return Err(SessionError::Unavailable);
         }
         Ok(value)
@@ -251,7 +251,8 @@ fn sync_reuses_only_its_own_dashboard_across_delayed_student_switches() {
         assert!(matches!(app.data(&query), View::Ready(value) if value == "b:3"));
     }
     assert!(app.select_student("a"));
-    assert!(app.load_if_idle(20));
+    assert!(!app.load_if_idle(20));
+    assert!(app.refresh(20));
     assert_eq!(entered.recv_timeout(timeout).unwrap(), "a:4");
     release.send(()).unwrap();
     notify.recv_timeout(timeout).unwrap();
@@ -300,8 +301,9 @@ fn switching_back_reuses_only_verified_data_and_rejects_the_old_ticket() {
     assert!(app.select_student("b"));
     assert!(matches!(app.data(&0), View::Idle));
     assert!(app.select_student("a"));
-    assert!(matches!(app.data(&0), View::Loading { previous: Some(value), .. } if value == "a"));
-    assert!(app.load_if_idle(0));
+    assert!(matches!(app.data(&0), View::Ready(value) if value == "a"));
+    assert!(!app.load_if_idle(0));
+    assert!(app.refresh(0));
     release.send(()).unwrap();
     assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
     notify.recv_timeout(timeout).unwrap();
@@ -321,9 +323,9 @@ fn switching_back_reuses_only_verified_data_and_rejects_the_old_ticket() {
     app.poll();
     assert!(matches!(app.data(&0), View::Ready(value) if value == "b"));
     assert!(app.select_student("a"));
-    assert!(matches!(app.data(&0), View::Loading { previous: Some(value), .. } if value == "a"));
+    assert!(matches!(app.data(&0), View::Ready(value) if value == "a"));
     assert!(app.select_student("b"));
-    assert!(matches!(app.data(&0), View::Loading { previous: Some(value), .. } if value == "b"));
+    assert!(matches!(app.data(&0), View::Ready(value) if value == "b"));
 
     app.logout();
     assert!(matches!(app.data(&0), View::Idle));
@@ -434,78 +436,97 @@ fn sync_waits_for_startup_and_refreshes_every_resource_once() {
 }
 
 #[test]
-fn focus_refresh_waits_for_stale_data_and_throttles_failed_attempts() {
-    use open_sime_native::app::SyncState;
-    let (mut app, entered, release, notify) = sync_app();
-    let timeout = Duration::from_secs(2);
-    let stale_after = Duration::from_secs(300);
-    assert!(app.sync([0]));
-    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
-    release.send(()).unwrap();
-    notify.recv_timeout(timeout).unwrap();
-    app.poll();
-    let completed = app.last_complete_sync().unwrap();
+fn automatic_sync_recovers_on_the_next_foreground_interval_without_input() {
+    use open_sime_native::{LoadError, app::SyncState};
 
-    assert!(!app.sync_if_stale(completed + stale_after - Duration::from_secs(1), [0, 4]));
-    let resumed = completed + stale_after;
-    assert!(app.sync_if_stale(resumed, [0, 4]));
-    assert!(!app.sync_if_stale(resumed, [0, 4]));
-    assert!(matches!(app.data(&0), View::Loading { previous: Some(data), .. } if data == "a"));
-    for _ in 0..2 {
-        assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
-        release.send(()).unwrap();
-        notify.recv_timeout(timeout).unwrap();
-        app.poll();
-    }
-    assert_eq!(app.sync_state(), SyncState::Incomplete);
-    assert_eq!(app.last_complete_sync(), Some(completed));
-    assert!(!app.sync_if_stale(resumed + Duration::from_secs(1), [0, 4]));
-    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
-}
-
-#[test]
-fn focus_refresh_does_not_advance_the_full_sync_timestamp() {
     let (mut app, entered, release, notify) = sync_app();
+    let now = Instant::now();
+    let interval = Duration::from_secs(300);
     let timeout = Duration::from_secs(2);
-    let finish_read = |app: &mut open_sime_native::app::App<Fake>| {
-        assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    let finish = |app: &mut open_sime_native::app::App<Fake>, expected| {
+        assert_eq!(entered.recv_timeout(timeout).unwrap(), expected);
         release.send(()).unwrap();
         notify.recv_timeout(timeout).unwrap();
         app.poll();
     };
 
-    assert!(app.sync([0, 1]));
-    finish_read(&mut app);
-    finish_read(&mut app);
-    let full_sync = app.last_complete_sync().unwrap();
-    let other_tab = app.verified_at(&1).unwrap();
+    let queries = [20, 25, 21];
+    assert_eq!(app.sync_automatically(now, false, queries), None);
+    assert_eq!(app.sync_state(), SyncState::Running);
+    assert_eq!(app.sync_automatically(now, true, queries), None);
+    for _ in queries {
+        finish(&mut app, "a:1");
+    }
+    let completed = app.last_complete_sync().unwrap();
+    assert_eq!(
+        app.sync_automatically(now + Duration::from_secs(60), true, queries),
+        Some(Duration::from_secs(240))
+    );
 
-    assert!(app.sync_if_stale(full_sync + Duration::from_secs(300), [0]));
-    finish_read(&mut app);
-    assert_eq!(app.last_complete_sync(), Some(full_sync));
-    assert_eq!(app.verified_at(&1), Some(other_tab));
+    let due = now + interval;
+    assert_eq!(app.sync_automatically(due, false, queries), None);
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert_eq!(app.sync_automatically(due, true, queries), None);
+    finish(&mut app, "a:2");
+    assert!(matches!(app.data(&25), View::Loading { previous: Some(v), .. } if v == "a:1"));
+    finish(&mut app, "a:2");
+    finish(&mut app, "a:3");
+    assert_eq!(app.sync_state(), SyncState::Incomplete);
+    assert_eq!(app.last_complete_sync(), Some(completed));
+    assert!(matches!(
+        app.data(&25),
+        View::Unavailable { error: LoadError::Network, previous: Some(v) } if v == "a:1"
+    ));
+    assert_eq!(app.sync_automatically(due, true, queries), Some(interval));
+
+    assert_eq!(app.sync_automatically(due + interval, true, queries), None);
+    for _ in queries {
+        finish(&mut app, "a:4");
+    }
+    assert_eq!(app.sync_state(), SyncState::Complete);
+    assert!(app.last_complete_sync().unwrap() > completed);
+    assert!(matches!(app.data(&25), View::Ready(v) if v == "a:4"));
 }
 
 #[test]
-fn focus_refresh_skips_a_resource_that_already_has_fresh_data() {
+fn automatic_sync_keeps_separate_schedules_for_students() {
     let (mut app, entered, release, notify) = sync_app();
+    let now = Instant::now();
     let timeout = Duration::from_secs(2);
-    assert!(app.refresh(0));
-    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
-    release.send(()).unwrap();
-    notify.recv_timeout(timeout).unwrap();
-    app.poll();
-    let fresh = app.verified_at(&0).unwrap();
+    assert_eq!(app.sync_automatically(now, true, [20, 21]), None);
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a:1");
 
-    assert!(app.sync_if_stale(fresh, [0, 1]));
-    assert!(matches!(app.data(&0), View::Ready(_)));
-    assert!(matches!(app.data(&1), View::Loading { .. }));
-    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    assert!(app.select_student("b"));
+    assert_eq!(app.sync_automatically(now, true, [20]), None);
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "b:2");
+    app.poll();
+    assert!(matches!(
+        app.data(&20),
+        View::Loading { previous: None, .. }
+    ));
     release.send(()).unwrap();
     notify.recv_timeout(timeout).unwrap();
     app.poll();
-    assert!(matches!(app.data(&1), View::Ready(_)));
-    assert_eq!(app.verified_at(&0), Some(fresh));
+    assert!(matches!(app.data(&20), View::Ready(v) if v == "b:2"));
+
+    assert!(app.select_student("a"));
+    assert_eq!(
+        app.sync_automatically(now, true, [20, 21]),
+        Some(Duration::from_secs(300))
+    );
+    assert!(matches!(app.data(&20), View::Idle));
+    assert!(app.load_if_idle(20));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a:3");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&20), View::Ready(v) if v == "a:3"));
+    assert!(app.select_student("b"));
+    assert!(matches!(app.data(&20), View::Ready(v) if v == "b:2"));
+    assert!(!app.load_if_idle(20));
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 
 #[test]
@@ -569,7 +590,10 @@ fn sync_drops_remaining_requests_on_student_switch_or_rate_limit() {
     assert_eq!(app.sync_state(), SyncState::Incomplete);
     assert!(matches!(app.data(&1), View::Idle));
     assert!(!app.retry_after().is_zero());
-    assert!(!app.sync_if_stale(Instant::now() + Duration::from_secs(600), [1]));
+    assert!(matches!(
+        app.sync_automatically(Instant::now() + Duration::from_secs(600), true, [1]),
+        Some(wait) if wait > Duration::ZERO && wait <= Duration::from_secs(30)
+    ));
     assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 

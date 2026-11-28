@@ -34,18 +34,18 @@ pub enum SyncState {
     Incomplete,
 }
 
-const FOCUS_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
+const AUTO_SYNC_INTERVAL: Duration = Duration::from_secs(300);
 
 struct Sync<Q> {
     identity: Arc<()>,
     pending: VecDeque<Q>,
     active: Option<Q>,
     failed: bool,
-    full: bool,
 }
 
 struct StudentCache<T: AgendaTransport> {
     data: HashMap<T::Query, StudentData<T::Data>>,
+    last_sync_started: Option<Instant>,
     last_complete_sync: Option<Instant>,
 }
 
@@ -133,7 +133,6 @@ where
         self.data.clear();
         self.parked.clear();
         self.clear_sync();
-        self.last_sync_started = None;
         self.account = AccountState::SignedOut;
     }
 
@@ -218,12 +217,13 @@ where
             let mut data = std::mem::take(&mut self.data);
             data.retain(|_, resource| resource.park_verified());
             if let Some(previous) = self.selected.replace(student.to_owned())
-                && !data.is_empty()
+                && (!data.is_empty() || self.last_sync_started.is_some())
             {
                 self.parked.insert(
                     previous,
                     StudentCache {
                         data,
+                        last_sync_started: self.last_sync_started,
                         last_complete_sync: self.last_complete_sync,
                     },
                 );
@@ -231,6 +231,7 @@ where
             self.clear_sync();
             if let Some(cache) = self.parked.remove(student) {
                 self.data = cache.data;
+                self.last_sync_started = cache.last_sync_started;
                 self.last_complete_sync = cache.last_complete_sync;
             }
         }
@@ -257,33 +258,38 @@ where
     /// Refresh the selected student's resources in order, with at most one
     /// load in flight.
     pub fn sync(&mut self, queries: impl IntoIterator<Item = T::Query>) -> bool {
-        self.start_sync(Instant::now(), queries, true)
+        self.start_sync(Instant::now(), queries)
     }
 
-    /// Called when the desktop regains focus. A failed refresh still counts
-    /// toward the interval so repeated focus changes cannot retry it rapidly.
-    pub fn sync_if_stale(
+    /// Start the first sync, then run at most one batch per interval while
+    /// focused. Return the delay until the window needs to check again.
+    /// In-flight reads wake the window when they finish.
+    pub fn sync_automatically(
         &mut self,
         now: Instant,
+        focused: bool,
         queries: impl IntoIterator<Item = T::Query>,
-    ) -> bool {
-        let recent = |time| now.saturating_duration_since(time) < FOCUS_REFRESH_INTERVAL;
-        if self.has_pending_load() || self.last_sync_started.is_some_and(recent) {
-            return false;
+    ) -> Option<Duration> {
+        if self.account != AccountState::SignedIn
+            || self.sync.is_some()
+            || self.has_pending_load()
+            || (!focused && self.last_sync_started.is_some())
+        {
+            return None;
         }
-        let stale: Vec<_> = queries
-            .into_iter()
-            .filter(|query| self.verified_at(query).is_none_or(|time| !recent(time)))
-            .collect();
-        self.start_sync(now, stale, false)
+        let interval_left = self.last_sync_started.map_or(Duration::ZERO, |started| {
+            AUTO_SYNC_INTERVAL.saturating_sub(now.saturating_duration_since(started))
+        });
+        let wait = interval_left.max(self.retry_after());
+        if wait.is_zero() {
+            self.start_sync(now, queries);
+            None
+        } else {
+            Some(wait)
+        }
     }
 
-    fn start_sync(
-        &mut self,
-        now: Instant,
-        queries: impl IntoIterator<Item = T::Query>,
-        full: bool,
-    ) -> bool {
+    fn start_sync(&mut self, now: Instant, queries: impl IntoIterator<Item = T::Query>) -> bool {
         if self.account != AccountState::SignedIn
             || self.sync.is_some()
             || !self.retry_after().is_zero()
@@ -304,7 +310,6 @@ where
             pending,
             active: None,
             failed: false,
-            full,
         });
         self.sync_state = SyncState::Running;
         self.last_sync_started = Some(now);
@@ -334,6 +339,7 @@ where
     fn clear_sync(&mut self) {
         self.sync = None;
         self.sync_state = SyncState::Idle;
+        self.last_sync_started = None;
         self.last_complete_sync = None;
     }
 
@@ -365,9 +371,7 @@ where
         self.sync_state = if sync.failed {
             SyncState::Incomplete
         } else {
-            if sync.full {
-                self.last_complete_sync = Some(Instant::now());
-            }
+            self.last_complete_sync = Some(Instant::now());
             SyncState::Complete
         };
     }
