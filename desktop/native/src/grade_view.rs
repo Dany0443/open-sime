@@ -126,9 +126,20 @@ const PERIODS: [(Period, Message); 3] = [
     (Period::Unknown, Message::SubjectUnknownPeriod),
 ];
 
-pub fn has_subject(book: &Gradebook, label: &str) -> bool {
+pub fn available_reports<'a>(
+    overview: Option<&'a Overview>,
+    book: Option<&'a Gradebook>,
+) -> [Option<&'a [Subject]>; 3] {
+    let [first, second, unassigned] = book.map_or([None; 3], Gradebook::subjects_by_period);
+    let [inline_first, inline_second] = overview.map_or([None; 2], |overview| {
+        overview.inline_grades.each_ref().map(Option::as_deref)
+    });
+    [first.or(inline_first), second.or(inline_second), unassigned]
+}
+
+pub fn has_subject(reports: [Option<&[Subject]>; 3], label: &str) -> bool {
     let mut found = false;
-    for report in book.subjects_by_period().into_iter().flatten() {
+    for report in reports.into_iter().flatten() {
         let mut subjects = report.iter().filter(|subject| subject.label == label);
         found |= subjects.next().is_some();
         if subjects.next().is_some() {
@@ -1499,7 +1510,7 @@ mod tests {
             assert!(text.iter().any(|value| value == "Muzică"));
             assert!(text.iter().any(|value| value == "9"));
         }
-        assert!(has_subject(&book, "Muzică"));
+        assert!(has_subject(book.subjects_by_period(), "Muzică"));
     }
 
     #[test]

@@ -4,14 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, Color32, RichText};
 use open_sime_native::{
-    LoadError, View,
-    overview::Profile,
-    portal::client::{Gradebook, PortalData},
+    LoadError, View, overview::Overview, portal::client::PortalData, subject::Subject,
     timetable::Timetable,
 };
 
 use crate::{
     appearance::{self, Palette},
+    grade_view,
     locale::{Locale, Message},
     schedule_view::chip,
     verified,
@@ -25,7 +24,7 @@ struct Teacher<'a> {
 
 fn collect_teachers<'a>(
     class_master: Option<&'a str>,
-    grades: Option<&'a Gradebook>,
+    reports: [Option<&'a [Subject]>; 3],
     timetable: Option<&'a Timetable>,
 ) -> Vec<Teacher<'a>> {
     let mut groups = BTreeMap::<String, Teacher<'a>>::new();
@@ -53,16 +52,9 @@ fn collect_teachers<'a>(
     if let Some(name) = class_master {
         add(name, None, true);
     }
-    if let Some(grades) = grades {
-        for report in [&grades.first, &grades.second]
-            .into_iter()
-            .filter_map(|report| report.as_ref().ok())
-        {
-            for subject in report {
-                if let Some(name) = &subject.teacher {
-                    add(name, Some(&subject.label), false);
-                }
-            }
+    for subject in reports.into_iter().flatten().flatten() {
+        if let Some(name) = &subject.teacher {
+            add(name, Some(&subject.label), false);
         }
     }
     if let Some(timetable) = timetable {
@@ -79,12 +71,13 @@ fn collect_teachers<'a>(
 
 pub fn profile(
     ui: &mut egui::Ui,
-    profile: &Profile,
+    overview: &Overview,
     roster_name: Option<&str>,
     student_index: usize,
     grade_view: View<'_, PortalData>,
     schedule_view: View<'_, PortalData>,
 ) {
+    let profile = &overview.profile;
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
     let name = profile
@@ -192,7 +185,8 @@ pub fn profile(
         Some(PortalData::Timetable(timetable)) => Some(timetable),
         _ => None,
     };
-    let teachers = collect_teachers(profile.class_master.as_deref(), grades, timetable);
+    let reports = grade_view::available_reports(Some(overview), grades);
+    let teachers = collect_teachers(profile.class_master.as_deref(), reports, timetable);
     if loading {
         ui.horizontal(|ui| {
             appearance::spinner(ui);
@@ -316,7 +310,7 @@ mod tests {
     use open_sime_native::{
         StudentData,
         grades::Scale,
-        subject::Subject,
+        portal::client::Gradebook,
         timetable::{CalendarRange, Lesson},
     };
 
@@ -357,7 +351,11 @@ mod tests {
             })],
         )
         .unwrap();
-        let teachers = collect_teachers(Some("Alex Test"), Some(&grades), Some(&timetable));
+        let teachers = collect_teachers(
+            Some("Alex Test"),
+            grades.subjects_by_period(),
+            Some(&timetable),
+        );
         assert_eq!(teachers.len(), 2);
         assert!(teachers[0].class_master);
         assert_eq!(teachers[0].name, "Alex Test");
@@ -367,6 +365,51 @@ mod tests {
         );
         assert_eq!(teachers[1].name, "A. Test");
         assert_eq!(teachers[1].subjects, BTreeSet::from(["Fizică"]));
+    }
+
+    #[test]
+    fn profile_shows_teachers_from_a_verified_dashboard_report() {
+        use open_sime_native::portal::{client::OverviewDocuments, documents::Documents};
+        let overview = Documents
+            .overview(include_str!(
+                "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+            ))
+            .unwrap()
+            .data;
+        let full_report = PortalData::Grades(Gradebook::new(
+            Ok(vec![subject("Matematica", "Profesor din raport")]),
+            Ok(Vec::new()),
+        ));
+        for (use_full_report, expected, superseded) in [
+            (false, "Profesor 2", "Profesor din raport"),
+            (true, "Profesor din raport", "Profesor 2"),
+        ] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let grades = if use_full_report {
+                        View::Ready(&full_report)
+                    } else {
+                        View::Unavailable {
+                            previous: None,
+                            error: LoadError::Network,
+                        }
+                    };
+                    profile(ui, &overview, None, 0, grades, View::Idle);
+                });
+            });
+            let visible = |name| {
+                output.shapes.iter().any(|item| {
+                    matches!(
+                        &item.shape,
+                        egui::Shape::Text(text) if text.galley.job.text == name
+                    )
+                })
+            };
+            assert!(visible(expected));
+            assert!(!visible(superseded));
+        }
     }
 
     #[test]
@@ -387,7 +430,7 @@ mod tests {
         let Some(PortalData::Grades(grades)) = verified(grades.view()) else {
             panic!("expected verified gradebook");
         };
-        let teachers = collect_teachers(Some("Class Master B"), Some(grades), None);
+        let teachers = collect_teachers(Some("Class Master B"), grades.subjects_by_period(), None);
         assert_eq!(
             teachers
                 .iter()

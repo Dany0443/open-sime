@@ -5,7 +5,7 @@ use open_sime_native::{
     attendance::{Absence, Attendance, Coverage, Status},
     grades::Period,
     overview::AttendanceReport,
-    portal::client::Gradebook,
+    subject::Subject,
 };
 
 use crate::{
@@ -21,7 +21,7 @@ pub fn show(
     ui: &mut egui::Ui,
     data: &AttendanceReport,
     period: Period,
-    grades: Option<&Gradebook>,
+    subjects: [Option<&[Subject]>; 3],
     details_loading: bool,
 ) -> Option<Selection> {
     let locale = Locale::current(ui.ctx());
@@ -141,7 +141,7 @@ pub fn show(
             locale.text(Message::AbsBySubject),
             21.0,
         ));
-        selection = subject_groups(ui, records, grades, p);
+        selection = subject_groups(ui, records, subjects, p);
         ui.add_space(12.0);
         ui.label(appearance::display(
             locale.text(Message::AbsChronological),
@@ -163,7 +163,7 @@ pub fn show(
         }
         let pending_selection = ui
             .push_id("unassigned", |ui| {
-                subject_groups(ui, unassigned.records(), grades, p)
+                subject_groups(ui, unassigned.records(), subjects, p)
             })
             .inner;
         selection = selection.or(pending_selection);
@@ -188,7 +188,7 @@ fn confirmed_empty(report: &Attendance<'_>, unassigned: &Attendance<'_>) -> bool
 fn subject_groups(
     ui: &mut egui::Ui,
     records: &[&Absence],
-    grades: Option<&Gradebook>,
+    reports: [Option<&[Subject]>; 3],
     p: Palette,
 ) -> Option<Selection> {
     let locale = Locale::current(ui.ctx());
@@ -254,7 +254,7 @@ fn subject_groups(
                 }
             };
             let mut title = |ui: &mut egui::Ui| {
-                if grades.is_some_and(|book| grade_view::has_subject(book, subject)) {
+                if grade_view::has_subject(reports, subject) {
                     let result = ui.add(
                         egui::Button::new(appearance::display(subject, 16.0).color(p.primary))
                             .frame(false)
@@ -586,7 +586,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        subject_groups(ui, &[&record], None, Palette::current(ctx));
+                        subject_groups(ui, &[&record], [None; 3], Palette::current(ctx));
                         let id =
                             ui.make_persistent_id(("absence-subject", record.subject.as_str()));
                         open = egui::collapsing_header::CollapsingState::load(ctx, id)
@@ -616,6 +616,60 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }]
         ));
+    }
+
+    #[test]
+    fn attendance_opens_subject_details_from_a_verified_dashboard_report() {
+        use open_sime_native::portal::{client::OverviewDocuments, documents::Documents};
+        let mut overview = Documents
+            .overview(include_str!(
+                "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+            ))
+            .unwrap()
+            .data;
+        overview.attendance.rows.as_mut().unwrap()[0].subject = "Matematica".into();
+        let subjects = grade_view::available_reports(Some(&overview), None);
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let frame = |events| {
+            let mut selected = None;
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    selected = egui::CentralPanel::default()
+                        .show(ctx, |ui| {
+                            show(ui, &overview.attendance, Period::First, subjects, false)
+                        })
+                        .inner;
+                },
+            );
+            (output, selected)
+        };
+        let (output, _) = frame(Vec::new());
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Text(text) if text.galley.job.text == "Matematica" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(pos), click(true)]);
+        let (_, selected) = frame(vec![click(false)]);
+        let (label, _) = selected.expect("expected a subject details link");
+        assert_eq!(label, "Matematica");
+        assert!(grade_view::subject_with_dashboard(&overview, None, &label).is_some());
     }
 
     #[test]
@@ -660,7 +714,7 @@ mod tests {
         Locale::En.apply(&ctx);
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                show(ui, &data, Period::First, None, false);
+                show(ui, &data, Period::First, [None; 3], false);
             });
         });
         let text = output

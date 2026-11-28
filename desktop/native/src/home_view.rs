@@ -999,16 +999,8 @@ fn available_reports<'a>(
     overview: Option<&'a Overview>,
     book: Option<&'a Gradebook>,
 ) -> [Option<&'a [Subject]>; 2] {
-    let [first, second] = book.map_or([None; 2], |book| {
-        [book.first.as_deref().ok(), book.second.as_deref().ok()]
-    });
-    let inline = overview.map_or([None; 2], |overview| {
-        [
-            overview.inline_grades[0].as_deref(),
-            overview.inline_grades[1].as_deref(),
-        ]
-    });
-    [first.or(inline[0]), second.or(inline[1])]
+    let [first, second, _] = grade_view::available_reports(overview, book);
+    [first, second]
 }
 
 fn recent_marks<'a>(

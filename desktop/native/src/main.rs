@@ -674,12 +674,13 @@ impl Desktop {
                                 Some(PortalData::Grades(grades)) => Some(grades),
                                 _ => None,
                             };
+                            let subjects = grade_view::available_reports(Some(data), grades);
                             ui.push_id((&student, *period), |ui| {
                                 attendance_view::show(
                                     ui,
                                     &data.attendance,
                                     *period,
-                                    grades,
+                                    subjects,
                                     details_loading,
                                 )
                             })
@@ -699,7 +700,7 @@ impl Desktop {
                                 .and_then(|index| self.agenda.students()[index].name.as_deref());
                             profile_view::profile(
                                 ui,
-                                &data.profile,
+                                data,
                                 name,
                                 index.unwrap_or_default(),
                                 self.agenda.visible_data(&PortalQuery::Grades),
@@ -772,7 +773,7 @@ impl Desktop {
         let Some(book) = fallback
             .as_ref()
             .or(book)
-            .filter(|book| grade_view::has_subject(book, label))
+            .filter(|book| grade_view::has_subject(book.subjects_by_period(), label))
         else {
             self.restore_subject_focus = Some(*trigger);
             self.subject_details = None;
