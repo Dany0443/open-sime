@@ -329,7 +329,14 @@ pub fn dashboard_grades(
         for (report, (_, heading)) in reports.into_iter().zip(PERIODS) {
             if let Some(subjects) = report {
                 ui.label(appearance::display(locale.text(heading), 18.0));
+                let mut counts = BTreeMap::new();
                 for subject in subjects {
+                    *counts.entry(subject.label.as_str()).or_insert(0) += 1;
+                }
+                for subject in subjects {
+                    let Some(count) = counts.remove(subject.label.as_str()) else {
+                        continue;
+                    };
                     egui::Frame::new()
                         .fill(p.low)
                         .corner_radius(20)
@@ -337,11 +344,18 @@ pub fn dashboard_grades(
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(appearance::display(&subject.label, 16.0));
-                            ui.horizontal_wrapped(|ui| {
-                                for mark in &subject.marks {
-                                    regular_badge(ui, mark, p, true);
-                                }
-                            });
+                            if count > 1 {
+                                ui.label(
+                                    RichText::new(locale.text(Message::UnverifiedData))
+                                        .color(p.muted),
+                                );
+                            } else {
+                                ui.horizontal_wrapped(|ui| {
+                                    for mark in &subject.marks {
+                                        regular_badge(ui, mark, p, true);
+                                    }
+                                });
+                            }
                         });
                 }
             }
@@ -998,6 +1012,29 @@ mod tests {
         assert!(!supplement.iter().any(|text| text == "Matematica"));
         let complete = Gradebook::new(Ok(Vec::new()), Ok(Vec::new()));
         assert!(render(&overview, Some(&complete), false).is_empty());
+
+        let disputed = subject("Sintetic II", "Alt profesor", Period::Second);
+        let subjects = overview.inline_grades[1].as_mut().unwrap();
+        subjects.push(disputed);
+        let mut verified = subject("Fizică", "Profesor sintetic", Period::Second);
+        verified.marks[0].label = "7".into();
+        verified.marks[0].value = Grade::Numeric(700);
+        subjects.push(verified);
+        let supplement = render(&overview, Some(&previous), false);
+        assert_eq!(
+            supplement
+                .iter()
+                .filter(|text| text.as_str() == "Sintetic II")
+                .count(),
+            1
+        );
+        assert!(
+            supplement
+                .iter()
+                .any(|text| text == Locale::Ro.text(Message::UnverifiedData))
+        );
+        assert!(!supplement.iter().any(|text| text == "9"));
+        assert!(supplement.iter().any(|text| text == "7"));
 
         overview.inline_grades = [None, None];
         let recent = render(&overview, None, false);
