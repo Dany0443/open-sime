@@ -522,10 +522,10 @@ fn metrics(
                                     p.on_error_container,
                                 )
                             };
-                            chip(ui, label, fill, text);
+                            metric_chip(ui, label, fill, text);
                         }
                         if let Some(value) = sem1 {
-                            chip(
+                            metric_chip(
                                 ui,
                                 locale.format(
                                     Message::Sem1Short,
@@ -536,7 +536,7 @@ fn metrics(
                             );
                         }
                         if let Some(value) = sem2 {
-                            chip(
+                            metric_chip(
                                 ui,
                                 locale.format(
                                     Message::Sem2Short,
@@ -678,6 +678,21 @@ fn metrics(
             paint_metric_row(ui, &row);
         });
     }
+}
+
+fn metric_chip(ui: &mut egui::Ui, label: impl Into<String>, fill: Color32, text: Color32) {
+    let label = label.into();
+    let galley = ui.painter().layout_no_wrap(
+        label.clone(),
+        egui::FontId::new(12.0, egui::FontFamily::Name("display".into())),
+        text,
+    );
+    let (rect, response) =
+        ui.allocate_exact_size(galley.size() + egui::vec2(18.0, 8.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 13, fill);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, text);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
 }
 
 struct MetricCard {
@@ -1194,6 +1209,63 @@ mod tests {
 
     fn date(value: &str) -> LocalDate {
         value.parse().unwrap()
+    }
+
+    #[test]
+    fn semester_average_chips_wrap_as_whole_labels() {
+        let subjects = [Subject {
+            label: "Synthetic mathematics".into(),
+            teacher: None,
+            scale: Scale::Numeric,
+            reported_average: Some(900),
+            marks: Vec::new(),
+        }];
+        for locale in [Locale::Ro, Locale::Ru, Locale::En] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            locale.apply(&ctx);
+            let p = Palette::current(&ctx);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
+                        column(ui, 672.0, |ui| {
+                            metrics(ui, None, [Some(&subjects), Some(&subjects)], None, p)
+                        });
+                    });
+                },
+            );
+            let card = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == p.primary_container => Some(rect.rect),
+                    _ => None,
+                })
+                .unwrap();
+            for key in [Message::Sem1Short, Message::Sem2Short] {
+                let label = locale.format(key, &[("avg", format_average(locale, 900.0))]);
+                let text = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(text.galley.rows.len(), 1);
+                assert!(
+                    card.contains_rect(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                );
+            }
+        }
     }
 
     #[test]
