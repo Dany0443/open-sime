@@ -121,9 +121,60 @@ fn dashboard_parsing_preserves_student_ownership_and_missing_reports() {
     let attendance = first.data.attendance.rows.unwrap();
     assert_eq!(attendance.len(), 2);
     assert_eq!(attendance[0].lesson_number, Some(2));
-    assert_eq!(attendance[0].period, Period::Unknown);
+    assert_eq!(attendance[0].period, Period::First);
     assert_eq!(attendance[1].lesson_number, Some(3));
     assert!(second.data.attendance.rows.is_none());
+}
+
+#[test]
+fn absence_details_do_not_assume_a_semester_from_the_calendar_date() {
+    let raw = fixture!("dashboard_student_a_sanitized.html");
+    // Keep both rows in October, but split the reported totals between terms.
+    let body = raw
+        .replace(
+            "name=\"P1_TOTAL_ABSENCES1\" value=\"2\"",
+            "name=\"P1_TOTAL_ABSENCES1\" value=\"1\"",
+        )
+        .replace(
+            "name=\"P1_TOTAL_ABSENCES2\" value=\"0\"",
+            "name=\"P1_TOTAL_ABSENCES2\" value=\"1\"",
+        );
+    let overview = Documents.overview(&body).unwrap().data;
+    let rows = overview.attendance.rows.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.period == Period::Unknown));
+}
+
+#[test]
+fn absence_details_stay_unassigned_when_reported_categories_disagree() {
+    let raw = fixture!("dashboard_student_a_sanitized.html");
+    let body = raw
+        .replace(
+            "name=\"P1_MOTIVATED\" value=\"1\"",
+            "name=\"P1_MOTIVATED\" value=\"2\"",
+        )
+        .replace(
+            "name=\"P1_UNMOTIVATED\" value=\"1\"",
+            "name=\"P1_UNMOTIVATED\" value=\"0\"",
+        );
+    let overview = Documents.overview(&body).unwrap().data;
+    let rows = overview.attendance.rows.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.period == Period::Unknown));
+}
+
+#[test]
+fn attendance_preserves_rows_with_text_lesson_numbers() {
+    let raw = fixture!("dashboard_student_a_sanitized.html");
+    let body = raw.replace(
+        "&quot;lessonOrderId&quot;:2",
+        "&quot;lessonOrderId&quot;:&quot;2&quot;",
+    );
+    let overview = Documents.overview(&body).unwrap().data;
+    let rows = overview.attendance.rows.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].lesson_number, Some(2));
+    assert_eq!(rows[0].period, Period::First);
 }
 
 #[test]
@@ -182,6 +233,10 @@ fn partial_dashboard_keeps_verified_sections_and_marks_refresh_incomplete() {
 
     let partial = raw
         .replace(
+            "name=\"P1_TOTAL_ABSENCES1\" value=\"2\"",
+            "name=\"P1_TOTAL_ABSENCES1\" value=\"3\"",
+        )
+        .replace(
             "19.10.2026 Educație fizică: FB",
             "unrecognized synthetic row",
         )
@@ -204,6 +259,15 @@ fn partial_dashboard_keeps_verified_sections_and_marks_refresh_incomplete() {
         "Ex. 12 pag. 44"
     );
     assert_eq!(merged.attendance.rows.as_ref().unwrap().len(), 2);
+    assert!(
+        merged
+            .attendance
+            .rows
+            .as_ref()
+            .unwrap()
+            .iter()
+            .all(|row| row.period == Period::Unknown)
+    );
 
     let recovered = Client::merge_verified(overview(raw), Some(PortalData::Overview(merged)));
     assert!(Client::fully_refreshed(&recovered));

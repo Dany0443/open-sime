@@ -513,6 +513,12 @@ impl OverviewDocuments for Documents {
                 unexcused: input(&doc, unexcused).and_then(|x| x.parse().ok()),
             })
         };
+        let mut attendance = AttendanceReport {
+            first: totals("P1_TOTAL_ABSENCES1", "P1_MOTIVATED", "P1_UNMOTIVATED"),
+            second: totals("P1_TOTAL_ABSENCES2", "P1_MOTIVATED2", "P1_UNMOTIVATED2"),
+            rows: input(&doc, "P1_JSON_ABSENCES").and_then(absences),
+        };
+        attendance.assign_unambiguous_period();
         Ok(ParsedOverview {
             raw_student: field("P1_ELEVE_ID").ok_or(INCOMPLETE)?,
             data: Overview {
@@ -536,11 +542,7 @@ impl OverviewDocuments for Documents {
                 ],
                 recent_grades: input(&doc, "P1_LAST_3_EVAL_LIST").and_then(recent),
                 homework: input(&doc, "P1_HOMEWORK").and_then(homework),
-                attendance: AttendanceReport {
-                    first: totals("P1_TOTAL_ABSENCES1", "P1_MOTIVATED", "P1_UNMOTIVATED"),
-                    second: totals("P1_TOTAL_ABSENCES2", "P1_MOTIVATED2", "P1_UNMOTIVATED2"),
-                    rows: input(&doc, "P1_JSON_ABSENCES").and_then(absences),
-                },
+                attendance,
                 has_cached_sections: false,
             },
         })
@@ -617,11 +619,17 @@ fn recent(raw: &str) -> Option<Vec<RecentGrade>> {
 
 fn absences(raw: &str) -> Option<Vec<Absence>> {
     #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum LessonOrder {
+        Number(u32),
+        Text(String),
+    }
+    #[derive(Deserialize)]
     struct Row {
         #[serde(rename = "lessonDate")]
         date: String,
         #[serde(rename = "lessonOrderId")]
-        order: u32,
+        order: LessonOrder,
         discipliny: String,
         #[serde(rename = "absenceName")]
         status: String,
@@ -632,16 +640,20 @@ fn absences(raw: &str) -> Option<Vec<Absence>> {
         .map(|row| {
             let date = portal_date(&row.date)?;
             let subject = label(&row.discipliny)?;
+            let order = match row.order {
+                LessonOrder::Number(order) => order,
+                LessonOrder::Text(order) => order.trim().parse().ok()?,
+            };
             let status = match row.status.as_str() {
                 "motivat" => Status::Excused,
                 "nemotivat" => Status::Unexcused,
                 _ => Status::Unknown,
             };
             Some(Absence {
-                id: format!("{date}:{}:{subject}", row.order),
+                id: format!("{date}:{order}:{subject}"),
                 subject,
                 date,
-                lesson_number: (row.order != 0).then_some(row.order),
+                lesson_number: (order != 0).then_some(order),
                 period: Period::Unknown,
                 status,
             })
