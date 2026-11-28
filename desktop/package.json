@@ -1,10 +1,12 @@
 {
   "name": "open-sime-desktop",
   "version": "1.2.0",
-  "description": "Open SIME Tauri 2 desktop client for agenda.sime.md",
+  "description": "Open SIME desktop development and packaging tools",
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "cargo run --locked --manifest-path native/Cargo.toml --",
+    "build": "cargo build --locked --release --manifest-path native/Cargo.toml",
     "sidecar:build": "node scripts/build-sidecar.mjs",
     "icons:sync": "node scripts/sync-brand-icons.mjs",
     "tauri": "tauri",

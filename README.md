@@ -36,6 +36,8 @@ cargo run --locked --manifest-path desktop/native/Cargo.toml
 cargo test --locked --manifest-path desktop/native/Cargo.toml
 ```
 
+From `desktop/`, `npm run dev` runs the same native app and `npm run build` builds an optimized native executable. Both commands use Cargo directly and work without installing npm dependencies.
+
 The Linux client supports Wayland and X11. The desktop CI configuration builds the Rust client on Linux, Windows, and both macOS architectures. The native packaging scripts live in [desktop/native](desktop/native). The [Tauri build instructions](docs/desktop-builds.md) apply to the existing published desktop client.
 
 Native executables also accept `--smoke-test` to open, render, and close the sign-in window without loading saved sessions or preferences. Linux CI runs this check from the packaged AppImage.
@@ -52,6 +54,14 @@ pwsh -File desktop/native/package-windows.ps1 desktop/native/target/release/open
 ```
 
 Extract the archive and open `Open SIME Native.exe`.
+
+On macOS, run the following from the repository root to build and package an app for the Mac you are using.
+
+```sh
+cargo build --locked --release --manifest-path desktop/native/Cargo.toml
+desktop/native/package-macos.sh desktop/native/target/release/open-sime-native "Open SIME Native.app"
+"./Open SIME Native.app/Contents/MacOS/open-sime-native" --smoke-test
+```
 
 For a Linux AppImage intended to run across distributions, build the release binary on the oldest distribution you plan to support. The AppImage packager uses that binary as-is, including its glibc requirements. For example, a native build made on Debian 12 can be packaged with `desktop/native/package-appimage.sh` and tested there before distributing it to users on newer systems.
 
