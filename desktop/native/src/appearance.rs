@@ -278,6 +278,125 @@ pub fn scallop(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: 
     painter.add(egui::Shape::mesh(mesh));
 }
 
+/// Returns the newly activated segment, including an explicit re-selection.
+pub fn segmented_pair(
+    ui: &mut egui::Ui,
+    width: f32,
+    second_selected: bool,
+    labels: [&str; 2],
+) -> Option<bool> {
+    let (track, group) = ui.allocate_exact_size(egui::vec2(width, 56.0), egui::Sense::hover());
+    let inner = track.shrink(4.0);
+    let size = egui::vec2(inner.width() / 2.0, inner.height());
+    let buttons = [0, 1].map(|index| {
+        let min = inner.min + egui::vec2(size.x * index as f32, 0.0);
+        ui.interact(
+            egui::Rect::from_min_size(min, size),
+            group.id.with(index),
+            egui::Sense::click(),
+        )
+    });
+    let keyboard = if ui.is_enabled()
+        && ui.memory(|memory| {
+            memory.allows_interaction(ui.layer_id())
+                && buttons
+                    .iter()
+                    .any(|button| memory.focused() == Some(button.id))
+        }) {
+        ui.input_mut(|input| {
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                Some(0)
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                Some(1)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    if keyboard.is_some() {
+        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+    }
+    let activated = keyboard.or_else(|| buttons.iter().position(egui::Response::clicked));
+    if let Some(index) = activated {
+        buttons[index].request_focus();
+        ui.ctx().request_repaint();
+    }
+    let selected = activated.unwrap_or(usize::from(second_selected));
+    let p = Palette::current(ui.ctx());
+    let options = options(ui.ctx());
+    let slide = motion::selection(
+        ui.ctx(),
+        group.id.with("indicator"),
+        selected == 1,
+        motion::SPATIAL,
+        options.reduce_motion,
+    )
+    .clamp(0.0, 1.0);
+    let painter = ui.painter();
+    painter.rect(
+        track,
+        28,
+        p.high,
+        p.control_border(),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect(
+        egui::Rect::from_min_size(inner.min + egui::vec2(size.x * slide, 0.0), size),
+        24,
+        p.primary_container,
+        if options.high_contrast {
+            Stroke::new(2.0_f32, p.primary)
+        } else {
+            Stroke::NONE
+        },
+        egui::StrokeKind::Inside,
+    );
+
+    for (index, (button, title)) in buttons.iter().zip(labels).enumerate() {
+        let active = index == selected;
+        button.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::RadioButton,
+                button.enabled(),
+                active,
+                title,
+            )
+        });
+        let radius = motion::press_radius(ui.ctx(), button, 24.0, 12.0, options.reduce_motion);
+        if button.hovered() || button.is_pointer_button_down_on() {
+            let strength = if button.is_pointer_button_down_on() {
+                0.12
+            } else {
+                0.08
+            };
+            painter.rect_filled(button.rect, radius, p.text.gamma_multiply(strength));
+        }
+        if button.has_focus() {
+            painter.rect_stroke(
+                button.rect,
+                radius,
+                Stroke::new(2.0_f32, p.primary),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let font = if active {
+            egui::FontId::new(14.0, egui::FontFamily::Name("display".into()))
+        } else {
+            egui::FontId::proportional(14.0)
+        };
+        painter.text(
+            button.rect.center(),
+            egui::Align2::CENTER_CENTER,
+            title,
+            font,
+            p.text,
+        );
+    }
+    activated.map(|index| index == 1)
+}
+
 pub fn pill(title: impl Into<egui::WidgetText>, fill: Color32, radius: u8) -> Pill {
     Pill {
         button: egui::Button::new(title)
@@ -456,6 +575,55 @@ pub fn loading_surface(ui: &mut egui::Ui, height: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn segmented_selection_slides_or_snaps_with_reduced_motion() {
+        for reduce_motion in [false, true] {
+            let ctx = egui::Context::default();
+            apply(&ctx);
+            configure(
+                &ctx,
+                AppearanceOptions {
+                    reduce_motion,
+                    ..Default::default()
+                },
+            );
+            let fill = Palette::current(&ctx).primary_container;
+            let frame = |time, selected| {
+                let output = ctx.run(
+                    egui::RawInput {
+                        time: Some(time),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            segmented_pair(ui, 288.0, selected, ["First", "Second"]);
+                        });
+                    },
+                );
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|item| match &item.shape {
+                        egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect.left()),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let left = frame(0.0, false);
+            let start = frame(0.016, true);
+            let middle = frame(0.08, true);
+            let right = frame(0.8, true);
+            assert!(right > left);
+            if reduce_motion {
+                assert_eq!(start, right);
+                assert_eq!(middle, right);
+            } else {
+                assert_eq!(start, left);
+                assert!(left < middle && middle < right);
+            }
+        }
+    }
 
     #[test]
     fn pill_morphs_while_pressed_without_changing_its_hit_area() {

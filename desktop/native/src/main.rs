@@ -109,7 +109,7 @@ struct Desktop {
     section_entered: Option<(Section, motion::Spring)>,
     scroll_to_top: bool,
     day: LocalDate,
-    period: Option<Period>,
+    attendance_period: Option<Period>,
     error: Option<Message>,
 }
 
@@ -135,7 +135,7 @@ impl Desktop {
             section_entered: None,
             scroll_to_top: false,
             day: today(),
-            period: None,
+            attendance_period: None,
             error: None,
         }
     }
@@ -277,7 +277,17 @@ impl Desktop {
                 .color(p.muted),
         );
         ui.add_space(20.0);
-        login_role_selector(ui, &mut self.parent, locale, p);
+        if let Some(parent) = appearance::segmented_pair(
+            ui,
+            ui.available_width(),
+            self.parent,
+            [
+                locale.text(Message::RoleStudent),
+                locale.text(Message::RoleParent),
+            ],
+        ) {
+            self.parent = parent;
+        }
         ui.add_space(10.0);
         let busy = self.agenda.account_state() == AccountState::SigningIn;
         let wait = self.agenda.retry_after();
@@ -481,7 +491,7 @@ impl Desktop {
         }
         if matches!(action, Some(topbar::AccountAction::Logout)) && self.forget_session() {
             self.student_labels.clear();
-            self.period = None;
+            self.attendance_period = None;
             self.agenda.logout();
             self.username.clear();
             self.remember_session = false;
@@ -505,7 +515,7 @@ impl Desktop {
             student = next;
         }
         if self.agenda.selected_student() != Some(student.as_str()) {
-            self.period = None;
+            self.attendance_period = None;
             self.section_entered = None;
             ui.ctx().request_repaint();
         }
@@ -682,59 +692,21 @@ impl Desktop {
                 match data {
                     Some(PortalData::Overview(data)) => match self.section {
                         Section::Attendance => {
-                            let period = self.period.get_or_insert_with(|| {
-                                if data.current_period == Period::Second {
-                                    Period::Second
-                                } else {
-                                    Period::First
-                                }
-                            });
-                            ui.horizontal_wrapped(|ui| {
-                                let p = Palette::current(ui.ctx());
-                                for (value, label) in [
-                                    (Period::First, Message::Semester1),
-                                    (Period::Second, Message::Semester2),
-                                ] {
-                                    let selected = value == *period;
-                                    let (fill, color) = if selected {
-                                        (p.primary, p.on_primary)
-                                    } else {
-                                        (p.high, p.muted)
-                                    };
-                                    let label = locale.text(label);
-                                    let response = ui.add(
-                                        appearance::pill(
-                                            appearance::display(label, 14.0).color(color),
-                                            fill,
-                                            24,
-                                        )
-                                        .stroke(p.control_border())
-                                        .selected(selected)
-                                        .min_size(egui::vec2(104.0, 48.0)),
-                                    );
-                                    response.widget_info(|| {
-                                        egui::WidgetInfo::selected(
-                                            egui::WidgetType::Button,
-                                            true,
-                                            selected,
-                                            label,
-                                        )
-                                    });
-                                    if response.clicked() {
-                                        *period = value;
-                                    }
-                                }
-                            });
+                            let period = attendance_view::semester_picker(
+                                ui,
+                                data.current_period,
+                                &mut self.attendance_period,
+                            );
                             let grades = match verified(self.agenda.data(&PortalQuery::Grades)) {
                                 Some(PortalData::Grades(grades)) => Some(grades),
                                 _ => None,
                             };
                             let subjects = grade_view::available_reports(Some(data), grades);
-                            ui.push_id((&student, *period), |ui| {
+                            ui.push_id((&student, period), |ui| {
                                 attendance_view::show(
                                     ui,
                                     &data.attendance,
-                                    *period,
+                                    period,
                                     subjects,
                                     details_loading,
                                 )
@@ -963,111 +935,6 @@ fn cubic_bezier(progress: f32, [x1, y1]: [f32; 2], [x2, y2]: [f32; 2]) -> f32 {
     3.0 * (y1 * s * s * t + y2 * s * t * t) + t * t * t
 }
 
-fn login_role_selector(ui: &mut egui::Ui, parent: &mut bool, locale: Locale, p: Palette) {
-    let (track, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::hover());
-    let role_id = |role| response.id.with(role);
-    if ui.memory(|memory| {
-        memory.allows_interaction(ui.layer_id())
-            && matches!(memory.focused(), Some(id) if id == role_id(false) || id == role_id(true))
-    }) {
-        let target = ui.input_mut(|input| {
-            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
-                Some(false)
-            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
-                Some(true)
-            } else {
-                None
-            }
-        });
-        if let Some(target) = target {
-            *parent = target;
-            ui.memory_mut(|memory| {
-                memory.move_focus(egui::FocusDirection::None);
-                memory.request_focus(role_id(target));
-            });
-        }
-    }
-    let options = appearance::options(ui.ctx());
-    let inner = track.shrink(4.0);
-    let size = egui::vec2(inner.width() / 2.0, inner.height());
-    let slide = motion::selection(
-        ui.ctx(),
-        response.id.with("role-indicator"),
-        *parent,
-        motion::SPATIAL,
-        options.reduce_motion,
-    )
-    .clamp(0.0, 1.0);
-    let painter = ui.painter();
-    painter.rect(
-        track,
-        28,
-        p.high,
-        p.control_border(),
-        egui::StrokeKind::Inside,
-    );
-    painter.rect(
-        egui::Rect::from_min_size(inner.min + egui::vec2(size.x * slide, 0.0), size),
-        24,
-        p.primary_container,
-        if options.high_contrast {
-            egui::Stroke::new(2.0_f32, p.primary)
-        } else {
-            egui::Stroke::NONE
-        },
-        egui::StrokeKind::Inside,
-    );
-    let current = *parent;
-    for (index, label) in [Message::RoleStudent, Message::RoleParent]
-        .into_iter()
-        .enumerate()
-    {
-        let role = index == 1;
-        let title = locale.text(label);
-        let rect =
-            egui::Rect::from_min_size(inner.min + egui::vec2(size.x * index as f32, 0.0), size);
-        let option = ui.interact(rect, role_id(role), egui::Sense::click());
-        option.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, role == current, title)
-        });
-        let radius = motion::press_radius(ui.ctx(), &option, 24.0, 12.0, options.reduce_motion);
-        if option.hovered() || option.is_pointer_button_down_on() {
-            let strength = if option.is_pointer_button_down_on() {
-                0.12
-            } else {
-                0.08
-            };
-            painter.rect_filled(rect, radius, p.text.gamma_multiply(strength));
-        }
-        if option.has_focus() {
-            painter.rect_stroke(
-                rect,
-                radius,
-                egui::Stroke::new(2.0_f32, p.primary),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let font = if role == current {
-            egui::FontId::new(14.0, egui::FontFamily::Name("display".into()))
-        } else {
-            egui::FontId::proportional(14.0)
-        };
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            title,
-            font,
-            p.text,
-        );
-        if option.clicked() {
-            option.request_focus();
-            *parent = role;
-            ui.ctx().request_repaint();
-        }
-    }
-}
-
 fn login_field(
     ui: &mut egui::Ui,
     label: &str,
@@ -1235,7 +1102,7 @@ impl eframe::App for Desktop {
             self.restoring_session = false;
         } else {
             self.student_labels.clear();
-            self.period = None;
+            self.attendance_period = None;
             self.scroll_to_top = false;
             if self.section_entered.take().is_some() {
                 self.day = today();

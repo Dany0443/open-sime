@@ -17,6 +17,33 @@ use crate::{
 
 type Selection = (String, egui::Id);
 
+pub fn semester_picker(
+    ui: &mut egui::Ui,
+    current_period: Period,
+    chosen: &mut Option<Period>,
+) -> Period {
+    let locale = Locale::current(ui.ctx());
+    let second_selected = chosen.unwrap_or(current_period) == Period::Second;
+    let activated = appearance::segmented_pair(
+        ui,
+        ui.available_width().min(288.0),
+        second_selected,
+        [
+            locale.text(Message::Semester1),
+            locale.text(Message::Semester2),
+        ],
+    );
+    let period = if activated.unwrap_or(second_selected) {
+        Period::Second
+    } else {
+        Period::First
+    };
+    if activated.is_some() {
+        *chosen = Some(period);
+    }
+    period
+}
+
 pub fn show(
     ui: &mut egui::Ui,
     data: &AttendanceReport,
@@ -507,6 +534,125 @@ fn panel<R>(
 mod tests {
     use super::*;
     use open_sime_native::attendance::ReportedTotals;
+
+    #[test]
+    fn semester_tracks_current_report_until_an_explicit_selection() {
+        use egui::accesskit::{Action, ActionRequest, Role, Toggled};
+
+        let totals = ReportedTotals {
+            total: 1,
+            excused: Some(1),
+            unexcused: Some(0),
+        };
+        let lesson = |subject: &str, period, date: &str| Absence {
+            id: subject.to_owned(),
+            subject: subject.to_owned(),
+            date: date.parse().unwrap(),
+            lesson_number: Some(1),
+            lesson_time: None,
+            period,
+            status: Status::Excused,
+        };
+        let report = AttendanceReport {
+            first: Some(totals),
+            second: Some(totals),
+            rows: Some(vec![
+                lesson("Synthetic Biology", Period::First, "2026-10-01"),
+                lesson("Synthetic Chemistry", Period::Second, "2027-03-01"),
+            ]),
+        };
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let mut chosen = None;
+        let mut frame = |current, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(380.0, 720.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let period = semester_picker(ui, current, &mut chosen);
+                        show(ui, &report, period, [None; 3], false);
+                    });
+                },
+            )
+        };
+        let assert_subject = |output: &egui::FullOutput, visible, hidden| {
+            let contains_subject = |subject| {
+                output.shapes.iter().any(|item| {
+                    matches!(
+                        &item.shape, egui::Shape::Text(text) if text.galley.job.text == subject
+                    )
+                })
+            };
+            assert!(contains_subject(visible), "expected to render {visible}");
+            assert!(!contains_subject(hidden), "expected to hide {hidden}");
+        };
+        let radio = |output: &egui::FullOutput, message| {
+            let (id, node) = output
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .unwrap()
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == Role::RadioButton
+                        && node.label() == Some(Locale::Ro.text(message))
+                })
+                .unwrap();
+            (*id, node.toggled())
+        };
+
+        let first = "Synthetic Biology";
+        let second = "Synthetic Chemistry";
+        assert_subject(&frame(Period::Unknown, vec![]), first, second);
+        let portal_update = frame(Period::Second, vec![]);
+        assert_subject(&portal_update, second, first);
+        let (first_radio, first_selected) = radio(&portal_update, Message::Semester1);
+        assert_eq!(first_selected, Some(Toggled::False));
+        let (second_radio, second_selected) = radio(&portal_update, Message::Semester2);
+        assert_eq!(second_selected, Some(Toggled::True));
+
+        let selection = frame(
+            Period::Second,
+            vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Click,
+                target: first_radio,
+                data: None,
+            })],
+        );
+        assert_subject(&selection, first, second);
+        assert_eq!(radio(&selection, Message::Semester1).1, Some(Toggled::True));
+        assert_eq!(
+            radio(&selection, Message::Semester2).1,
+            Some(Toggled::False)
+        );
+        assert_subject(&frame(Period::Second, vec![]), first, second);
+
+        let arrow = frame(
+            Period::Second,
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowRight,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert_subject(&arrow, second, first);
+        assert_eq!(
+            arrow.platform_output.accesskit_update.unwrap().focus,
+            second_radio
+        );
+        assert_subject(&frame(Period::First, vec![]), second, first);
+    }
 
     #[test]
     fn chronological_badges_fit_the_row_at_wide_and_compact_widths() {
