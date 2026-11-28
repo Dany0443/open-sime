@@ -1027,8 +1027,17 @@ pub fn details(
                         RichText::new(locale.text(Message::SubjectEstimateNote)).color(p.muted),
                     );
                 });
-                for (period, title) in PERIODS {
+                for ((period, title), report) in PERIODS.into_iter().zip(reports) {
                     section(ui, title, |ui| {
+                        if period != Period::Unknown
+                            && let Some(average) = report.and_then(|report| report.reported_average)
+                        {
+                            let value =
+                                locale.decimal(format!("{}.{:02}", average / 100, average % 100));
+                            ui.label(
+                                locale.format(Message::SubjectReportedAverage, &[("value", value)]),
+                            );
+                        }
                         let mut marks = details.marks(period).peekable();
                         if marks.peek().is_none() {
                             ui.label(locale.text(missing_marks(book, period, row, false)));
@@ -1168,6 +1177,9 @@ fn subject_schedule(
             ));
             if let Some(room) = &lesson.room {
                 ui.label(locale.format(Message::RoomPrefix, &[("room", room.clone())]));
+            }
+            if let Some(teacher) = &lesson.teacher {
+                ui.add(egui::Label::new(RichText::new(teacher).color(p.muted)).wrap());
             }
         }
     });
@@ -1708,6 +1720,104 @@ mod tests {
                 .iter()
                 .any(|label| label == title)
         );
+    }
+
+    #[test]
+    fn subject_details_show_portal_averages_and_matching_lesson_metadata() {
+        use open_sime_native::{
+            portal::{
+                client::{CalendarDocuments, GradeDocuments},
+                documents::Documents,
+            },
+            timetable::CalendarRange,
+        };
+
+        let report = include_str!(
+            "../../../android/app/src/test/resources/fixtures/portal/report_sem1_marks_theses_qualifiers.html"
+        );
+        let mut book = Gradebook::new(
+            Documents.report_rows(report, Period::First),
+            Documents.report_rows(&report.replace("9,00", "8,25"), Period::Second),
+        );
+        let mut unknown = subject("Fizica", "Test", Period::Unknown);
+        unknown.reported_average = Some(650);
+        book.unassigned.push(unknown);
+        let calendar = Documents
+            .calendar_rows(include_str!(
+                "../../../android/app/src/test/resources/fixtures/portal/calendar_events_week_sanitized.json"
+            ))
+            .unwrap();
+        let week = CalendarRange::school_week("2026-10-24".parse().unwrap()).unwrap();
+        let timetable = Timetable::verify(week, calendar).unwrap();
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        appearance::configure(
+            &ctx,
+            appearance::AppearanceOptions {
+                reduce_motion: true,
+                ..Default::default()
+            },
+        );
+        Locale::En.apply(&ctx);
+        let mut motion = SheetMotion::default();
+        let mut render = |time| {
+            ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 1800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    assert!(!details(
+                        ctx,
+                        "synthetic",
+                        "Fizica",
+                        &book,
+                        DetailSources {
+                            timetable: Some(&timetable),
+                            ..Default::default()
+                        },
+                        &mut motion
+                    ));
+                },
+            )
+        };
+        let _ = render(0.0);
+        let output = render(0.1);
+        let text: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let position = |label| {
+            text.iter()
+                .position(|text| *text == label)
+                .unwrap_or_else(|| panic!("missing {label:?} in {text:?}"))
+        };
+        let order = [
+            Locale::En.text(Message::SubjectProvisional),
+            Locale::En.text(Message::Semester1),
+            "Portal-reported average · 9.00",
+            Locale::En.text(Message::Semester2),
+            "Portal-reported average · 8.25",
+            Locale::En.text(Message::SubjectUnknownPeriod),
+        ];
+        assert!(
+            order
+                .windows(2)
+                .all(|pair| position(pair[0]) < position(pair[1]))
+        );
+        assert!(!text.contains(&"Portal-reported average · 6.50"));
+        assert!(text.contains(&"Profesor 2"), "{text:?}");
+        assert!(text.contains(&"Room 101"));
+        assert!(!text.contains(&"Profesor 3"));
     }
 
     #[test]

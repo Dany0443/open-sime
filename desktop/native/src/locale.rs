@@ -398,6 +398,7 @@ strings! {
     SubjectEligible => ["{count} note numerice eligibile în semestrul curent", "{count} подходящих числовых оценок за текущий семестр", "{count} eligible numeric grades in the current semester"],
     SubjectEstimateNote => ["Estimare din notele cunoscute ale semestrului curent, fără teze. Nu este o medie oficială.", "Расчёт по известным оценкам текущего семестра без экзаменов. Это не официальный средний балл.", "Estimate from known current-semester grades, excluding theses. This is not an official average."],
     SubjectProvisional => ["Media provizorie", "Предварительный средний балл", "Provisional average"],
+    SubjectReportedAverage => ["Media din portal · {value}", "Средний балл по данным портала · {value}", "Portal-reported average · {value}"],
     SubjectUnavailable => ["Date indisponibile sau neconfirmate.", "Данные недоступны или не подтверждены.", "Data unavailable or unconfirmed."],
     SubjectCached => ["Date de la ultima sincronizare disponibilă.", "Данные последней доступной синхронизации.", "Data from the last available synchronization."],
     SubjectHomeworkEmpty => ["Nu sunt teme pentru această disciplină în lista disponibilă.", "В доступном списке нет заданий по этому предмету.", "The available list contains no assignments for this subject."],
