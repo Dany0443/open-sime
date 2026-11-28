@@ -40,9 +40,11 @@ From `desktop/`, `npm run dev` runs the same native app and `npm run build` buil
 
 The Linux client supports Wayland and X11. The desktop CI configuration builds the Rust client on Linux, Windows, and both macOS architectures. The native packaging scripts live in [desktop/native](desktop/native). The [Tauri build instructions](docs/desktop-builds.md) apply to the existing published desktop client.
 
-Native executables also accept `--smoke-test` to open, render, and close the sign-in window without loading saved sessions or preferences. Linux CI runs this check from the packaged AppImage.
+Native executables also accept `--smoke-test` to open, render, and close the sign-in window without loading saved sessions or preferences. Desktop Preview and Desktop Release run this check from the packaged Linux AppImage.
 
-For desktop testing, download the `open-sime-native-*` artifact for your runner from the CI run’s **Artifacts** section. Inside the download, Linux provides a tarball with an executable AppImage, Windows provides a portable ZIP, and macOS provides a DMG with an ad-hoc-signed preview app. Choose `macos-15` for Apple Silicon or `macos-15-intel` for Intel.
+For desktop testing, run **Actions → Desktop Preview → Run workflow** and leave **Build downloadable Desktop packages** enabled. Download the package for your system under **Artifacts**. Linux provides an AppImage, Windows a portable ZIP, and macOS separate DMGs for Apple Silicon and Intel. On Linux, run `chmod +x Open-SIME-Desktop-linux-x64.AppImage` after extracting the artifact.
+
+Desktop and Android ship independently from the same repository. Find each app by name in [GitHub Releases](https://github.com/Dany0443/open-sime/releases), or see the [release guide](docs/releasing.md) for preview builds, versioning, and draft publication.
 
 On Linux, the native client uses the system's graphics and keyboard libraries. A minimal Debian or Ubuntu X11 setup with Mesa needs these runtime packages:
 

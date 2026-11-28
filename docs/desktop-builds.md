@@ -1,6 +1,6 @@
 # Open SIME Desktop Builds & Distribution Guide
 
-This document explains how **Open SIME** packages its Node.js backend as a self-contained **Tauri 2** sidecar for production desktop builds, maintains version consistency, and automates cross-platform building, code signing, signature verification, and releases via GitHub Actions.
+This is a historical reference for the **Tauri 2** desktop client and its bundled Node.js sidecar. The current Desktop release workflow builds the Rust client. See the [release guide](releasing.md) for the current GitHub Actions workflows and the [README](../README.md#run-the-native-desktop-client) for local Rust builds.
 
 ---
 
