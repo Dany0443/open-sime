@@ -87,6 +87,46 @@ impl Spring {
     }
 }
 
+#[derive(Default)]
+pub struct ModalMotion {
+    springs: Option<[Spring; 2]>,
+    closing: bool,
+}
+
+pub struct ModalFrame {
+    pub position: f32,
+    pub opacity: f32,
+    pub moving: bool,
+}
+
+impl ModalMotion {
+    pub fn opening(&self) -> bool {
+        self.springs.is_none()
+    }
+
+    pub fn closing(&self) -> bool {
+        self.closing
+    }
+
+    pub fn close(&mut self, now: f64) {
+        self.closing = true;
+        self.sample(now, false);
+    }
+
+    pub fn sample(&mut self, now: f64, reduced: bool) -> ModalFrame {
+        let [position, opacity] = self
+            .springs
+            .get_or_insert_with(|| [Spring::new(now, false); 2]);
+        ModalFrame {
+            position: position.sample(now, !self.closing, SPATIAL, reduced),
+            opacity: opacity
+                .sample(now, !self.closing, EFFECTS, reduced)
+                .clamp(0.0, 1.0),
+            moving: position.moving() || opacity.moving(),
+        }
+    }
+}
+
 pub fn selection(
     ctx: &egui::Context,
     id: egui::Id,

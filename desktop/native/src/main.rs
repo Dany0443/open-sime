@@ -87,7 +87,7 @@ struct OpenSubject {
     student: String,
     label: String,
     trigger: egui::Id,
-    motion: grade_view::SheetMotion,
+    motion: motion::ModalMotion,
 }
 
 struct Desktop {

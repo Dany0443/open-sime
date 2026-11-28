@@ -15,7 +15,7 @@ use open_sime_native::{
 
 use crate::{
     appearance::{self, Palette},
-    motion,
+    motion::ModalMotion,
 };
 
 struct SubjectRow<'a> {
@@ -824,51 +824,15 @@ pub struct DetailSources<'a> {
     pub dashboard_grades: bool,
 }
 
-#[derive(Default)]
-pub struct SheetMotion {
-    springs: Option<[motion::Spring; 2]>,
-    closing: bool,
-}
-
-struct SheetFrame {
-    position: f32,
-    opacity: f32,
-    moving: bool,
-}
-
-impl SheetMotion {
-    pub fn closing(&self) -> bool {
-        self.closing
-    }
-
-    fn close(&mut self, now: f64) {
-        self.closing = true;
-        self.sample(now, false);
-    }
-
-    fn sample(&mut self, now: f64, reduced: bool) -> SheetFrame {
-        let [position, opacity] = self
-            .springs
-            .get_or_insert_with(|| [motion::Spring::new(now, false); 2]);
-        SheetFrame {
-            position: position.sample(now, !self.closing, motion::SPATIAL, reduced),
-            opacity: opacity
-                .sample(now, !self.closing, motion::EFFECTS, reduced)
-                .clamp(0.0, 1.0),
-            moving: position.moving() || opacity.moving(),
-        }
-    }
-}
-
 pub fn details(
     ctx: &egui::Context,
     student: &str,
     label: &str,
     book: &Gradebook,
     data: DetailSources<'_>,
-    motion: &mut SheetMotion,
+    motion: &mut ModalMotion,
 ) -> bool {
-    let opening = motion.springs.is_none();
+    let opening = motion.opening();
     let now = ctx.input(|input| input.time);
     let reduced = appearance::options(ctx).reduce_motion;
     let frame = motion.sample(now, reduced);
@@ -1444,7 +1408,7 @@ mod tests {
 
     #[test]
     fn subject_sheet_motion_preserves_position_and_opacity_on_interrupted_open() {
-        let mut motion = SheetMotion::default();
+        let mut motion = ModalMotion::default();
         assert_eq!(motion.sample(0.0, false).opacity, 0.0);
         let mid_open = motion.sample(0.08, false);
         assert!((0.0..1.0).contains(&mid_open.position));
@@ -1460,7 +1424,7 @@ mod tests {
         assert_eq!(settled.opacity, 0.0);
         assert!(!settled.moving);
 
-        let mut reduced = SheetMotion::default();
+        let mut reduced = ModalMotion::default();
         let snapped_open = reduced.sample(0.0, true);
         assert_eq!(snapped_open.position, 1.0);
         assert_eq!(snapped_open.opacity, 1.0);
@@ -1493,7 +1457,7 @@ mod tests {
         );
         let width = 304.0;
         let height = 440.0;
-        let mut motion = SheetMotion::default();
+        let mut motion = ModalMotion::default();
         let mut close_found = false;
         for time in [0.0, 0.1] {
             let output = ctx.run(
@@ -1548,7 +1512,7 @@ mod tests {
             )]),
             Ok(Vec::new()),
         );
-        let mut motion = SheetMotion::default();
+        let mut motion = ModalMotion::default();
         for (time, escape, closed) in [
             (0.0, false, false),
             (0.25, false, false),
@@ -1760,7 +1724,7 @@ mod tests {
             },
         );
         Locale::En.apply(&ctx);
-        let mut motion = SheetMotion::default();
+        let mut motion = ModalMotion::default();
         let mut render = |time| {
             ctx.run(
                 egui::RawInput {
@@ -2049,7 +2013,7 @@ mod tests {
             "Matematică",
             &book,
             DetailSources::default(),
-            &mut SheetMotion::default(),
+            &mut ModalMotion::default(),
         ));
     }
 }

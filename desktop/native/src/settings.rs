@@ -12,7 +12,10 @@ use crate::locale::{Locale, Message};
 use eframe::egui::{self, RichText};
 use serde::{Deserialize, Serialize};
 
-use crate::appearance::{self, AppearanceOptions, Palette};
+use crate::{
+    appearance::{self, AppearanceOptions, Palette},
+    motion::{self, ModalMotion},
+};
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,7 +56,7 @@ pub struct Settings {
     save_failed: bool,
     trigger: Option<egui::Id>,
     restore_focus: Option<egui::Id>,
-    opening: bool,
+    motion: ModalMotion,
 }
 
 impl Settings {
@@ -73,7 +76,7 @@ impl Settings {
             save_failed: false,
             trigger: None,
             restore_focus: None,
-            opening: false,
+            motion: ModalMotion::default(),
         };
         settings.apply(ctx);
         settings
@@ -81,7 +84,7 @@ impl Settings {
 
     pub fn open(&mut self, trigger: egui::Id) {
         self.trigger = Some(trigger);
-        self.opening = true;
+        self.motion = ModalMotion::default();
     }
 
     pub fn section(&self) -> Section {
@@ -135,6 +138,11 @@ impl Settings {
             .is_none_or(|file| write_preferences(file, &self.preferences).is_err());
     }
 
+    fn finish_close(&mut self, ctx: &egui::Context) {
+        self.restore_focus = self.trigger.take();
+        ctx.request_repaint();
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, last_complete_sync: Option<Instant>) {
         let locale = Locale::current(ctx);
         if let Some(trigger) = self.restore_focus {
@@ -146,11 +154,21 @@ impl Settings {
                 ctx.request_repaint();
             }
         }
-        let Some(trigger) = self.trigger else {
+        if self.trigger.is_none() {
             return;
-        };
+        }
         let mut draft = self.preferences;
-        let opening = std::mem::take(&mut self.opening);
+        let opening = self.motion.opening();
+        let closing = self.motion.closing();
+        let now = ctx.input(|input| input.time);
+        let frame = self.motion.sample(now, draft.reduce_motion);
+        if closing && frame.opacity < 0.002 {
+            self.finish_close(ctx);
+            return;
+        }
+        if frame.moving {
+            ctx.request_repaint();
+        }
         let p = Palette::current(ctx);
         let max = ctx.content_rect().size();
         let id = egui::Id::new("settings");
@@ -159,12 +177,17 @@ impl Settings {
         let modal = egui::Modal::new(id)
             .area(
                 egui::Modal::default_area(id)
-                    .default_size(egui::vec2(width + 40.0, content_height + 80.0)),
+                    .default_size(egui::vec2(width + 40.0, content_height + 80.0))
+                    .anchor(
+                        egui::Align2::CENTER_CENTER,
+                        egui::vec2(0.0, 10.0 * (1.0 - frame.position).clamp(0.0, 1.0)),
+                    )
+                    .fade_in(false),
             )
-            .backdrop_color(egui::Color32::from_black_alpha(115))
+            .backdrop_color(egui::Color32::from_black_alpha(115).gamma_multiply(frame.opacity))
             .frame(
                 egui::Frame::new()
-                    .fill(p.high)
+                    .fill(p.high.gamma_multiply(frame.opacity))
                     .corner_radius(32)
                     .stroke(egui::Stroke::new(
                         if draft.high_contrast {
@@ -172,11 +195,16 @@ impl Settings {
                         } else {
                             1.0_f32
                         },
-                        p.divider,
+                        p.divider.gamma_multiply(frame.opacity),
                     ))
                     .inner_margin(egui::Margin::symmetric(20, 16)),
             )
             .show(ctx, |ui| {
+                let opacity = ui.opacity() * frame.opacity;
+                if closing {
+                    ui.disable();
+                }
+                ui.set_opacity(opacity);
                 ui.set_width(width);
                 ui.set_max_height(content_height + 64.0);
                 let close = ui
@@ -200,10 +228,11 @@ impl Settings {
                                 let response = ui
                                     .add_sized(
                                         [48.0, 48.0],
-                                        egui::Button::new(
+                                        appearance::pill(
                                             RichText::new("×").size(24.0).color(p.muted),
-                                        )
-                                        .frame(false),
+                                            egui::Color32::TRANSPARENT,
+                                            24,
+                                        ),
                                     )
                                     .on_hover_text(locale.text(Message::CloseBtn));
                                 response.widget_info(|| {
@@ -278,7 +307,7 @@ impl Settings {
                         locale.text(Message::SimpleModeDescription),
                         p,
                     );
-                    ui.separator();
+                    ui.add_space(4.0);
                     toggle(
                         ui,
                         &mut draft.high_contrast,
@@ -286,7 +315,7 @@ impl Settings {
                         locale.text(Message::ContrastDesc),
                         p,
                     );
-                    ui.separator();
+                    ui.add_space(4.0);
                     toggle(
                         ui,
                         &mut draft.reduce_motion,
@@ -327,9 +356,12 @@ impl Settings {
                 close
             });
         if modal.inner || modal.should_close() {
-            self.trigger = None;
-            self.restore_focus = Some(trigger);
-            ctx.request_repaint();
+            if draft.reduce_motion {
+                self.finish_close(ctx);
+            } else {
+                self.motion.close(now);
+                ctx.request_repaint();
+            }
         }
         if draft != self.preferences {
             self.preferences = draft;
@@ -392,7 +424,12 @@ fn choices<T: Copy + PartialEq, const N: usize>(
 }
 
 fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: Palette) {
+    const PADDING: f32 = 12.0;
+    const TRACK: egui::Vec2 = egui::vec2(52.0, 32.0);
+    let options = appearance::options(ui.ctx());
+    let width = ui.available_width();
     let mut label = egui::text::LayoutJob::default();
+    label.wrap.max_width = (width - 3.0 * PADDING - TRACK.x).max(1.0);
     let format = |size, color| egui::TextFormat {
         font_id: egui::FontId::proportional(size),
         color,
@@ -409,15 +446,81 @@ fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: P
     );
     label.append("\n", 0.0, format(4.0, p.muted));
     label.append(detail, 0.0, format(13.0, p.muted));
-    let height = if appearance::options(ui.ctx()).simple {
-        56.0
-    } else {
-        48.0
-    };
-    ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = height;
-        ui.add(egui::Checkbox::new(checked, label));
+    let label = ui.painter().layout_job(label);
+    let min_height: f32 = if options.simple { 56.0 } else { 48.0 };
+    let size = egui::vec2(width, min_height.max(label.size().y + 16.0));
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.clicked() {
+        *checked = !*checked;
+        response.mark_changed();
+        response.request_focus();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            response.enabled(),
+            *checked,
+            title,
+        )
     });
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(egui::accesskit::Role::Switch);
+        node.set_description(detail);
+    });
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+
+    let radius = motion::press_radius(ui.ctx(), &response, 16.0, 12.0, options.reduce_motion);
+    let painter = ui.painter();
+    let surface = if response.hovered() {
+        p.highest
+    } else {
+        p.container
+    };
+    let border = if response.has_focus() {
+        egui::Stroke::new(2.0_f32, p.primary)
+    } else {
+        p.control_border()
+    };
+    painter.rect(rect, radius, surface, border, egui::StrokeKind::Inside);
+    let track = egui::Rect::from_center_size(
+        rect.right_center() - egui::vec2(PADDING + TRACK.x / 2.0, 0.0),
+        TRACK,
+    );
+    let position = motion::selection(
+        ui.ctx(),
+        response.id.with("thumb"),
+        *checked,
+        motion::FAST_SPATIAL,
+        options.reduce_motion,
+    )
+    .clamp(-0.1, 1.1);
+    let color = motion::selection(
+        ui.ctx(),
+        response.id.with("track"),
+        *checked,
+        motion::EFFECTS,
+        options.reduce_motion,
+    )
+    .clamp(0.0, 1.0);
+    painter.rect(
+        track,
+        16,
+        p.input.lerp_to_gamma(p.primary, color),
+        egui::Stroke::new(2.0_f32, p.outline.lerp_to_gamma(p.primary, color)),
+        egui::StrokeKind::Inside,
+    );
+    painter.circle_filled(
+        egui::pos2(track.left() + 16.0 + 20.0 * position, track.center().y),
+        egui::lerp(8.0..=12.0, position),
+        p.outline.lerp_to_gamma(p.on_primary, color),
+    );
+    painter.galley(
+        rect.left_center() + egui::vec2(PADDING, -label.size().y / 2.0),
+        label,
+        egui::Color32::PLACEHOLDER,
+    );
 }
 
 fn preferences_path() -> Option<PathBuf> {
@@ -478,6 +581,126 @@ fn write_preferences(path: &Path, preferences: &Preferences) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accessibility_setting_exposes_a_full_width_switch_with_keyboard_activation() {
+        use egui::accesskit::{Role, Toggled};
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let mut enabled = false;
+        let mut frame = |event| {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(280.0, 400.0),
+                    )),
+                    events: Vec::from_iter(event),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        toggle(
+                            ui,
+                            &mut enabled,
+                            "Reduced motion",
+                            "Keep changes immediate.",
+                            Palette::current(ctx),
+                        );
+                    });
+                },
+            );
+            (enabled, output.platform_output.accesskit_update.unwrap())
+        };
+        let (_, initial) = frame(None);
+        let (id, switch) = initial
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Switch)
+            .unwrap();
+        assert_eq!(switch.label(), Some("Reduced motion"));
+        assert_eq!(switch.description(), Some("Keep changes immediate."));
+        assert_eq!(switch.toggled(), Some(Toggled::False));
+        let bounds = switch.bounds().unwrap();
+        assert!(bounds.width() >= 250.0 && bounds.height() >= 48.0);
+        let key = |key| {
+            Some(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+        };
+        assert_eq!(frame(key(egui::Key::Tab)).1.focus, *id);
+        let (enabled, updated) = frame(key(egui::Key::Space));
+        assert!(enabled);
+        assert_eq!(
+            updated
+                .nodes
+                .iter()
+                .find(|(node, _)| node == id)
+                .unwrap()
+                .1
+                .toggled(),
+            Some(Toggled::True)
+        );
+    }
+
+    #[test]
+    fn settings_exit_stays_modal_until_the_fade_finishes() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let mut settings = Settings::in_memory(&ctx);
+        let frame = |settings: &mut Settings, time, escape| {
+            let mut opener = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    events: if escape {
+                        vec![egui::Event::Key {
+                            key: egui::Key::Escape,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }]
+                    } else {
+                        Vec::new()
+                    },
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| opener = Some(ui.button("Settings").id));
+                    settings.show(ctx, None);
+                },
+            );
+            opener.unwrap()
+        };
+        let trigger = frame(&mut settings, 0.0, false);
+        settings.open(trigger);
+        frame(&mut settings, 0.01, false);
+        frame(&mut settings, 0.5, false);
+        frame(&mut settings, 0.55, true);
+        assert_eq!(settings.trigger, Some(trigger));
+        frame(&mut settings, 0.57, false);
+        assert!(ctx.memory(|memory| memory.top_modal_layer().is_some()));
+        frame(&mut settings, 1.1, false);
+        assert_eq!(settings.trigger, None);
+        frame(&mut settings, 1.2, false);
+        frame(&mut settings, 1.3, false);
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(trigger));
+
+        settings.preferences.reduce_motion = true;
+        settings.apply(&ctx);
+        settings.open(trigger);
+        frame(&mut settings, 1.4, false);
+        frame(&mut settings, 1.5, true);
+        assert_eq!(settings.trigger, None);
+    }
 
     #[test]
     fn settings_identifies_the_running_build_in_a_compact_window() {
