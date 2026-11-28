@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::Section;
 use crate::locale::{Locale, Message};
 use eframe::egui::{self, RichText};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,7 @@ impl TextSize {
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Preferences {
+    section: Section,
     locale: Locale,
     dark: Option<bool>,
     text_size: TextSize,
@@ -75,6 +77,17 @@ impl Settings {
         self.opening = true;
     }
 
+    pub fn section(&self) -> Section {
+        self.preferences.section
+    }
+
+    pub fn remember_section(&mut self, section: Section) {
+        if self.preferences.section != section {
+            self.preferences.section = section;
+            self.save();
+        }
+    }
+
     pub fn toggle_theme(&mut self, ctx: &egui::Context) {
         self.preferences.dark = Some(ctx.theme() != egui::Theme::Dark);
         self.update(ctx);
@@ -105,6 +118,10 @@ impl Settings {
 
     fn update(&mut self, ctx: &egui::Context) {
         self.apply(ctx);
+        self.save();
+    }
+
+    fn save(&mut self) {
         self.save_failed = self
             .file
             .as_deref()
@@ -450,6 +467,25 @@ mod tests {
     }
 
     #[test]
+    fn saved_navigation_defaults_to_home_and_restores_the_last_page() {
+        let legacy: Preferences = serde_json::from_str(r#"{"reduce_motion":true}"#).unwrap();
+        assert!(legacy.reduce_motion);
+        assert!(legacy.section == Section::Home);
+
+        let mut prefs = legacy;
+        prefs.section = Section::Timetable;
+        let bytes = serde_json::to_vec(&prefs).unwrap();
+        let restored: Preferences = serde_json::from_slice(&bytes).unwrap();
+        assert!(restored.section == Section::Timetable);
+        assert!(restored.reduce_motion);
+
+        let future: Preferences =
+            serde_json::from_str(r#"{"section":"future_page","reduce_motion":true}"#).unwrap();
+        assert!(future.section == Section::Home);
+        assert!(future.reduce_motion);
+    }
+
+    #[test]
     fn preferences_round_trip_and_recover_from_corrupt_data() {
         let id = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -460,6 +496,7 @@ mod tests {
             .join("preferences.json");
         assert!(read_preferences(&path) == Preferences::default());
         let preferences = Preferences {
+            section: Section::Attendance,
             locale: Locale::Ru,
             dark: Some(true),
             text_size: TextSize::ExtraLarge,

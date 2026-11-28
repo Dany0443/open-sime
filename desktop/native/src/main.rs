@@ -28,6 +28,7 @@ use open_sime_native::{
     },
     timetable::{CalendarRange, LocalDate, school_time_at_unix_seconds},
 };
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -35,14 +36,17 @@ use std::{
 
 type Agenda = App<PortalClient<Https, Documents>>;
 
-#[derive(Clone, Copy, Hash, PartialEq)]
+#[derive(Clone, Copy, Default, Deserialize, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Section {
-    Home,
     Timetable,
     Grades,
     Attendance,
     Homework,
     Profile,
+    #[default]
+    #[serde(other)]
+    Home,
 }
 
 impl Section {
@@ -94,17 +98,19 @@ struct Desktop {
 
 impl Desktop {
     fn new(ctx: &egui::Context) -> Self {
+        let settings = settings::Settings::load(ctx);
+        let section = settings.section();
         Self {
             agenda: Agenda::default(),
             username: String::new(),
             password: String::new(),
             parent: false,
             password_visible: false,
-            settings: settings::Settings::load(ctx),
+            settings,
             student_labels: HashMap::new(),
             subject_details: None,
             restore_subject_focus: None,
-            section: Section::Home,
+            section,
             section_entered: None,
             day: today(),
             period: None,
@@ -377,7 +383,6 @@ impl Desktop {
             self.period = None;
             self.agenda.logout();
             self.username.clear();
-            self.section = Section::Home;
         }
         if self.agenda.account_state() != AccountState::SignedIn {
             return;
@@ -475,14 +480,20 @@ impl Desktop {
             schedule_view::picker(ui, &mut self.day, now.day);
             ui.add_space(8.0);
         }
+        let entering = !self
+            .section_entered
+            .is_some_and(|(section, _)| section == self.section);
         let entrance = view_entrance(ui.ctx(), self.section, &mut self.section_entered);
-        let selected = egui::ScrollArea::vertical()
-            .id_salt((
-                self.section,
-                query,
-                &student,
-                (self.section == Section::Timetable).then_some(self.day),
-            ))
+        let mut scroll = egui::ScrollArea::vertical().id_salt((
+            self.section,
+            query,
+            &student,
+            (self.section == Section::Timetable).then_some(self.day),
+        ));
+        if entering {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
+        let selected = scroll
             .show(ui, |ui| {
                 if entrance < 1.0 {
                     ui.multiply_opacity(entrance);
@@ -973,7 +984,9 @@ impl eframe::App for Desktop {
         if !signed_in {
             self.student_labels.clear();
             self.period = None;
-            self.section_entered = None;
+            if self.section_entered.take().is_some() {
+                self.day = today();
+            }
         }
         if signed_in {
             navigation::show(ctx, &mut self.section, &mut self.settings);
@@ -1002,6 +1015,9 @@ impl eframe::App for Desktop {
                 }
             });
         self.subject_sheet(ctx);
+        if self.agenda.account_state() == AccountState::SignedIn {
+            self.settings.remember_section(self.section);
+        }
         self.settings
             .show(ctx, self.agenda.verified_at(&PortalQuery::Overview));
     }
