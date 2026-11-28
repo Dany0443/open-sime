@@ -491,12 +491,45 @@ pub struct DetailSources<'a> {
     pub cached: bool,
 }
 
+#[derive(Default)]
+pub struct SheetMotion {
+    opened_at: Option<f64>,
+    closing: Option<(f64, f32)>,
+}
+
+impl SheetMotion {
+    pub fn closing(&self) -> bool {
+        self.closing.is_some()
+    }
+
+    fn close(&mut self, now: f64, opacity: f32) {
+        self.closing.get_or_insert((now, opacity));
+    }
+
+    fn opacity(&mut self, now: f64, reduced: bool) -> f32 {
+        let opened_at = *self.opened_at.get_or_insert(now);
+        if let Some((closed_at, opacity)) = self.closing {
+            if reduced {
+                return 0.0;
+            }
+            let elapsed = ((now - closed_at) / 0.14).clamp(0.0, 1.0) as f32;
+            return opacity * (1.0 - crate::cubic_bezier(elapsed, [0.42, 0.0], [1.0, 1.0]));
+        }
+        if reduced {
+            return 1.0;
+        }
+        let elapsed = ((now - opened_at) / 0.24).clamp(0.0, 1.0) as f32;
+        crate::cubic_ease(elapsed, 0.22, 0.36)
+    }
+}
+
 pub fn details(
     ctx: &egui::Context,
     student: &str,
     label: &str,
     book: &Gradebook,
     data: DetailSources<'_>,
+    motion: &mut SheetMotion,
 ) -> bool {
     let locale = Locale::current(ctx);
     let rows = subject_rows(book);
@@ -531,14 +564,35 @@ pub fn details(
     let padding = if bounds.width() < 600.0 { 16 } else { 24 };
     let p = Palette::current(ctx);
     let id = egui::Id::new(("subject-details", student, label));
-    let opening = ctx.data_mut(|data| data.get_temp::<bool>(id)).is_none();
+    let opening = motion.opened_at.is_none();
+    let now = ctx.input(|input| input.time);
+    let reduced = appearance::options(ctx).reduce_motion;
+    let opacity = motion.opacity(now, reduced);
+    if motion.closing() && opacity == 0.0 {
+        return true;
+    }
+    if motion.closing() || opacity < 1.0 {
+        ctx.request_repaint();
+    }
     let modal = egui::Modal::new(id)
-        .area(egui::Modal::default_area(id).anchor(egui::Align2::RIGHT_TOP, egui::Vec2::ZERO))
+        .area(
+            egui::Modal::default_area(id)
+                .anchor(egui::Align2::RIGHT_TOP, egui::Vec2::ZERO)
+                .fade_in(false),
+        )
         .backdrop_color(p.text.gamma_multiply(0.32))
         .frame(egui::Frame::new().fill(p.low).inner_margin(padding))
         .show(ctx, |ui| {
             ui.set_width(width - 2.0 * f32::from(padding));
             ui.set_height(bounds.height() - 2.0 * f32::from(padding));
+            // The sheet and backdrop stay in place while their contents move.
+            let panel = ui.max_rect();
+            let offset = egui::vec2(16.0 * (1.0 - opacity), 0.0);
+            let mut content =
+                ui.new_child(egui::UiBuilder::new().max_rect(panel.translate(offset)));
+            content.set_clip_rect(ui.clip_rect().intersect(panel));
+            content.multiply_opacity(opacity);
+            let ui = &mut content;
             let close = ui
                 .horizontal_top(|ui| {
                     let available = ui.available_width() - 56.0;
@@ -559,7 +613,6 @@ pub fn details(
                         .on_hover_text(locale.text(Message::SubjectClose));
                     if opening {
                         close.request_focus();
-                        ctx.data_mut(|data| data.insert_temp(id, true));
                     }
                     close.clicked()
                 })
@@ -653,11 +706,13 @@ pub fn details(
         });
     let close = modal.inner || modal.should_close();
     if close {
-        ctx.data_mut(|data| {
-            data.remove::<bool>(id);
-        });
+        if reduced {
+            return true;
+        }
+        motion.close(now, opacity);
+        ctx.request_repaint();
     }
-    close
+    false
 }
 
 fn overview_status(data: &DetailSources<'_>) -> Message {
@@ -744,6 +799,79 @@ fn section(ui: &mut egui::Ui, title: Message, content: impl FnOnce(&mut egui::Ui
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subject_sheet_motion_preserves_opacity_on_interrupted_open_and_respects_reduced_motion() {
+        let mut motion = SheetMotion::default();
+        assert_eq!(motion.opacity(0.0, false), 0.0);
+        let mid_open = motion.opacity(0.12, false);
+        assert!((mid_open - 0.961).abs() < 0.002);
+        motion.close(0.12, mid_open);
+        assert_eq!(motion.opacity(0.12, false), mid_open);
+        assert!((motion.opacity(0.19, false) - mid_open * 0.685).abs() < 0.002);
+        assert_eq!(motion.opacity(0.261, false), 0.0);
+
+        let mut reduced = SheetMotion::default();
+        assert_eq!(reduced.opacity(0.0, true), 1.0);
+        reduced.close(0.01, 1.0);
+        assert_eq!(reduced.opacity(0.01, true), 0.0);
+    }
+
+    #[test]
+    fn escape_keeps_the_subject_sheet_modal_until_the_exit_finishes() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let book = Gradebook::new(
+            Ok(vec![subject(
+                "Matematică",
+                "Profesor de test",
+                Period::First,
+            )]),
+            Ok(Vec::new()),
+        );
+        let mut motion = SheetMotion::default();
+        for (time, escape, closed) in [
+            (0.0, false, false),
+            (0.25, false, false),
+            (0.3, true, false),
+            (0.4, false, false),
+            (0.45, false, true),
+        ] {
+            let mut input = egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                ..Default::default()
+            };
+            if escape {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(input, |ctx| {
+                assert_eq!(
+                    details(
+                        ctx,
+                        "synthetic",
+                        "Matematică",
+                        &book,
+                        DetailSources::default(),
+                        &mut motion,
+                    ),
+                    closed
+                );
+            });
+            if !closed {
+                assert!(ctx.memory(|memory| memory.top_modal_layer().is_some()));
+            }
+        }
+    }
 
     fn subject(label: &str, teacher: &str, period: Period) -> Subject {
         Subject {
@@ -984,6 +1112,7 @@ mod tests {
             "Matematică",
             &book,
             DetailSources::default(),
+            &mut SheetMotion::default(),
         ));
     }
 }

@@ -68,6 +68,13 @@ impl Section {
     }
 }
 
+struct OpenSubject {
+    student: String,
+    label: String,
+    trigger: egui::Id,
+    motion: grade_view::SheetMotion,
+}
+
 struct Desktop {
     agenda: Agenda,
     username: String,
@@ -76,7 +83,7 @@ struct Desktop {
     password_visible: bool,
     settings: settings::Settings,
     student_labels: HashMap<String, student_switcher::StudentLabels>,
-    subject_details: Option<(String, String, egui::Id)>,
+    subject_details: Option<OpenSubject>,
     restore_subject_focus: Option<egui::Id>,
     section: Section,
     section_entered: Option<(Section, f64)>,
@@ -624,12 +631,23 @@ impl Desktop {
             })
             .inner;
         if let Some((label, trigger)) = selected {
-            self.subject_details = Some((student, label, trigger));
+            self.subject_details = Some(OpenSubject {
+                student,
+                label,
+                trigger,
+                motion: Default::default(),
+            });
         }
     }
 
     fn subject_sheet(&mut self, ctx: &egui::Context) {
-        let Some((student, label, trigger)) = &self.subject_details else {
+        let Some(OpenSubject {
+            student,
+            label,
+            trigger,
+            motion,
+        }) = &mut self.subject_details
+        else {
             return;
         };
         if self.agenda.account_state() != AccountState::SignedIn
@@ -649,9 +667,11 @@ impl Desktop {
             return;
         }
         let week = CalendarRange::school_week(today()).ok();
-        self.agenda.load_if_idle(PortalQuery::Overview);
-        if let Some(range) = week {
-            self.agenda.load_if_idle(PortalQuery::Timetable(range));
+        if !motion.closing() {
+            self.agenda.load_if_idle(PortalQuery::Overview);
+            if let Some(range) = week {
+                self.agenda.load_if_idle(PortalQuery::Timetable(range));
+            }
         }
         let can_load = self.agenda.retry_after().is_zero();
         let pending = |view: &View<'_, PortalData>| {
@@ -689,7 +709,7 @@ impl Desktop {
             timetable_pending,
             cached,
         };
-        if grade_view::details(ctx, student, label, book, sources) {
+        if grade_view::details(ctx, student, label, book, sources, motion) {
             self.restore_subject_focus = Some(*trigger);
             self.subject_details = None;
             ctx.request_repaint();
@@ -743,10 +763,14 @@ fn view_entrance(
 }
 
 fn cubic_ease(progress: f32, x1: f32, x2: f32) -> f32 {
+    cubic_bezier(progress, [x1, 1.0], [x2, 1.0])
+}
+
+fn cubic_bezier(progress: f32, [x1, y1]: [f32; 2], [x2, y2]: [f32; 2]) -> f32 {
     if progress == 0.0 || progress == 1.0 {
         return progress;
     }
-    // The web easing curves end with two y controls at 1. Solve x(t) first.
+    // Solve x(t) for the elapsed fraction, then sample y at that position.
     let mut lower = 0.0;
     let mut upper = 1.0;
     for _ in 0..12 {
@@ -759,8 +783,9 @@ fn cubic_ease(progress: f32, x1: f32, x2: f32) -> f32 {
             upper = t;
         }
     }
-    let s = 1.0 - (lower + upper) * 0.5;
-    1.0 - s * s * s
+    let t = (lower + upper) * 0.5;
+    let s = 1.0 - t;
+    3.0 * (y1 * s * s * t + y2 * s * t * t) + t * t * t
 }
 
 fn login_field(
