@@ -1073,8 +1073,7 @@ impl eframe::App for Desktop {
         if self.agenda.account_state() == AccountState::SignedIn {
             self.settings.remember_section(self.section);
         }
-        self.settings
-            .show(ctx, self.agenda.verified_at(&PortalQuery::Overview));
+        self.settings.show(ctx, self.agenda.last_complete_sync());
     }
 }
 

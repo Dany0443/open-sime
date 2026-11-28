@@ -49,6 +49,7 @@ pub struct App<T: AgendaTransport> {
     data: HashMap<T::Query, StudentData<T::Data>>,
     sync: Option<Sync<T::Query>>,
     sync_state: SyncState,
+    last_complete_sync: Option<Instant>,
 }
 
 impl<T: AgendaTransport> Default for App<T> {
@@ -62,6 +63,7 @@ impl<T: AgendaTransport> Default for App<T> {
             data: HashMap::new(),
             sync: None,
             sync_state: SyncState::Idle,
+            last_complete_sync: None,
         }
     }
 }
@@ -247,6 +249,10 @@ where
         self.sync_state
     }
 
+    pub fn last_complete_sync(&self) -> Option<Instant> {
+        self.last_complete_sync
+    }
+
     /// Move a visible resource already in this batch ahead of background reads.
     pub fn prioritize_sync(&mut self, query: &T::Query) {
         if let Some(sync) = &mut self.sync
@@ -261,6 +267,7 @@ where
     fn clear_sync(&mut self) {
         self.sync = None;
         self.sync_state = SyncState::Idle;
+        self.last_complete_sync = None;
     }
 
     fn advance_sync(&mut self) {
@@ -287,6 +294,7 @@ where
         self.sync_state = if sync.failed {
             SyncState::Incomplete
         } else {
+            self.last_complete_sync = Some(Instant::now());
             SyncState::Complete
         };
     }

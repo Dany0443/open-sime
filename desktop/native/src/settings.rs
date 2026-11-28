@@ -128,7 +128,7 @@ impl Settings {
             .is_none_or(|file| write_preferences(file, &self.preferences).is_err());
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, verified_at: Option<Instant>) {
+    pub fn show(&mut self, ctx: &egui::Context, last_complete_sync: Option<Instant>) {
         let locale = Locale::current(ctx);
         if let Some(trigger) = self.restore_focus {
             // The underlying widgets remain blocked until the dialog layer is gone.
@@ -283,7 +283,7 @@ impl Settings {
                     heading(ui, locale.text(Message::SettingsDeviceTitle), p);
                     ui.label(RichText::new(locale.text(Message::DeviceSession)).color(p.muted));
                     ui.add_space(8.0);
-                    let age = verified_at.map(|timestamp| timestamp.elapsed());
+                    let age = last_complete_sync.map(|timestamp| timestamp.elapsed());
                     ui.label(
                         RichText::new(sync_caption(locale, age))
                             .size(13.0)

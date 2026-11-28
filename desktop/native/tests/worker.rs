@@ -257,6 +257,8 @@ fn sync_waits_for_startup_and_refreshes_every_resource_once() {
     }
     assert_eq!(app.sync_state(), SyncState::Incomplete);
     assert!(matches!(app.data(&4), View::Unavailable { .. }));
+    assert!(app.verified_at(&0).is_some());
+    assert_eq!(app.last_complete_sync(), None);
     for query in [0, 1, 5, 9] {
         assert!(matches!(app.data(&query), View::Ready(value) if value == "a"));
     }
@@ -267,6 +269,21 @@ fn sync_waits_for_startup_and_refreshes_every_resource_once() {
     notify.recv_timeout(timeout).unwrap();
     app.poll();
     assert_eq!(app.sync_state(), SyncState::Complete);
+    let completed = app.last_complete_sync().unwrap();
+
+    assert!(app.sync([0, 4]));
+    for query in [0, 4] {
+        assert!(matches!(app.data(&query), View::Loading { .. }));
+        assert_eq!(app.last_complete_sync(), Some(completed));
+        assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+        release.send(()).unwrap();
+        notify.recv_timeout(timeout).unwrap();
+        app.poll();
+    }
+    assert_eq!(app.sync_state(), SyncState::Incomplete);
+    assert_eq!(app.last_complete_sync(), Some(completed));
+    assert!(app.select_student("b"));
+    assert_eq!(app.last_complete_sync(), None);
 }
 
 #[test]
