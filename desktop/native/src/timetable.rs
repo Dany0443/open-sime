@@ -153,6 +153,34 @@ pub fn school_time_at_utc(day: LocalDate, minute: u16) -> Option<(LocalDate, u16
     shift_minutes(day, i32::from(minute) + offset)
 }
 
+/// Returns the school date and minute for a Unix timestamp in seconds.
+pub fn school_time_at_unix_seconds(seconds: u64) -> Option<(LocalDate, u16)> {
+    // Gregorian civil date from days since the Unix epoch.
+    let shifted = seconds / 86400 + 719468;
+    let era = shifted / 146097;
+    let day_of_era = shifted % 146097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
+    let month = if march_month < 10 {
+        march_month + 3
+    } else {
+        march_month - 9
+    };
+    let year = u16::try_from(year + u64::from(month <= 2))
+        .ok()
+        .filter(|year| *year <= 9999)?;
+    let utc = LocalDate {
+        year,
+        month: month as u8,
+        day: day as u8,
+    };
+    school_time_at_utc(utc, ((seconds % 86400) / 60) as u16)
+}
+
 pub(crate) fn shift_minutes(day: LocalDate, minute: i32) -> Option<(LocalDate, u16)> {
     const DAY: i32 = 24 * 60;
     let shifted = day.shift_days(i8::try_from(minute.div_euclid(DAY)).ok()?)?;
@@ -183,12 +211,44 @@ impl CalendarRange {
         Self::new(first, last)
     }
 
+    pub(crate) fn school_year_to(date: LocalDate) -> Result<Self, CalendarError> {
+        let year = date
+            .year
+            .checked_sub(u16::from(date.month < 9))
+            .filter(|year| *year > 0)
+            .ok_or(CalendarError::InvalidRange)?;
+        Self::new(
+            LocalDate {
+                year,
+                month: 9,
+                day: 1,
+            },
+            date,
+        )
+    }
+
     pub fn bounds(self) -> (LocalDate, LocalDate) {
         (self.first, self.last)
     }
 
-    fn contains(self, date: LocalDate) -> bool {
+    pub(crate) fn contains(self, date: LocalDate) -> bool {
         (self.first..=self.last).contains(&date)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn school_year_calendar_starts_in_september_and_ends_today() {
+    for (today, first) in [
+        ("2026-09-01", "2026-09-01"),
+        ("2027-01-01", "2026-09-01"),
+        ("2027-08-31", "2026-09-01"),
+    ] {
+        let today = today.parse().unwrap();
+        assert_eq!(
+            CalendarRange::school_year_to(today).unwrap().bounds(),
+            (first.parse().unwrap(), today)
+        );
     }
 }
 

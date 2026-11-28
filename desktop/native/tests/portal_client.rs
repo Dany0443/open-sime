@@ -255,6 +255,13 @@ impl CalendarDocuments for Documents {
             _ => Err(SessionError::IncompleteDashboard),
         }
     }
+
+    fn calendar_absences(
+        &self,
+        _: &str,
+    ) -> Result<Vec<open_sime_native::attendance::Absence>, SessionError> {
+        Err(SessionError::IncompleteDashboard)
+    }
 }
 
 #[test]

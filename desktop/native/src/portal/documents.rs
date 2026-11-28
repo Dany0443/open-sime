@@ -281,6 +281,81 @@ impl CalendarDocuments for Documents {
             })
             .collect())
     }
+
+    fn calendar_absences(&self, body: &str) -> Result<Vec<Absence>, SessionError> {
+        let events =
+            serde_json::from_str::<Vec<serde_json::Value>>(body).map_err(|_| INCOMPLETE)?;
+        let mut rows = std::collections::BTreeMap::new();
+        let subject_selector = selector(".lesson-text-wrap");
+        for event in events {
+            let title = event
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let doc = Html::parse_fragment(title);
+            let subject_element = doc.select(&subject_selector).next();
+            let mut status = None;
+            let classes = event
+                .get("className")
+                .into_iter()
+                .chain(event.get("classNames"))
+                .flat_map(|field| {
+                    field
+                        .as_array()
+                        .map_or_else(|| std::slice::from_ref(field), Vec::as_slice)
+                })
+                .filter_map(serde_json::Value::as_str)
+                .flat_map(str::split_whitespace)
+                .chain(
+                    subject_element
+                        .into_iter()
+                        .flat_map(|element| element.value().classes()),
+                );
+            for class in classes {
+                let parsed = match class {
+                    "motivat" | "absen-motivat" => Status::Excused,
+                    "nemotivat" | "absen-nemotivat" | "absent-nemotivat" => Status::Unexcused,
+                    _ => continue,
+                };
+                if status.is_some_and(|existing| existing != parsed) {
+                    return Err(INCOMPLETE);
+                }
+                status = Some(parsed);
+            }
+            let Some(status) = status else {
+                continue;
+            };
+            let subject = subject_element
+                .and_then(|element| label(&text(element)))
+                .ok_or(INCOMPLETE)?;
+            let timestamp = |key| calendar_timestamp(event.get(key)?.as_str()?);
+            let start = timestamp("start").ok_or(INCOMPLETE)?;
+            let end = timestamp("end").ok_or(INCOMPLETE)?;
+            if start.utc >= end.utc {
+                return Err(INCOMPLETE);
+            }
+            let (date, minute) = start.school;
+            let id = format!("{date}:{minute:04}:{subject}");
+            if rows
+                .get(&id)
+                .is_some_and(|row: &Absence| row.status != status)
+            {
+                return Err(INCOMPLETE);
+            }
+            rows.insert(
+                id.clone(),
+                Absence {
+                    id,
+                    subject,
+                    date,
+                    lesson_number: None,
+                    period: Period::Unknown,
+                    status,
+                },
+            );
+        }
+        Ok(rows.into_values().collect())
+    }
 }
 
 struct CalendarTimestamp {

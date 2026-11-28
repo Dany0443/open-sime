@@ -1,12 +1,16 @@
 //! Direct portal request sequencing over a single authenticated HTTP client.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use crate::{
+    attendance::Absence,
     grades::Period,
     overview::Overview,
     subject::Subject,
-    timetable::{CalendarRange, Lesson, LocalDate, Timetable},
+    timetable::{CalendarRange, Lesson, LocalDate, Timetable, school_time_at_unix_seconds},
     worker::AgendaTransport,
 };
 
@@ -92,6 +96,7 @@ pub trait CalendarDocuments {
     /// A recognized response array can be empty. Invalid rows stay present
     /// as `None` so a discarded row can never imply a verified empty day.
     fn calendar_rows(&self, body: &str) -> Result<Vec<Option<Lesson>>, SessionError>;
+    fn calendar_absences(&self, body: &str) -> Result<Vec<Absence>, SessionError>;
 }
 
 pub enum ReportSource {
@@ -535,8 +540,12 @@ impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
     }
 }
 
-impl<H, D: OverviewDocuments> PortalClient<H, D> {
-    pub fn overview(&self, page: &StudentPage) -> Result<Overview, SessionError> {
+impl<H: PortalHttp, D: OverviewDocuments + CalendarDocuments> PortalClient<H, D> {
+    pub fn overview(
+        &mut self,
+        page: &StudentPage,
+        today: LocalDate,
+    ) -> Result<Overview, SessionError> {
         let active = self.active.as_ref().ok_or(SessionError::Expired)?;
         if active.current.as_deref() != Some(page.student.as_str()) {
             return Err(SessionError::StudentMismatch);
@@ -545,7 +554,32 @@ impl<H, D: OverviewDocuments> PortalClient<H, D> {
         if parsed.raw_student != page.raw_student {
             return Err(SessionError::StudentMismatch);
         }
-        Ok(parsed.data)
+        let mut overview = parsed.data;
+        if overview.attendance.needs_calendar_details() {
+            // At most one additional read, bounded to the current school year.
+            overview.attendance.rows = None;
+            let rows = keep_report(self.attendance_calendar(page, today))?;
+            if let Ok(rows) = rows {
+                overview.attendance.accept_calendar_details(rows);
+            }
+        }
+        Ok(overview)
+    }
+
+    fn attendance_calendar(
+        &mut self,
+        page: &StudentPage,
+        today: LocalDate,
+    ) -> Result<Vec<Absence>, SessionError> {
+        let range =
+            CalendarRange::school_year_to(today).map_err(|_| SessionError::IncompleteDashboard)?;
+        let fields = self.documents.calendar_fields(&page.response.body)?;
+        let response = self.ajax(page, &fields, AjaxKind::Calendar(range))?;
+        let rows = self.documents.calendar_absences(&response.body)?;
+        if rows.is_empty() || rows.iter().any(|row| !range.contains(row.date)) {
+            return Err(SessionError::IncompleteDashboard);
+        }
+        Ok(rows)
     }
 }
 
@@ -592,7 +626,17 @@ impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments + GradeDocuments + Ov
 
     fn load(&mut self, page: &StudentPage, query: PortalQuery) -> Result<PortalData, SessionError> {
         match query {
-            PortalQuery::Overview => self.overview(page).map(Box::new).map(PortalData::Overview),
+            PortalQuery::Overview => {
+                let seconds = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                let (today, _) = school_time_at_unix_seconds(seconds)
+                    .ok_or(SessionError::IncompleteDashboard)?;
+                self.overview(page, today)
+                    .map(Box::new)
+                    .map(PortalData::Overview)
+            }
             PortalQuery::Timetable(week) => self.timetable(page, week).map(PortalData::Timetable),
             PortalQuery::Grades => self.grades(page).map(PortalData::Grades),
         }

@@ -1,7 +1,7 @@
 //! Student-scoped data available from the portal dashboard.
 
 use crate::{
-    attendance::{Absence, Attendance, Coverage, ReportedTotals},
+    attendance::{Absence, Attendance, Coverage, ReportedTotals, Status},
     grades::Period,
     subject::{Homework, RecordedMark, Subject},
     timetable::LocalDate,
@@ -29,6 +29,46 @@ pub struct AttendanceReport {
 }
 
 impl AttendanceReport {
+    fn has_complete_details(&self) -> bool {
+        self.rows
+            .as_deref()
+            .is_some_and(|rows| self.details_match_totals(rows))
+    }
+
+    pub(crate) fn needs_calendar_details(&self) -> bool {
+        self.rows.as_ref().is_none_or(Vec::is_empty)
+            && matches!((self.first, self.second),
+                (Some(first), Some(second)) if first.total > 0 || second.total > 0)
+    }
+
+    pub(crate) fn accept_calendar_details(&mut self, rows: Vec<Absence>) {
+        // Calendar markers are usable only if they reconcile with the
+        // dashboard. A partial set must not displace earlier verified rows.
+        if self.details_match_totals(&rows) {
+            self.rows = Some(rows);
+            self.assign_unambiguous_period();
+        }
+    }
+
+    fn details_match_totals(&self, rows: &[Absence]) -> bool {
+        let (Some(first), Some(second)) = (self.first, self.second) else {
+            return false;
+        };
+        if first.total.checked_add(second.total) != Some(rows.len()) {
+            return false;
+        }
+        let excused = rows
+            .iter()
+            .filter(|row| row.status == Status::Excused)
+            .count();
+        let unexcused = rows
+            .iter()
+            .filter(|row| row.status == Status::Unexcused)
+            .count();
+        !matches!((first.excused, second.excused), (Some(a), Some(b)) if a.checked_add(b) != Some(excused))
+            && !matches!((first.unexcused, second.unexcused), (Some(a), Some(b)) if a.checked_add(b) != Some(unexcused))
+    }
+
     pub fn for_period(&self, period: Period) -> Attendance<'_> {
         let totals = match period {
             Period::First => self.first,
@@ -82,9 +122,7 @@ impl Overview {
         !self.has_cached_sections
             && self.recent_grades.is_some()
             && self.homework.is_some()
-            && self.attendance.first.is_some()
-            && self.attendance.second.is_some()
-            && self.attendance.rows.is_some()
+            && self.attendance.has_complete_details()
     }
 
     pub(crate) fn preserve_verified(&mut self, previous: Overview) {

@@ -26,7 +26,7 @@ use open_sime_native::{
         documents::Documents,
         http::Https,
     },
-    timetable::{CalendarRange, LocalDate, school_time_at_utc},
+    timetable::{CalendarRange, LocalDate, school_time_at_unix_seconds},
 };
 use std::{
     collections::HashMap,
@@ -992,30 +992,8 @@ fn unix_seconds() -> u64 {
 }
 
 fn school_clock(seconds: u64) -> schedule_view::SchoolClock {
-    let utc = unix_day(seconds / 86400).parse().expect("supported date");
-    let minute = ((seconds % 86400) / 60) as u16;
-    let (day, minute) = school_time_at_utc(utc, minute).expect("supported school date");
+    let (day, minute) = school_time_at_unix_seconds(seconds).expect("supported school date");
     schedule_view::SchoolClock { day, minute }
-}
-
-// Gregorian civil date from days since the Unix epoch.
-fn unix_day(days: u64) -> String {
-    let shifted = days + 719468;
-    let era = shifted / 146097;
-    let day_of_era = shifted % 146097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
-    let year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let march_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
-    let month = if march_month < 10 {
-        march_month + 3
-    } else {
-        march_month - 9
-    };
-    let year = year + u64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
 }
 
 fn main() -> eframe::Result {

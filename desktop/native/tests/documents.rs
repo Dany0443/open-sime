@@ -217,6 +217,32 @@ fn timetable_and_grade_fixtures_retain_details() {
 }
 
 #[test]
+fn attendance_calendar_requires_structured_absence_markers() {
+    use open_sime_native::attendance::Status;
+    let rows = Documents
+        .calendar_absences(fixture!("calendar_events_week_sanitized.json"))
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].subject, "Fizica");
+    assert_eq!(rows[0].status, Status::Unexcused);
+    assert_eq!(rows[1].subject, "Biologie");
+    assert_eq!(rows[1].status, Status::Excused);
+    assert!(rows.iter().all(|row| row.lesson_number.is_none()));
+
+    let body = serde_json::json!([{
+        "start": "2026-10-24T10:00:00",
+        "end": "2026-10-24T10:45:00",
+        "title": "<span class=\"lesson-text-wrap\">Sintetic</span><span>Text despre o absență nemotivată</span>",
+    }]);
+    assert!(
+        Documents
+            .calendar_absences(&body.to_string())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn partial_dashboard_keeps_verified_sections_and_marks_refresh_incomplete() {
     use open_sime_native::{
         portal::{
@@ -283,7 +309,7 @@ fn public_dialog_supports_the_current_portal_escape_format() {
 }
 
 #[test]
-fn concrete_documents_drive_sign_in_and_timetable_through_a_scripted_http_session() {
+fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
     use open_sime_native::portal::{
         apex::AjaxRequest,
         client::{HttpError, PortalClient, PortalHttp, Response},
@@ -293,13 +319,13 @@ fn concrete_documents_drive_sign_in_and_timetable_through_a_scripted_http_sessio
     use open_sime_native::timetable::CalendarRange;
     use std::collections::VecDeque;
 
-    struct Script(VecDeque<&'static str>);
+    struct Script(VecDeque<String>);
     impl PortalHttp for Script {
         fn get(&mut self, url: &PortalUrl) -> Result<Response, HttpError> {
             assert!(url.as_str().starts_with("https://agenda.sime.md/ords/"));
             Ok(Response {
                 destination: PortalUrl::parse(url.as_str()).unwrap(),
-                body: self.0.pop_front().unwrap().into(),
+                body: self.0.pop_front().expect("unexpected portal request"),
             })
         }
         fn post_login(
@@ -319,23 +345,53 @@ fn concrete_documents_drive_sign_in_and_timetable_through_a_scripted_http_sessio
         fn post_ajax(
             &mut self,
             request: &AjaxRequest,
-            _: &PortalUrl,
+            referer: &PortalUrl,
         ) -> Result<Response, HttpError> {
+            let payload = request.field("p_json").unwrap();
+            if payload.contains(r#""v":"ID_201""#) {
+                assert_eq!(
+                    request.field("p_request"),
+                    Some("PLUGIN=AJAX_CAL_SANITIZED_2")
+                );
+                assert_eq!(request.field("x02"), Some("20260901000000"));
+                assert_eq!(request.field("x03"), Some("20261024235959"));
+                assert!(
+                    referer.as_str().contains("ID_601")
+                        || referer.as_str().contains("main-page?session=")
+                );
+                return self.get(request.endpoint());
+            }
             assert_eq!(
                 request.field("p_request"),
                 Some("PLUGIN=AJAX_CAL_SANITIZED_1")
             );
+            assert!(payload.contains(r#""v":"ID_101""#));
             assert_eq!(request.field("x02"), Some("20261019000000"));
             self.get(request.endpoint())
         }
     }
-    let http = Script(VecDeque::from([
-        fixture!("public_entry_parent_and_student.html"),
-        fixture!("login_dialog_valid.html"),
-        fixture!("login_response_success.json"),
-        fixture!("dashboard_student_a_sanitized.html"),
-        fixture!("calendar_events_week_sanitized.json"),
-    ]));
+    let calendar = fixture!("calendar_events_week_sanitized.json");
+    let events: serde_json::Value = serde_json::from_str(calendar).unwrap();
+    let one_absence = serde_json::json!([events[1]]).to_string();
+    let http = Script(
+        [
+            fixture!("public_entry_parent_and_student.html"),
+            fixture!("login_dialog_valid.html"),
+            fixture!("login_response_success.json"),
+            fixture!("dashboard_student_a_sanitized.html"),
+            calendar,
+            fixture!("dashboard_student_b_sanitized.html"),
+            &one_absence,
+            fixture!("dashboard_student_b_sanitized.html"),
+            "[]",
+            fixture!("dashboard_student_b_sanitized.html"),
+            calendar,
+            fixture!("dashboard_student_a_sanitized.html"),
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+    );
     let client = PortalClient::new(http, Documents);
     let mut signed = sign_in(client, Role::Parent, "synthetic-user", "synthetic-password").unwrap();
     assert_eq!(signed.students.len(), 2);
@@ -348,6 +404,22 @@ fn concrete_documents_drive_sign_in_and_timetable_through_a_scripted_http_sessio
         })
         .unwrap();
     assert_eq!(timetable.day(day).unwrap().len(), 3);
+    let second = &signed.students[1].id;
+    let mut read = |student| {
+        signed
+            .session
+            .read(student, |portal, page| portal.overview(page, day))
+            .unwrap()
+    };
+    let recovered = read(second);
+    let rows = recovered.attendance.rows.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].subject, "Fizica");
+    assert_eq!(rows[0].period, Period::First);
+    assert!(read(second).attendance.rows.is_none());
+    assert!(read(second).attendance.rows.is_none());
+    let first = read(&signed.initial_student);
+    assert_eq!(first.attendance.rows.unwrap().len(), 2);
 }
 
 #[test]
