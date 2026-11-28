@@ -18,33 +18,11 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum TextSize {
-    Small,
-    #[default]
-    Medium,
-    Large,
-    ExtraLarge,
-}
-
-impl TextSize {
-    fn scale(self) -> f32 {
-        match self {
-            Self::Small => 0.875,
-            Self::Medium => 1.0,
-            Self::Large => 1.125,
-            Self::ExtraLarge => 1.25,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Preferences {
     section: Section,
     locale: Locale,
     dark: Option<bool>,
-    text_size: TextSize,
     high_contrast: bool,
     reduce_motion: bool,
     simple: bool,
@@ -110,11 +88,6 @@ impl Settings {
             Some(true) => egui::ThemePreference::Dark,
             Some(false) => egui::ThemePreference::Light,
             None => egui::ThemePreference::System,
-        });
-        ctx.set_zoom_factor(if preferences.simple {
-            1.125
-        } else {
-            preferences.text_size.scale()
         });
         appearance::configure(
             ctx,
@@ -270,19 +243,6 @@ impl Settings {
                         p,
                     );
                     ui.add_space(12.0);
-                    heading(ui, locale.text(Message::SettingsTextSizeTitle), p);
-                    choices(
-                        ui,
-                        &mut draft.text_size,
-                        [
-                            (TextSize::Small, locale.text(Message::TextSizeS)),
-                            (TextSize::Medium, locale.text(Message::TextSizeM)),
-                            (TextSize::Large, locale.text(Message::TextSizeL)),
-                            (TextSize::ExtraLarge, locale.text(Message::TextSizeXl)),
-                        ],
-                        p,
-                    );
-                    ui.add_space(12.0);
                     heading(ui, locale.text(Message::SettingsThemeTitle), p);
                     let mut dark = draft.dark.unwrap_or(ctx.theme() == egui::Theme::Dark);
                     let current = dark;
@@ -388,39 +348,31 @@ fn choices<T: Copy + PartialEq, const N: usize>(
     choices: [(T, &str); N],
     p: Palette,
 ) {
-    let columns = if N == 4 && ui.available_width() < 400.0 {
-        2
-    } else {
-        N
-    };
-    let width =
-        ((ui.available_width() - 6.0 * (columns - 1) as f32 - 1.0) / columns as f32).floor();
-    for row in choices.chunks(columns) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for &(value, label) in row {
-                let active = value == *selection;
-                let (fill, text) = if active {
-                    (p.primary, p.on_primary)
-                } else {
-                    (p.highest, p.text)
-                };
-                let response = ui.add_sized(
-                    [width, 48.0],
-                    appearance::pill(appearance::display(label, 14.0).color(text), fill, 24)
-                        .stroke(p.control_border())
-                        .wrap()
-                        .selected(active),
-                );
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, label)
-                });
-                if response.clicked() {
-                    *selection = value;
-                }
+    let width = ((ui.available_width() - 6.0 * (N - 1) as f32 - 1.0) / N as f32).floor();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for (value, label) in choices {
+            let active = value == *selection;
+            let (fill, text) = if active {
+                (p.primary, p.on_primary)
+            } else {
+                (p.highest, p.text)
+            };
+            let response = ui.add_sized(
+                [width, 48.0],
+                appearance::pill(appearance::display(label, 14.0).color(text), fill, 24)
+                    .stroke(p.control_border())
+                    .wrap()
+                    .selected(active),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, label)
+            });
+            if response.clicked() {
+                *selection = value;
             }
-        });
-    }
+        }
+    });
 }
 
 fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: Palette) {
@@ -703,7 +655,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_identifies_the_running_build_in_a_compact_window() {
+    fn compact_settings_shows_the_build_without_text_size_controls() {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
         let mut settings = Settings::in_memory(&ctx);
@@ -725,6 +677,9 @@ mod tests {
         let version = concat!("Open SIME Native ", env!("CARGO_PKG_VERSION"));
         assert!(output.shapes.iter().any(|item| matches!(
             &item.shape, egui::Shape::Text(text) if text.galley.job.text == version
+        )));
+        assert!(!output.shapes.iter().any(|item| matches!(
+            &item.shape, egui::Shape::Text(text) if text.galley.job.text == "MĂRIME TEXT"
         )));
     }
 
@@ -761,6 +716,30 @@ mod tests {
     }
 
     #[test]
+    fn legacy_text_size_is_ignored_in_both_modes() {
+        for simple in [false, true] {
+            let ctx = egui::Context::default();
+            let mut settings = Settings::in_memory(&ctx);
+            settings.preferences = serde_json::from_value(serde_json::json!({
+                "locale": "en",
+                "high_contrast": true,
+                "simple": simple,
+                "text_size": "extra_large",
+            }))
+            .unwrap();
+            settings.apply(&ctx);
+            let _ = ctx.run(egui::RawInput::default(), |_| {});
+
+            assert_eq!(ctx.zoom_factor(), 1.0);
+            assert_eq!(Locale::current(&ctx), Locale::En);
+            assert!(appearance::options(&ctx).high_contrast);
+            assert_eq!(appearance::options(&ctx).simple, simple);
+            let saved = serde_json::to_value(settings.preferences).unwrap();
+            assert!(saved.get("text_size").is_none());
+        }
+    }
+
+    #[test]
     fn preferences_round_trip_and_recover_from_corrupt_data() {
         let id = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -774,7 +753,6 @@ mod tests {
             section: Section::Attendance,
             locale: Locale::Ru,
             dark: Some(true),
-            text_size: TextSize::ExtraLarge,
             high_contrast: true,
             reduce_motion: true,
             simple: true,
