@@ -217,6 +217,40 @@ fn timetable_and_grade_fixtures_retain_details() {
 }
 
 #[test]
+fn grade_wrappers_do_not_duplicate_marks_and_full_dates_order_the_report() {
+    let fixture = fixture!("report_sem1_marks_theses_qualifiers.html");
+    let original = r#"<span title="12.10.2026">8</span>, <span title="19.10.2026">10</span>"#;
+    let wrapped = r#"<span title="19.10.2026"><span>10</span></span>, <span title="12.10.2026"><span>8</span></span>"#;
+    assert!(fixture.contains(original));
+    let fixture = fixture.replace(original, wrapped);
+    let report = Documents.report_rows(&fixture, Period::First).unwrap();
+    let marks = &report[0].marks;
+    assert_eq!(
+        marks
+            .iter()
+            .map(|mark| mark.label.as_str())
+            .collect::<Vec<_>>(),
+        ["8", "10", "9"]
+    );
+    assert_eq!(marks[0].date, Some("2026-10-12".parse().unwrap()));
+    assert_eq!(marks[1].date, Some("2026-10-19".parse().unwrap()));
+    assert!(marks[2].thesis);
+}
+
+#[test]
+fn grade_placeholders_do_not_reuse_another_marks_identity() {
+    let fixture = fixture!("report_sem1_marks_theses_qualifiers.html").replace(
+        r#"<span title="12.10.2026">8</span>"#,
+        r#"<span>—</span>, <span title="12.10.2026">8</span>"#,
+    );
+    let report = Documents.report_rows(&fixture, Period::First).unwrap();
+    let marks = &report[0].marks;
+    let ids: std::collections::HashSet<_> = marks.iter().map(|mark| &mark.id).collect();
+    assert_eq!(marks.len(), 3);
+    assert_eq!(ids.len(), marks.len());
+}
+
+#[test]
 fn homework_uses_the_date_heading_for_each_group() {
     let raw = fixture!("dashboard_student_a_sanitized.html");
     let first = "&lt;b&gt;25.10.2026&lt;/b&gt;&lt;ul&gt;&lt;li&gt;&lt;span&gt;Matematica:&lt;/span&gt;&lt;span&gt;Ex. 12 pag. 44&lt;/span&gt;&lt;/li&gt;&lt;/ul&gt;";

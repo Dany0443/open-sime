@@ -452,7 +452,11 @@ fn portal_date(value: &str) -> Option<LocalDate> {
 }
 
 fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> Vec<RecordedMark> {
-    let spans = cell.select(&selector("span")).collect::<Vec<_>>();
+    let span_selector = selector("span");
+    let spans = cell
+        .select(&span_selector)
+        .filter(|span| span.select(&span_selector).next().is_none())
+        .collect::<Vec<_>>();
     let tokens = if spans.is_empty() {
         let raw = text(cell);
         if raw.contains(", ") {
@@ -466,32 +470,42 @@ fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> V
         spans
             .into_iter()
             .map(|span| {
+                let wrapper = span
+                    .parent()
+                    .and_then(ElementRef::wrap)
+                    .filter(|parent| parent.value().name() == "span");
+                let title = span
+                    .value()
+                    .attr("title")
+                    .or_else(|| wrapper.and_then(|parent| parent.value().attr("title")));
+                let has_thesis_class = |element: ElementRef<'_>| {
+                    element.value().classes().any(|class| class == "nota-teza")
+                };
                 (
                     text(span),
-                    span.value().attr("title"),
-                    thesis || span.value().classes().any(|class| class == "nota-teza"),
+                    title,
+                    thesis || has_thesis_class(span) || wrapper.is_some_and(has_thesis_class),
                 )
             })
             .collect()
     };
-    tokens
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, (raw, title, thesis))| {
-            let token = parse_token(&raw)?;
-            Some(RecordedMark {
-                id: (offset + index).to_string(),
-                value: token.value,
-                label: token.label.to_owned(),
-                date: title.and_then(portal_date),
-                period,
-                thesis,
-                assessment: title
-                    .filter(|title| portal_date(title).is_none())
-                    .and_then(label),
-            })
-        })
-        .collect()
+    let mut parsed = Vec::new();
+    for (raw, title, thesis) in tokens {
+        let Some(token) = parse_token(&raw) else {
+            continue;
+        };
+        let date = title.and_then(portal_date);
+        parsed.push(RecordedMark {
+            id: (offset + parsed.len()).to_string(),
+            value: token.value,
+            label: token.label.to_owned(),
+            date,
+            period,
+            thesis,
+            assessment: title.filter(|_| date.is_none()).and_then(label),
+        });
+    }
+    parsed
 }
 
 fn report(scope: ElementRef<'_>, period: Period) -> Result<Vec<Subject>, SessionError> {
@@ -509,6 +523,8 @@ fn report(scope: ElementRef<'_>, period: Period) -> Result<Vec<Subject>, Session
         if let Some(thesis) = cell("TEZA") {
             grades.extend(marks(thesis, period, true, grades.len()));
         }
+        // The web view shows undated marks first, followed by ascending dates.
+        grades.sort_by_key(|mark| mark.date);
         let scale = if !grades.is_empty()
             && grades
                 .iter()
