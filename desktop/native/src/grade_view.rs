@@ -149,6 +149,51 @@ pub fn has_subject(reports: [Option<&[Subject]>; 3], label: &str) -> bool {
     found
 }
 
+fn subject_sort_key(label: &str) -> String {
+    label
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|letter| match letter {
+            'ă' | 'â' => 'a',
+            'î' => 'i',
+            'ș' | 'ş' => 's',
+            'ț' | 'ţ' => 't',
+            'ё' => 'е',
+            _ => letter,
+        })
+        .collect()
+}
+
+fn table_row(ui: &mut egui::Ui, weights: [f32; 4], add_cells: impl FnOnce(&mut [egui::Ui; 4])) {
+    let spacing = ui.spacing().item_spacing.x;
+    let width = ui.available_width();
+    let cell_space = (width - 3.0 * spacing).max(0.0);
+    let start = ui.cursor().min;
+    let bottom = ui.max_rect().bottom();
+    let mut left = start.x;
+    let mut cells = weights.map(|weight| {
+        let cell_width = cell_space * weight;
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(left, start.y),
+            egui::pos2(left + cell_width, bottom),
+        );
+        left += cell_width + spacing;
+        let mut cell = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        cell.set_width(cell_width);
+        cell
+    });
+    add_cells(&mut cells);
+    let height = cells
+        .iter()
+        .map(|cell| cell.min_size().y)
+        .fold(0.0, f32::max);
+    ui.advance_cursor_after_rect(egui::Rect::from_min_size(start, egui::vec2(width, height)));
+}
+
 pub fn grades(
     ui: &mut egui::Ui,
     book: &Gradebook,
@@ -168,7 +213,8 @@ pub fn grades(
     } else if book.semester_cached(Period::Second) {
         ui.label(locale.text(Message::ReportSecondCached));
     }
-    let rows = subject_rows(book);
+    let mut rows = subject_rows(book);
+    rows.sort_by_cached_key(|row| subject_sort_key(row.label));
     if rows.is_empty() {
         if book.fresh() {
             egui::Frame::new()
@@ -198,6 +244,17 @@ pub fn grades(
             .stroke(Stroke::new(1.0_f32, p.divider))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                let columns = if ui.available_width() < 900.0 {
+                    [0.25, 0.25, 0.25, 0.25]
+                } else {
+                    let [first, second] = [Period::First, Period::Second]
+                        .map(|period| rows.iter().any(|row| row.marks(period).next().is_some()));
+                    match (first, second) {
+                        (true, false) => [0.35, 0.31, 0.16, 0.18],
+                        (false, true) => [0.35, 0.16, 0.31, 0.18],
+                        _ => [0.34, 0.24, 0.24, 0.18],
+                    }
+                };
                 egui::Frame::new()
                     .fill(p.high)
                     .corner_radius(egui::CornerRadius {
@@ -208,7 +265,7 @@ pub fn grades(
                     })
                     .inner_margin(egui::Margin::symmetric(16, 12))
                     .show(ui, |ui| {
-                        ui.columns(4, |cols| {
+                        table_row(ui, columns, |cols| {
                             cols[0].label(
                                 appearance::display(locale.text(Message::Discipline), 12.0)
                                     .color(p.muted),
@@ -238,7 +295,7 @@ pub fn grades(
                         })
                         .inner_margin(egui::Margin::symmetric(16, 12))
                         .begin(ui);
-                    surface.content_ui.columns(4, |cols| {
+                    table_row(&mut surface.content_ui, columns, |cols| {
                         if let Some(id) = subject_link(&mut cols[0], row, false, p) {
                             selected = Some((row.label.to_owned(), id));
                         }
@@ -1485,6 +1542,17 @@ mod tests {
     }
 
     fn grade_text(book: &Gradebook, width: f32) -> Vec<String> {
+        render_grades(book, width)
+            .shapes
+            .into_iter()
+            .filter_map(|item| match item.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn render_grades(book: &Gradebook, width: f32) -> egui::FullOutput {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
         ctx.run(
@@ -1499,13 +1567,6 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| grades(ui, book, false));
             },
         )
-        .shapes
-        .into_iter()
-        .filter_map(|item| match item.shape {
-            egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
-            _ => None,
-        })
-        .collect()
     }
 
     #[test]
@@ -1690,6 +1751,58 @@ mod tests {
                 .iter()
                 .all(|mark| mark.right() < second_column.left())
         );
+    }
+
+    #[test]
+    fn grades_table_shows_subjects_in_alphabetical_order() {
+        let book = Gradebook::new(
+            Ok(vec![
+                subject("Matematică", "Profesor A", Period::First),
+                subject("Biologie", "Profesor B", Period::First),
+                subject("Științe", "Profesor C", Period::First),
+            ]),
+            Ok(vec![subject("Tehnologie", "Profesor A", Period::Second)]),
+        );
+        let text = grade_text(&book, 1440.0);
+        let subjects: Vec<_> = text
+            .iter()
+            .map(String::as_str)
+            .filter(|label| matches!(*label, "Biologie" | "Matematică" | "Științe" | "Tehnologie"))
+            .collect();
+        assert_eq!(
+            subjects,
+            ["Biologie", "Matematică", "Științe", "Tehnologie"]
+        );
+    }
+
+    #[test]
+    fn wide_grades_table_reserves_more_space_for_the_populated_semester() {
+        for period in [Period::First, Period::Second] {
+            let rows = vec![subject("Matematică", "Profesor de test", period)];
+            let book = if period == Period::First {
+                Gradebook::new(Ok(rows), Ok(vec![]))
+            } else {
+                Gradebook::new(Ok(vec![]), Ok(rows))
+            };
+            let output = render_grades(&book, 1440.0);
+            let position = |key| {
+                let label = Locale::Ro.text(key);
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == label => {
+                            Some(text.pos.x)
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let first = position(Message::Semester2Marks) - position(Message::Semester1Marks);
+            let second =
+                position(Message::SubjectUnknownPeriod) - position(Message::Semester2Marks);
+            assert!((first > second) == (period == Period::First));
+        }
     }
 
     #[test]
