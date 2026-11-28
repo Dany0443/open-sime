@@ -611,10 +611,13 @@ impl Desktop {
                         book.and_then(|book| grade_view::grades(ui, book, using_preview));
                     let overview = self.agenda.data(&PortalQuery::Overview);
                     let cached = using_cached(&overview);
-                    if let Some(PortalData::Overview(overview)) = verified(overview) {
-                        grade_view::dashboard_grades(ui, overview, book, cached);
-                    }
-                    return selected;
+                    let fallback = match verified(overview) {
+                        Some(PortalData::Overview(overview)) => {
+                            grade_view::dashboard_grades(ui, overview, book, cached)
+                        }
+                        _ => None,
+                    };
+                    return selected.or(fallback);
                 }
                 match data {
                     Some(PortalData::Overview(data)) => match self.section {
@@ -733,15 +736,6 @@ impl Desktop {
             self.subject_details = None;
             return;
         }
-        if !matches!(
-            verified(self.agenda.data(&PortalQuery::Grades)),
-            Some(PortalData::Grades(book)) if grade_view::has_subject(book, label)
-        ) {
-            self.restore_subject_focus = Some(*trigger);
-            self.subject_details = None;
-            ctx.request_repaint();
-            return;
-        }
         let week = CalendarRange::school_week(today()).ok();
         if !motion.closing() {
             self.agenda.load_if_idle(PortalQuery::Overview);
@@ -754,11 +748,11 @@ impl Desktop {
 
         let grades = self.agenda.data(&PortalQuery::Grades);
         let mut cached = using_cached(&grades);
-        let Some(PortalData::Grades(book)) = verified(grades) else {
-            self.subject_details = None;
-            return;
+        let book = match verified(grades) {
+            Some(PortalData::Grades(book)) => Some(book),
+            _ => None,
         };
-        cached |= book.semester_cached(Period::Unknown);
+        cached |= book.is_some_and(|book| book.semester_cached(Period::Unknown));
         let overview = self.agenda.visible_data(&PortalQuery::Overview);
         let overview_pending = pending(&overview);
         cached |= using_cached(&overview);
@@ -767,6 +761,18 @@ impl Desktop {
             _ => None,
         };
         cached |= overview.is_some_and(|data| data.has_cached_sections);
+        let fallback =
+            overview.and_then(|overview| grade_view::subject_with_dashboard(overview, book, label));
+        let Some(book) = fallback
+            .as_ref()
+            .or(book)
+            .filter(|book| grade_view::has_subject(book, label))
+        else {
+            self.restore_subject_focus = Some(*trigger);
+            self.subject_details = None;
+            ctx.request_repaint();
+            return;
+        };
         let mut timetable_pending = false;
         let timetable = week.and_then(|range| {
             let view = self.agenda.visible_data(&PortalQuery::Timetable(range));
@@ -783,6 +789,7 @@ impl Desktop {
             overview_pending,
             timetable_pending,
             cached,
+            dashboard_grades: fallback.is_some(),
         };
         if grade_view::details(ctx, student, label, book, sources, motion) {
             self.restore_subject_focus = Some(*trigger);

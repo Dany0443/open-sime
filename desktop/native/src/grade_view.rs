@@ -8,7 +8,7 @@ use open_sime_native::{
     attendance::{Absence, Status},
     grades::{Estimate, Grade, Period, Qualifier, Scale},
     overview::Overview,
-    portal::client::Gradebook,
+    portal::{SessionError, client::Gradebook},
     subject::{RecordedMark, Subject, SubjectDetails, SubjectSources},
     timetable::{LocalDate, Timetable},
 };
@@ -305,31 +305,83 @@ pub fn grades(
     selected
 }
 
+fn dashboard_reports<'a>(
+    overview: &'a Overview,
+    book: Option<&Gradebook>,
+) -> [Option<&'a [Subject]>; 2] {
+    let missing = book.map_or([true; 2], |book| {
+        [book.first.is_err(), book.second.is_err()]
+    });
+    std::array::from_fn(|index| {
+        overview.inline_grades[index]
+            .as_deref()
+            .filter(|subjects| missing[index] && !subjects.is_empty())
+    })
+}
+
+/// Builds a sheet from the verified reports and fills only missing semesters
+/// with dashboard data. Each report must identify the subject uniquely.
+pub fn subject_with_dashboard(
+    overview: &Overview,
+    book: Option<&Gradebook>,
+    label: &str,
+) -> Option<Gradebook> {
+    let dashboard = dashboard_reports(overview, book);
+    if !dashboard
+        .iter()
+        .flatten()
+        .any(|report| report.iter().any(|row| row.label == label))
+    {
+        return None;
+    }
+    let verified = book.map_or([None; 2], |book| {
+        [book.first.as_deref().ok(), book.second.as_deref().ok()]
+    });
+    let [first, second] = [0, 1].map(|index| {
+        let Some(report) = verified[index].or(dashboard[index]) else {
+            return Some(Err(SessionError::IncompleteDashboard));
+        };
+        let mut rows = report.iter().filter(|subject| subject.label == label);
+        let subject = rows.next();
+        if rows.next().is_some() {
+            return None;
+        }
+        Some(Ok(subject.into_iter().cloned().collect()))
+    });
+    Some(Gradebook::new(first?, second?))
+}
+
 /// Supplement unavailable reports with the selected student's dashboard.
 pub fn dashboard_grades(
     ui: &mut egui::Ui,
     overview: &Overview,
     book: Option<&Gradebook>,
     cached: bool,
-) {
+) -> Option<(String, egui::Id)> {
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
     let missing = book.map_or([true; 2], |book| {
         [book.first.is_err(), book.second.is_err()]
     });
-    let reports = std::array::from_fn::<_, 2, _>(|index| {
-        overview.inline_grades[index]
-            .as_deref()
-            .filter(|subjects| missing[index] && !subjects.is_empty())
-    });
+    let reports = dashboard_reports(overview, book);
+    let mut selected = None;
     if reports.iter().any(Option::is_some) {
         ui.label(locale.text(Message::DashboardGradeReports));
         if cached {
             ui.label(locale.text(Message::SyncCached));
         }
-        for (report, (_, heading)) in reports.into_iter().zip(PERIODS) {
+        for (index, (report, (_, heading))) in reports.into_iter().zip(PERIODS).enumerate() {
             if let Some(subjects) = report {
                 ui.label(appearance::display(locale.text(heading), 18.0));
+                let other_report = book
+                    .and_then(|book| {
+                        if index == 0 {
+                            book.second.as_deref().ok()
+                        } else {
+                            book.first.as_deref().ok()
+                        }
+                    })
+                    .or(reports[1 - index]);
                 let mut counts = BTreeMap::new();
                 for subject in subjects {
                     *counts.entry(subject.label.as_str()).or_insert(0) += 1;
@@ -338,19 +390,34 @@ pub fn dashboard_grades(
                     let Some(count) = counts.remove(subject.label.as_str()) else {
                         continue;
                     };
+                    let unique_across_reports = count == 1
+                        && other_report.is_none_or(|rows| {
+                            rows.iter()
+                                .filter(|row| row.label == subject.label)
+                                .nth(1)
+                                .is_none()
+                        });
                     egui::Frame::new()
                         .fill(p.low)
                         .corner_radius(20)
                         .inner_margin(12)
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.label(appearance::display(&subject.label, 16.0));
                             if count > 1 {
+                                ui.label(appearance::display(&subject.label, 16.0));
                                 ui.label(
                                     RichText::new(locale.text(Message::UnverifiedData))
                                         .color(p.muted),
                                 );
                             } else {
+                                if unique_across_reports {
+                                    let candidate = subject_button(ui, &subject.label, 16.0, p);
+                                    if candidate.clicked() {
+                                        selected = Some((subject.label.clone(), candidate.id));
+                                    }
+                                } else {
+                                    ui.label(appearance::display(&subject.label, 16.0));
+                                }
                                 ui.horizontal_wrapped(|ui| {
                                     for mark in &subject.marks {
                                         regular_badge(ui, mark, p, true);
@@ -382,6 +449,20 @@ pub fn dashboard_grades(
             });
         }
     }
+    selected
+}
+
+fn subject_button(ui: &mut egui::Ui, label: &str, size: f32, p: Palette) -> egui::Response {
+    let response = ui.add(
+        egui::Button::new(appearance::display(label, size).color(p.primary))
+            .frame(false)
+            .wrap()
+            .min_size(egui::vec2(0.0, 48.0)),
+    );
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_has_popup(egui::accesskit::HasPopup::Dialog);
+    });
+    response
 }
 
 fn subject_link(
@@ -397,18 +478,7 @@ fn subject_link(
         ui.label(RichText::new(locale.text(Message::UnverifiedData)).color(p.muted));
     } else {
         ui.horizontal_wrapped(|ui| {
-            let response = ui.add(
-                egui::Button::new(
-                    appearance::display(row.label, if compact { 20.0 } else { 16.0 })
-                        .color(p.primary),
-                )
-                .frame(false)
-                .wrap()
-                .min_size(egui::vec2(0.0, 48.0)),
-            );
-            ui.ctx().accesskit_node_builder(response.id, |node| {
-                node.set_has_popup(egui::accesskit::HasPopup::Dialog);
-            });
+            let response = subject_button(ui, row.label, if compact { 20.0 } else { 16.0 }, p);
             if response.clicked() {
                 opened = Some(response.id);
             }
@@ -653,6 +723,7 @@ pub struct DetailSources<'a> {
     pub overview_pending: bool,
     pub timetable_pending: bool,
     pub cached: bool,
+    pub dashboard_grades: bool,
 }
 
 #[derive(Default)]
@@ -802,6 +873,11 @@ pub fn details(
                 ui.label(RichText::new(locale.text(Message::SubjectCoverage)).color(p.muted));
                 if data.cached {
                     ui.label(RichText::new(locale.text(Message::SubjectCached)).color(p.muted));
+                }
+                if data.dashboard_grades {
+                    ui.label(
+                        RichText::new(locale.text(Message::DashboardGradeReports)).color(p.muted),
+                    );
                 }
                 ui.add_space(20.0);
                 section(ui, Message::SubjectProvisional, |ui| {
@@ -1072,6 +1148,22 @@ mod tests {
             Ok(overview.inline_grades[0].clone().unwrap()),
             Err(open_sime_native::portal::SessionError::IncompleteDashboard),
         );
+        let fallback_book =
+            subject_with_dashboard(&overview, Some(&previous), "Sintetic II").unwrap();
+        assert!(fallback_book.first.unwrap().is_empty());
+        assert_eq!(fallback_book.second.unwrap()[0].marks[0].label, "9");
+        assert!(subject_with_dashboard(&overview, Some(&previous), "Matematica").is_none());
+        let combined = subject_with_dashboard(&overview, None, "Matematica").unwrap();
+        assert_eq!(combined.first.unwrap()[0].marks.len(), 2);
+        overview.inline_grades[1].as_mut().unwrap().push(subject(
+            "Matematica",
+            "Test",
+            Period::Second,
+        ));
+        let combined = subject_with_dashboard(&overview, Some(&previous), "Matematica").unwrap();
+        assert_eq!(combined.first.unwrap()[0].marks.len(), 2);
+        assert_eq!(combined.second.unwrap()[0].marks[0].label, "9");
+        overview.inline_grades[1].as_mut().unwrap().pop();
         let supplement = render(&overview, Some(&previous), true);
         assert!(supplement.iter().any(|text| text == "Sintetic II"));
         assert!(
@@ -1082,6 +1174,7 @@ mod tests {
         assert!(!supplement.iter().any(|text| text == "Matematica"));
         let complete = Gradebook::new(Ok(Vec::new()), Ok(Vec::new()));
         assert!(render(&overview, Some(&complete), false).is_empty());
+        assert!(subject_with_dashboard(&overview, Some(&complete), "Sintetic II").is_none());
 
         let disputed = subject("Sintetic II", "Alt profesor", Period::Second);
         let subjects = overview.inline_grades[1].as_mut().unwrap();
@@ -1091,6 +1184,7 @@ mod tests {
         verified.marks[0].value = Grade::Numeric(700);
         subjects.push(verified);
         let supplement = render(&overview, Some(&previous), false);
+        assert!(subject_with_dashboard(&overview, Some(&previous), "Sintetic II").is_none());
         assert_eq!(
             supplement
                 .iter()
@@ -1115,6 +1209,55 @@ mod tests {
         ] {
             assert!(recent.iter().any(|text| text == label), "missing {label}");
         }
+    }
+
+    #[test]
+    fn dashboard_report_subject_can_open_details() {
+        use open_sime_native::portal::{client::OverviewDocuments, documents::Documents};
+        let overview = Documents
+            .overview(include_str!(
+                "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+            ))
+            .unwrap()
+            .data;
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let frame = |events| {
+            let mut selected = None;
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    selected = egui::CentralPanel::default()
+                        .show(ctx, |ui| dashboard_grades(ui, &overview, None, false))
+                        .inner;
+                },
+            );
+            (output, selected)
+        };
+        let (output, _) = frame(Vec::new());
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Text(text) if text.galley.job.text == "Matematica" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(pos), click(true)]);
+        let (_, selected) = frame(vec![click(false)]);
+        let (subject, _) = selected.expect("fallback subject opens its details");
+        assert!(subject_with_dashboard(&overview, None, &subject).is_some());
     }
 
     #[test]
