@@ -482,14 +482,21 @@ fn grade_badge(
 
 /// Returns true when the sheet should close, including when its subject
 /// disappears during a refresh.
+#[derive(Default)]
+pub struct DetailSources<'a> {
+    pub overview: Option<&'a Overview>,
+    pub timetable: Option<&'a Timetable>,
+    pub overview_pending: bool,
+    pub timetable_pending: bool,
+    pub cached: bool,
+}
+
 pub fn details(
     ctx: &egui::Context,
     student: &str,
     label: &str,
     book: &Gradebook,
-    overview: Option<&Overview>,
-    timetable: Option<&Timetable>,
-    cached: bool,
+    data: DetailSources<'_>,
 ) -> bool {
     let locale = Locale::current(ctx);
     let rows = subject_rows(book);
@@ -497,7 +504,7 @@ pub fn details(
         return true;
     };
     let subject = [row.combined()];
-    let attendance = overview.map(|data| {
+    let attendance = data.overview.map(|data| {
         [
             data.attendance.for_period(Period::First),
             data.attendance.for_period(Period::Second),
@@ -506,10 +513,12 @@ pub fn details(
     });
     let sources = SubjectSources {
         student,
-        current_period: overview.map_or(Period::Unknown, |data| data.current_period),
+        current_period: data
+            .overview
+            .map_or(Period::Unknown, |data| data.current_period),
         subjects: &subject,
-        homework: overview.and_then(|data| data.homework.as_deref()),
-        timetable,
+        homework: data.overview.and_then(|data| data.homework.as_deref()),
+        timetable: data.timetable,
         attendance: attendance
             .as_ref()
             .map(|[first, second, unknown]| [first, second, unknown]),
@@ -562,7 +571,7 @@ pub fn details(
             scrolling.show(ui, |ui| {
                 ui.add_space(12.0);
                 ui.label(RichText::new(locale.text(Message::SubjectCoverage)).color(p.muted));
-                if cached {
+                if data.cached {
                     ui.label(RichText::new(locale.text(Message::SubjectCached)).color(p.muted));
                 }
                 ui.add_space(20.0);
@@ -635,10 +644,10 @@ pub fn details(
                         }
                     }
                     if details.absence_counts.is_none() {
-                        ui.label(locale.text(Message::SubjectUnavailable));
+                        ui.label(locale.text(overview_status(&data)));
                     }
                 });
-                subject_schedule(ui, details, timetable, crate::today(), p);
+                subject_schedule(ui, details, &data, crate::today(), p);
             });
             close
         });
@@ -651,10 +660,18 @@ pub fn details(
     close
 }
 
+fn overview_status(data: &DetailSources<'_>) -> Message {
+    if data.overview_pending {
+        Message::SyncSyncing
+    } else {
+        Message::SubjectUnavailable
+    }
+}
+
 fn subject_schedule(
     ui: &mut egui::Ui,
     details: SubjectDetails<'_>,
-    timetable: Option<&Timetable>,
+    data: &DetailSources<'_>,
     today: LocalDate,
     p: Palette,
 ) {
@@ -670,12 +687,17 @@ fn subject_schedule(
             }
         }
         None => {
-            ui.label(locale.text(Message::SubjectUnavailable));
+            ui.label(locale.text(overview_status(data)));
         }
     });
     section(ui, Message::TabTimetable, |ui| {
-        let (Some(timetable), Some(lessons)) = (timetable, details.lessons) else {
-            ui.label(locale.text(Message::SubjectUnavailable));
+        let (Some(timetable), Some(lessons)) = (data.timetable, details.lessons) else {
+            let status = if data.timetable_pending {
+                Message::ScheduleLoading
+            } else {
+                Message::SubjectUnavailable
+            };
+            ui.label(locale.text(status));
             return;
         };
         let (start, end) = timetable.coverage().bounds();
@@ -810,7 +832,7 @@ mod tests {
         let timetable = Timetable::verify(week, []).unwrap();
         let subjects = [subject("Matematică", "Profesor de test", Period::First)];
         let locale = Locale::Ro;
-        for ready in [false, true] {
+        for (ready, loading) in [(false, false), (false, true), (true, false)] {
             let ctx = egui::Context::default();
             appearance::apply(&ctx);
             let source = SubjectSources {
@@ -826,7 +848,12 @@ mod tests {
                     subject_schedule(
                         ui,
                         source.details("synthetic", "Matematică").unwrap(),
-                        source.timetable,
+                        &DetailSources {
+                            timetable: source.timetable,
+                            overview_pending: loading,
+                            timetable_pending: loading,
+                            ..Default::default()
+                        },
                         today,
                         Palette::current(ctx),
                     );
@@ -850,7 +877,12 @@ mod tests {
             );
             assert_eq!(
                 text.contains(&locale.text(Message::SubjectUnavailable)),
-                !ready
+                !ready && !loading
+            );
+            assert_eq!(text.contains(&locale.text(Message::SyncSyncing)), loading);
+            assert_eq!(
+                text.contains(&locale.text(Message::ScheduleLoading)),
+                loading
             );
             let (start, end) = week.bounds();
             let period = locale.format(
@@ -951,9 +983,7 @@ mod tests {
             "test-student",
             "Matematică",
             &book,
-            None,
-            None,
-            false,
+            DetailSources::default(),
         ));
     }
 }

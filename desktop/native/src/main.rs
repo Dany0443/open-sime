@@ -639,6 +639,25 @@ impl Desktop {
             self.subject_details = None;
             return;
         }
+        if !matches!(
+            verified(self.agenda.data(&PortalQuery::Grades)),
+            Some(PortalData::Grades(book)) if grade_view::has_subject(book, label)
+        ) {
+            self.restore_subject_focus = Some(*trigger);
+            self.subject_details = None;
+            ctx.request_repaint();
+            return;
+        }
+        let week = CalendarRange::school_week(today()).ok();
+        self.agenda.load_if_idle(PortalQuery::Overview);
+        if let Some(range) = week {
+            self.agenda.load_if_idle(PortalQuery::Timetable(range));
+        }
+        let can_load = self.agenda.retry_after().is_zero();
+        let pending = |view: &View<'_, PortalData>| {
+            matches!(view, View::Loading { .. }) || (can_load && matches!(view, View::Idle))
+        };
+
         let grades = self.agenda.data(&PortalQuery::Grades);
         let mut cached = using_cached(&grades);
         let Some(PortalData::Grades(book)) = verified(grades) else {
@@ -647,20 +666,30 @@ impl Desktop {
         };
         cached |= book.semester_cached(Period::Unknown);
         let overview = self.agenda.data(&PortalQuery::Overview);
+        let overview_pending = pending(&overview);
         cached |= using_cached(&overview);
         let overview = match verified(overview) {
             Some(PortalData::Overview(data)) => Some(data.as_ref()),
             _ => None,
         };
-        let timetable = CalendarRange::school_week(today()).ok().and_then(|range| {
+        let mut timetable_pending = false;
+        let timetable = week.and_then(|range| {
             let view = self.agenda.data(&PortalQuery::Timetable(range));
+            timetable_pending = pending(&view);
             cached |= using_cached(&view);
             match verified(view) {
                 Some(PortalData::Timetable(data)) => Some(data),
                 _ => None,
             }
         });
-        if grade_view::details(ctx, student, label, book, overview, timetable, cached) {
+        let sources = grade_view::DetailSources {
+            overview,
+            timetable,
+            overview_pending,
+            timetable_pending,
+            cached,
+        };
+        if grade_view::details(ctx, student, label, book, sources) {
             self.restore_subject_focus = Some(*trigger);
             self.subject_details = None;
             ctx.request_repaint();
