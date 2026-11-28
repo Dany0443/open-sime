@@ -67,6 +67,18 @@ impl AgendaTransport for Fake {
     type Query = u8;
     type Data = String;
 
+    fn load_with_preview(
+        &mut self,
+        page: &String,
+        query: u8,
+        preview: impl FnOnce(String),
+    ) -> Result<String, SessionError> {
+        if query == 8 {
+            preview(format!("{page} dashboard"));
+        }
+        self.load(page, query)
+    }
+
     fn load(&mut self, page: &String, query: u8) -> Result<String, SessionError> {
         self.entered.send(page.clone()).unwrap();
         self.release.recv().unwrap();
@@ -83,6 +95,38 @@ impl AgendaTransport for Fake {
         }
         Ok(page.clone())
     }
+}
+
+#[test]
+fn dashboard_is_visible_while_attendance_loads_and_stays_student_scoped() {
+    use open_sime_native::app::SyncState;
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    assert!(app.sync([8, 1]));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(
+        matches!(app.data(&8), View::Loading { previous: None, preview: Some(data) } if data == "a dashboard")
+    );
+    assert_eq!(app.verified_at(&8), None);
+    assert_eq!(app.sync_state(), SyncState::Running);
+    assert!(app.select_student("b"));
+    assert!(matches!(app.data(&8), View::Idle));
+    assert!(app.load_if_idle(8));
+    release.send(()).unwrap();
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "b");
+    notify.recv_timeout(timeout).unwrap(); // Final reply for a.
+    notify.recv_timeout(timeout).unwrap(); // Preview for b.
+    app.poll();
+    assert!(
+        matches!(app.data(&8), View::Loading { previous: None, preview: Some(data) } if data == "b dashboard")
+    );
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&8), View::Ready(data) if data == "b"));
+    assert!(app.verified_at(&8).is_some());
 }
 
 fn setup() -> (Worker<Fake>, mpsc::Receiver<String>, mpsc::Sender<()>) {
@@ -380,14 +424,26 @@ fn application_drives_sign_in_refresh_and_logout() {
     assert_eq!(app.students()[1].name.as_deref(), Some("Synthetic B"));
     assert!(!app.select_student("unknown"));
     assert!(app.refresh(0));
-    assert!(matches!(app.data(&0), View::Loading { previous: None }));
+    assert!(matches!(
+        app.data(&0),
+        View::Loading {
+            previous: None,
+            preview: None
+        }
+    ));
     assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "a");
     assert!(app.select_student("b"));
     assert!(app.refresh(0));
     release_tx.send(()).unwrap();
     notified.recv_timeout(Duration::from_secs(2)).unwrap();
     app.poll();
-    assert!(matches!(app.data(&0), View::Loading { previous: None }));
+    assert!(matches!(
+        app.data(&0),
+        View::Loading {
+            previous: None,
+            preview: None
+        }
+    ));
     assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "b");
     release_tx.send(()).unwrap();
     notified.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -395,7 +451,13 @@ fn application_drives_sign_in_refresh_and_logout() {
     assert!(matches!(app.data(&0), View::Ready(value) if value == "b"));
     assert!(app.refresh(1));
     assert!(matches!(app.data(&0), View::Ready(value) if value == "b"));
-    assert!(matches!(app.data(&1), View::Loading { previous: None }));
+    assert!(matches!(
+        app.data(&1),
+        View::Loading {
+            previous: None,
+            preview: None
+        }
+    ));
     assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "b");
     release_tx.send(()).unwrap();
     notified.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -533,12 +595,24 @@ fn student_switch_replaces_a_queued_request_without_blocking() {
     assert!(app.select_student("b"));
     assert!(app.refresh(1)); // Reuses the vacated slot without waiting on A.
     assert!(matches!(app.data(&0), View::Idle));
-    assert!(matches!(app.data(&1), View::Loading { previous: None }));
+    assert!(matches!(
+        app.data(&1),
+        View::Loading {
+            previous: None,
+            preview: None
+        }
+    ));
 
     release_tx.send(()).unwrap();
     notify.recv_timeout(Duration::from_secs(2)).unwrap();
     app.poll();
-    assert!(matches!(app.data(&1), View::Loading { previous: None }));
+    assert!(matches!(
+        app.data(&1),
+        View::Loading {
+            previous: None,
+            preview: None
+        }
+    ));
     assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "b");
 
     release_tx.send(()).unwrap();

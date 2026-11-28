@@ -34,6 +34,16 @@ pub trait AgendaTransport: LoginTransport {
 
     /// Loads from the dashboard already checked by the current session.
     fn load(&mut self, page: &Self::Page, query: Self::Query) -> Result<Self::Data, SessionError>;
+
+    /// May publish verified partial data before a slower read completes.
+    fn load_with_preview(
+        &mut self,
+        page: &Self::Page,
+        query: Self::Query,
+        _preview: impl FnOnce(Self::Data),
+    ) -> Result<Self::Data, SessionError> {
+        self.load(page, query)
+    }
 }
 
 pub enum Event<Q, T> {
@@ -42,6 +52,12 @@ pub enum Event<Q, T> {
         students: Vec<Student>,
     },
     SignInFailed(LoginError),
+    Preview {
+        request: Request,
+        student: String,
+        query: Q,
+        data: T,
+    },
     Loaded {
         request: Request,
         student: String,
@@ -187,7 +203,16 @@ impl<T: AgendaTransport + 'static> Worker<T> {
                     let result = if retry_after.is_zero() {
                         login
                             .session
-                            .read(&student, |portal, page| portal.load(page, query.clone()))
+                            .read(&student, |portal, page| {
+                                portal.load_with_preview(page, query.clone(), |data| {
+                                    publish(Event::Preview {
+                                        request: request.clone(),
+                                        student: student.clone(),
+                                        query: query.clone(),
+                                        data,
+                                    });
+                                })
+                            })
                             .map_err(|error| {
                                 if let SessionError::RateLimited { retry_after } = error {
                                     return SessionError::RateLimited {

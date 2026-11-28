@@ -27,7 +27,9 @@ fn a_mismatched_response_cannot_replace_verified_data() {
     let verified_at = state.verified_at().expect("successful read has a time");
 
     let refresh = state.begin().unwrap();
-    assert!(matches!(state.view(), View::Loading { previous: Some(grades) } if grades == &[9]));
+    assert!(
+        matches!(state.view(), View::Loading { previous: Some(grades), preview: None } if grades == &[9])
+    );
     assert!(state.finish(refresh, "student-b", Ok(vec![3])));
     assert!(matches!(state.view(), View::Unavailable {
         error: LoadError::StudentMismatch, previous: Some(grades)
@@ -47,7 +49,13 @@ fn partial_failure_and_confirmed_empty_data_remain_distinct() {
     let mut state = StudentData::<Vec<u8>>::default();
     state.select("student-a");
     let request = state.begin().unwrap();
-    assert!(matches!(state.view(), View::Loading { previous: None }));
+    assert!(matches!(
+        state.view(),
+        View::Loading {
+            previous: None,
+            preview: None
+        }
+    ));
     assert!(state.finish(request, "student-a", Err(LoadError::Incomplete)));
     assert!(matches!(
         state.view(),

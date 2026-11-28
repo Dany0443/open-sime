@@ -314,7 +314,8 @@ impl Desktop {
             return;
         };
         let mut student = current.to_owned();
-        if let View::Ready(PortalData::Overview(data)) = self.agenda.data(&PortalQuery::Overview) {
+        if let Some(PortalData::Overview(data)) = verified(self.agenda.data(&PortalQuery::Overview))
+        {
             let labels = match self.student_labels.get_mut(&student) {
                 Some(labels) => labels,
                 None => self.student_labels.entry(student.clone()).or_default(),
@@ -486,7 +487,11 @@ impl Desktop {
                 if self.section == Section::Home {
                     let overview = self.agenda.data(&query);
                     match overview {
-                        View::Idle | View::Loading { previous: None } => {
+                        View::Idle
+                        | View::Loading {
+                            previous: None,
+                            preview: None,
+                        } => {
                             ui.label(locale.text(Message::SyncSyncing));
                         }
                         View::Unavailable {
@@ -526,7 +531,15 @@ impl Desktop {
                     schedule_view::timetable(ui, self.agenda.data(&query), self.day, now);
                     return None;
                 }
-                let data = match self.agenda.data(&query) {
+                let view = self.agenda.data(&query);
+                let details_loading = matches!(
+                    view,
+                    View::Loading {
+                        preview: Some(_),
+                        ..
+                    }
+                );
+                let data = match view {
                     View::Idle => {
                         if self.agenda.retry_after().is_zero() {
                             ui.label(locale.text(Message::SyncSyncing));
@@ -535,9 +548,11 @@ impl Desktop {
                         }
                         None
                     }
-                    View::Loading { previous } => {
-                        appearance::spinner(ui);
-                        previous
+                    View::Loading { previous, preview } => {
+                        if preview.is_none() {
+                            appearance::spinner(ui);
+                        }
+                        previous.or(preview)
                     }
                     View::Unavailable { previous, .. } => {
                         ui.label(if previous.is_some() {
@@ -603,7 +618,13 @@ impl Desktop {
                                 _ => None,
                             };
                             ui.push_id((&student, *period), |ui| {
-                                attendance_view::show(ui, &data.attendance, *period, grades)
+                                attendance_view::show(
+                                    ui,
+                                    &data.attendance,
+                                    *period,
+                                    grades,
+                                    details_loading,
+                                )
                             })
                             .inner
                         }
@@ -741,11 +762,13 @@ impl Desktop {
 fn using_cached(view: &View<'_, PortalData>) -> bool {
     matches!(
         view,
-        View::Loading { previous: Some(_) }
-            | View::Unavailable {
-                previous: Some(_),
-                ..
-            }
+        View::Loading {
+            previous: Some(_),
+            ..
+        } | View::Unavailable {
+            previous: Some(_),
+            ..
+        }
     )
 }
 
@@ -923,7 +946,8 @@ fn password_toggle(ui: &mut egui::Ui, locale: Locale, p: Palette, visible: &mut 
 fn verified(view: View<'_, PortalData>) -> Option<&PortalData> {
     match view {
         View::Ready(data) => Some(data),
-        View::Loading { previous } | View::Unavailable { previous, .. } => previous,
+        View::Loading { previous, preview } => previous.or(preview),
+        View::Unavailable { previous, .. } => previous,
         View::Idle => None,
     }
 }

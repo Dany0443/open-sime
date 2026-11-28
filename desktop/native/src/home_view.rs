@@ -1271,7 +1271,13 @@ mod tests {
             Timetable::verify(CalendarRange::school_week(today).unwrap(), []).unwrap(),
         );
         let empty = "Nicio oră în orar azi";
-        let text = live_text(&View::Loading { previous: None }, today);
+        let text = live_text(
+            &View::Loading {
+                previous: None,
+                preview: None,
+            },
+            today,
+        );
         assert!(text.contains("Se încarcă orarul"));
         assert!(!text.contains(empty));
         let text = live_text(

@@ -456,6 +456,7 @@ strings! {
     DaysAgoFew => ["Acum {count} zile", "{count} дня назад", "{count} days ago"],
     DaysAgoMany => ["Acum {count} zile", "{count} дней назад", "{count} days ago"],
     AttendanceUnassigned => ["Portalul nu precizează semestrul pentru aceste înregistrări.", "Портал не указывает семестр для этих записей.", "The portal does not identify the semester for these records."],
+    AttendanceLoading => ["Se încarcă detaliile absențelor…", "Загрузка сведений о пропусках…", "Loading attendance details…"],
     AttendanceKnownDetails => ["Înregistrări disponibile: {details} din {total} raportate.", "Доступно записей: {details} из {total} по отчёту.", "Available records: {details} of {total} reported."],
     StudyYearLabel => ["Anul de studiu", "Учебный год", "Study year"],
     BirthDateLabel => ["Data nașterii", "Дата рождения", "Date of birth"],

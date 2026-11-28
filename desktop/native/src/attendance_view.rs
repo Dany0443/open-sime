@@ -22,6 +22,7 @@ pub fn show(
     data: &AttendanceReport,
     period: Period,
     grades: Option<&Gradebook>,
+    details_loading: bool,
 ) -> Option<Selection> {
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
@@ -85,7 +86,9 @@ pub fn show(
     ui.add_space(8.0);
 
     let coverage = report.coverage();
-    if confirmed_empty(&report, &unassigned) {
+    if details_loading {
+        ui.label(RichText::new(locale.text(Message::AttendanceLoading)).color(p.muted));
+    } else if confirmed_empty(&report, &unassigned) {
         empty(
             ui,
             locale.text(Message::NoAbsencesTitle),
@@ -430,7 +433,7 @@ mod tests {
         Locale::En.apply(&ctx);
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                show(ui, &data, Period::First, None);
+                show(ui, &data, Period::First, None, false);
             });
         });
         let text = output

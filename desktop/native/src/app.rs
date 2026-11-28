@@ -126,6 +126,16 @@ where
                     self.logout();
                     self.account = AccountState::SignInFailed(error);
                 }
+                Ok(Event::Preview {
+                    request,
+                    student,
+                    query,
+                    data,
+                }) => {
+                    if let Some(state) = self.data.get_mut(&query) {
+                        state.show_preview(request, &student, data);
+                    }
+                }
                 Ok(Event::Loaded {
                     request,
                     student,

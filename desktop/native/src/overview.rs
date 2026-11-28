@@ -7,6 +7,7 @@ use crate::{
     timetable::LocalDate,
 };
 
+#[derive(Clone)]
 pub struct Profile {
     pub name: Option<String>,
     pub class_name: Option<String>,
@@ -17,11 +18,13 @@ pub struct Profile {
     pub enrollment_status: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct RecentGrade {
     pub subject: String,
     pub mark: RecordedMark,
 }
 
+#[derive(Clone)]
 pub struct AttendanceReport {
     pub first: Option<ReportedTotals>,
     pub second: Option<ReportedTotals>,
@@ -107,6 +110,7 @@ impl AttendanceReport {
     }
 }
 
+#[derive(Clone)]
 pub struct Overview {
     pub profile: Profile,
     pub current_period: Period,

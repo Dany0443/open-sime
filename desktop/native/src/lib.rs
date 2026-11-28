@@ -59,10 +59,46 @@ fn partial_updates_do_not_advance_the_last_complete_refresh() {
     assert_eq!(data.verified_at(), Some(verified_at));
 }
 
+#[cfg(test)]
+#[test]
+fn dashboard_previews_cannot_replace_verified_values_or_cross_students() {
+    let mut data = StudentData::default();
+    data.select("synthetic-a");
+    let loaded = data.begin().unwrap();
+    data.finish(loaded, "synthetic-a", Ok(1));
+    let refresh = data.begin().unwrap();
+    data.show_preview(refresh.clone(), "synthetic-a", 2);
+    assert!(matches!(
+        data.view(),
+        View::Loading {
+            previous: Some(&1),
+            preview: None
+        }
+    ));
+
+    data.select("synthetic-b");
+    let current = data.begin().unwrap();
+    data.show_preview(refresh, "synthetic-a", 2);
+    data.show_preview(current.clone(), "synthetic-b", 3);
+    assert!(matches!(
+        data.view(),
+        View::Loading {
+            previous: None,
+            preview: Some(&3)
+        }
+    ));
+    data.finish(current, "synthetic-b", Err(LoadError::StudentMismatch));
+    assert!(matches!(
+        data.view(),
+        View::Unavailable { previous: None, .. }
+    ));
+}
+
 pub enum View<'a, T> {
     Idle,
     Loading {
         previous: Option<&'a T>,
+        preview: Option<&'a T>,
     },
     Ready(&'a T),
     Unavailable {
@@ -71,7 +107,8 @@ pub enum View<'a, T> {
     },
 }
 
-/// Opaque ticket for a single response. Tickets belong to the state that issues them.
+/// Opaque ticket for one load, including its preview when available.
+#[derive(Clone)]
 pub struct Request(Arc<()>);
 
 /// Holds only the selected student's verified data. The portal transport must
@@ -79,6 +116,7 @@ pub struct Request(Arc<()>);
 pub struct StudentData<T> {
     student: Option<String>,
     verified: Option<(T, Option<Instant>)>,
+    preview: Option<T>,
     error: Option<LoadError>,
     pending: Option<Arc<()>>,
 }
@@ -88,6 +126,7 @@ impl<T> Default for StudentData<T> {
         Self {
             student: None,
             verified: None,
+            preview: None,
             error: None,
             pending: None,
         }
@@ -107,6 +146,7 @@ impl<T> StudentData<T> {
     pub fn clear_account(&mut self) {
         self.student = None;
         self.verified = None;
+        self.preview = None;
         self.error = None;
         self.pending = None;
     }
@@ -115,6 +155,7 @@ impl<T> StudentData<T> {
         self.student.as_ref()?;
         let ticket = Arc::new(());
         self.pending = Some(Arc::clone(&ticket));
+        self.preview = None;
         self.error = None;
         Some(Request(ticket))
     }
@@ -143,14 +184,11 @@ impl<T> StudentData<T> {
         merge_verified: impl FnOnce(T, Option<T>) -> T,
         fully_refreshed: impl FnOnce(&T) -> bool,
     ) -> bool {
-        if !self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| Arc::ptr_eq(pending, &request.0))
-        {
+        if !self.is_pending(&request) {
             return false;
         }
         self.pending = None;
+        self.preview = None;
         if self.student.as_deref() != Some(response_student) {
             self.error = Some(LoadError::StudentMismatch);
         } else {
@@ -174,10 +212,28 @@ impl<T> StudentData<T> {
         true
     }
 
+    fn is_pending(&self, request: &Request) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| Arc::ptr_eq(pending, &request.0))
+    }
+
+    pub(crate) fn show_preview(&mut self, request: Request, student: &str, data: T) {
+        if self.verified.is_none()
+            && self.student.as_deref() == Some(student)
+            && self.is_pending(&request)
+        {
+            self.preview = Some(data);
+        }
+    }
+
     pub fn view(&self) -> View<'_, T> {
         let previous = self.verified.as_ref().map(|(data, _)| data);
         if self.pending.is_some() {
-            View::Loading { previous }
+            View::Loading {
+                previous,
+                preview: self.preview.as_ref(),
+            }
         } else if let Some(error) = self.error {
             View::Unavailable { error, previous }
         } else {

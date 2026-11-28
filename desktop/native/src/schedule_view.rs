@@ -256,7 +256,7 @@ pub fn timetable(ui: &mut egui::Ui, view: View<'_, PortalData>, day: LocalDate, 
 pub fn day_lessons<'a>(view: &View<'a, PortalData>, day: LocalDate) -> Option<&'a [Lesson]> {
     let data = match view {
         View::Ready(data) => Some(*data),
-        View::Loading { previous } | View::Unavailable { previous, .. } => *previous,
+        View::Loading { previous, .. } | View::Unavailable { previous, .. } => *previous,
         View::Idle => None,
     };
     match data {
@@ -660,7 +660,13 @@ mod tests {
             assert!(confirmed.contains(&locale.long_date(day)));
             assert!(!visible(View::Ready(&empty), date("2026-01-12")).contains(empty_label));
 
-            let loading = visible(View::Loading { previous: None }, day);
+            let loading = visible(
+                View::Loading {
+                    previous: None,
+                    preview: None,
+                },
+                day,
+            );
             assert!(loading.contains(locale.text(Message::ScheduleLoading)));
             assert!(!loading.contains(empty_label));
             let unavailable = visible(

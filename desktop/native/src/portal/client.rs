@@ -546,6 +546,15 @@ impl<H: PortalHttp, D: OverviewDocuments + CalendarDocuments> PortalClient<H, D>
         page: &StudentPage,
         today: LocalDate,
     ) -> Result<Overview, SessionError> {
+        self.overview_with_preview(page, today, |_| {})
+    }
+
+    fn overview_with_preview(
+        &mut self,
+        page: &StudentPage,
+        today: LocalDate,
+        preview: impl FnOnce(&Overview),
+    ) -> Result<Overview, SessionError> {
         let active = self.active.as_ref().ok_or(SessionError::Expired)?;
         if active.current.as_deref() != Some(page.student.as_str()) {
             return Err(SessionError::StudentMismatch);
@@ -558,6 +567,7 @@ impl<H: PortalHttp, D: OverviewDocuments + CalendarDocuments> PortalClient<H, D>
         if overview.attendance.needs_calendar_details() {
             // At most one additional read, bounded to the current school year.
             overview.attendance.rows = None;
+            preview(&overview);
             let rows = keep_report(self.attendance_calendar(page, today))?;
             if let Ok(rows) = rows {
                 overview.attendance.accept_calendar_details(rows);
@@ -580,6 +590,22 @@ impl<H: PortalHttp, D: OverviewDocuments + CalendarDocuments> PortalClient<H, D>
             return Err(SessionError::IncompleteDashboard);
         }
         Ok(rows)
+    }
+
+    fn load_current_overview(
+        &mut self,
+        page: &StudentPage,
+        preview: impl FnOnce(&Overview),
+    ) -> Result<PortalData, SessionError> {
+        let seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let (today, _) =
+            school_time_at_unix_seconds(seconds).ok_or(SessionError::IncompleteDashboard)?;
+        self.overview_with_preview(page, today, preview)
+            .map(Box::new)
+            .map(PortalData::Overview)
     }
 }
 
@@ -626,19 +652,24 @@ impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments + GradeDocuments + Ov
 
     fn load(&mut self, page: &StudentPage, query: PortalQuery) -> Result<PortalData, SessionError> {
         match query {
-            PortalQuery::Overview => {
-                let seconds = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
-                let (today, _) = school_time_at_unix_seconds(seconds)
-                    .ok_or(SessionError::IncompleteDashboard)?;
-                self.overview(page, today)
-                    .map(Box::new)
-                    .map(PortalData::Overview)
-            }
+            PortalQuery::Overview => self.load_current_overview(page, |_| {}),
             PortalQuery::Timetable(week) => self.timetable(page, week).map(PortalData::Timetable),
             PortalQuery::Grades => self.grades(page).map(PortalData::Grades),
+        }
+    }
+
+    fn load_with_preview(
+        &mut self,
+        page: &StudentPage,
+        query: PortalQuery,
+        preview: impl FnOnce(PortalData),
+    ) -> Result<PortalData, SessionError> {
+        if query == PortalQuery::Overview {
+            self.load_current_overview(page, |overview| {
+                preview(PortalData::Overview(Box::new(overview.clone())))
+            })
+        } else {
+            self.load(page, query)
         }
     }
 }

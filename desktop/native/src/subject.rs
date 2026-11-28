@@ -19,6 +19,7 @@ pub struct RecordedMark {
     pub assessment: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Subject {
     pub label: String,
     pub teacher: Option<String>,
@@ -28,6 +29,7 @@ pub struct Subject {
     pub marks: Vec<RecordedMark>,
 }
 
+#[derive(Clone)]
 pub struct Homework {
     pub subject: String,
     pub description: String,
