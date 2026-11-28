@@ -226,24 +226,29 @@ fn ajax_fields(doc: &Html, plugin: &str) -> Result<AjaxFields, SessionError> {
     })
 }
 
-fn script_value(doc: &Html, prefix: &str) -> Option<String> {
-    let scripts = selector("script");
-    let mut values = doc.select(&scripts).filter_map(|script| {
+fn calendar_plugin(doc: &Html) -> Option<String> {
+    let mut plugin = None;
+    for script in doc.select(&selector("script")) {
         let raw = script.text().collect::<String>();
-        let (_, value) = raw.split_once(prefix)?;
-        let (value, _) = value.split_once('"')?;
-        (!value.trim().is_empty())
-            .then(|| unescape_apex(value))
-            .flatten()
-    });
-    let result = values.next()?;
-    values.next().is_none().then_some(result)
+        for call in raw.split("apex.widget.fullCalendar(").skip(1) {
+            // Other APEX widgets can have their own ajaxIdentifier.
+            let options = call.trim_start().strip_prefix('{')?.split_once(");")?.0;
+            let (_, value) = options.split_once("\"ajaxIdentifier\"")?;
+            let value = value.trim_start().strip_prefix(':')?.trim_start();
+            let (value, _) = value.strip_prefix('"')?.split_once('"')?;
+            if value.trim().is_empty() || plugin.is_some() {
+                return None;
+            }
+            plugin = Some(unescape_apex(value)?);
+        }
+    }
+    plugin
 }
 
 impl CalendarDocuments for Documents {
     fn calendar_fields(&self, body: &str) -> Result<AjaxFields, SessionError> {
         let doc = Html::parse_document(body);
-        let plugin = script_value(&doc, "\"ajaxIdentifier\":\"").ok_or(INCOMPLETE)?;
+        let plugin = calendar_plugin(&doc).ok_or(INCOMPLETE)?;
         ajax_fields(&doc, &plugin)
     }
 

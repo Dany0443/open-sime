@@ -66,6 +66,45 @@ fn login_documents_match_the_sanitized_portal_flow() {
 }
 
 #[test]
+fn timetable_selects_the_calendar_identifier_from_a_multi_widget_dashboard() {
+    let split_scripts = fixture!("dashboard_student_a_sanitized.html").replace(
+        "<script>",
+        r#"<script>apex.widget.report.init("other","unused",{"ajaxIdentifier":"OTHER_REGION"});</script><script>"#,
+    );
+    assert_eq!(
+        Documents.calendar_fields(&split_scripts).unwrap().plugin,
+        "AJAX_CAL_SANITIZED_1"
+    );
+
+    let dashboard = split_scripts.replace("</script><script>", "").replace(
+        r#""ajaxIdentifier":"AJAX_CAL_SANITIZED_1""#,
+        r#""ajaxIdentifier" : "AJAX_CAL_SANITIZED_1""#,
+    );
+    let fields = Documents.calendar_fields(&dashboard).unwrap();
+    assert_eq!(fields.plugin, "AJAX_CAL_SANITIZED_1");
+    assert_eq!(fields.raw_student, "ID_101");
+
+    let without_calendar = dashboard.replace("apex.widget.fullCalendar(", "unused(");
+    assert!(Documents.calendar_fields(&without_calendar).is_err());
+
+    let missing_calendar_identifier = dashboard.replace(
+        r#""ajaxIdentifier" : "AJAX_CAL_SANITIZED_1""#,
+        r#""unrelatedKey":"UNUSED""#,
+    );
+    assert!(
+        Documents
+            .calendar_fields(&missing_calendar_identifier)
+            .is_err()
+    );
+
+    let ambiguous = dashboard.replace(
+        "</script>",
+        r#"apex.widget.fullCalendar({"ajaxIdentifier":"SECOND_CALENDAR"});</script>"#,
+    );
+    assert!(Documents.calendar_fields(&ambiguous).is_err());
+}
+
+#[test]
 fn report_plugin_accepts_whitespace_between_apex_arguments() {
     let html = fixture!("dashboard_student_a_sanitized.html").replace(
         r#"apex.widget.report.init("sem2","AJAX_SEM2_SANITIZED_1",{});"#,
