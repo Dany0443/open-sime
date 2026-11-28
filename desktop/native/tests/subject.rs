@@ -83,6 +83,7 @@ fn verified_sources_keep_known_rows_separate_from_complete_counts() {
         subject: "Matematica".into(),
         date,
         lesson_number: None,
+        lesson_time: None,
         period: Period::First,
         status: Status::Unknown,
     }];
@@ -136,6 +137,7 @@ fn subject_absence_totals_require_both_semesters_and_identified_periods() {
         subject: "Matematica".into(),
         date: "2026-11-24".parse().unwrap(),
         lesson_number: None,
+        lesson_time: None,
         period: Period::Unknown,
         status: Status::Excused,
     }];

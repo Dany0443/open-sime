@@ -27,13 +27,28 @@ pub enum Destination {
 
 pub fn home(
     ui: &mut egui::Ui,
-    overview: Option<&Overview>,
+    overview: View<'_, PortalData>,
     schedule: View<'_, PortalData>,
     grades: Option<&Gradebook>,
     now: SchoolClock,
 ) -> Option<Destination> {
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
+    let pending = matches!(
+        overview,
+        View::Idle
+            | View::Loading {
+                previous: None,
+                preview: None,
+            }
+    );
+    let overview = match crate::verified(overview) {
+        Some(PortalData::Overview(data)) => Some(data.as_ref()),
+        _ => None,
+    };
+    if overview.is_some_and(|data| data.has_cached_sections) {
+        ui.label(locale.text(Message::OverviewCachedSections));
+    }
     let reports = available_reports(overview, grades);
     let mut recent = recent_marks(overview, reports);
     recent.truncate(5);
@@ -42,65 +57,87 @@ pub fn home(
     if !wide {
         live(ui, &schedule, now, p);
     }
-    metrics(ui, overview, reports, recent.first().copied(), p);
+    if pending && grades.is_none() {
+        appearance::loading_surface(ui, 160.0);
+    } else {
+        metrics(ui, overview, reports, recent.first().copied(), p);
+    }
     let previews = |ui: &mut egui::Ui| {
-        let grades = panel(ui, p.low, 32, 20, |ui| {
-            let destination = heading(
-                ui,
-                locale.text(Message::RecentGrades),
-                locale.text(Message::AllMarks),
-                p,
-            );
-            match overview.and_then(|data| data.recent_grades.as_deref()) {
-                _ if !recent.is_empty() => {
-                    for (subject, mark) in &recent {
-                        panel(ui, p.container, 24, 10, |ui| {
-                            ui.horizontal(|ui| {
-                                grade_view::badge(ui, mark, p);
-                                mark_text(ui, subject, mark, |day| locale.long_date(day), p.muted);
+        let grades = if pending && recent.is_empty() {
+            appearance::loading_surface(ui, 220.0);
+            false
+        } else {
+            panel(ui, p.low, 32, 20, |ui| {
+                let destination = heading(
+                    ui,
+                    locale.text(Message::RecentGrades),
+                    locale.text(Message::AllMarks),
+                    p,
+                );
+                match overview.and_then(|data| data.recent_grades.as_deref()) {
+                    _ if !recent.is_empty() => {
+                        for (subject, mark) in &recent {
+                            panel(ui, p.container, 24, 10, |ui| {
+                                ui.horizontal(|ui| {
+                                    grade_view::badge(ui, mark, p);
+                                    mark_text(
+                                        ui,
+                                        subject,
+                                        mark,
+                                        |day| locale.long_date(day),
+                                        p.muted,
+                                    );
+                                });
                             });
-                        });
+                        }
+                    }
+                    Some([]) => empty(
+                        ui,
+                        locale.text(Message::NoGradesTitle),
+                        locale.text(Message::NoGradesSub),
+                        p,
+                    ),
+                    _ => {
+                        ui.label(
+                            RichText::new(locale.text(Message::RecentUnavailable)).color(p.muted),
+                        );
                     }
                 }
-                Some([]) => empty(
+                destination
+            })
+        };
+        let homework = if pending {
+            appearance::loading_surface(ui, 200.0);
+            false
+        } else {
+            panel(ui, p.low, 32, 20, |ui| {
+                let destination = heading(
                     ui,
-                    locale.text(Message::NoGradesTitle),
-                    locale.text(Message::NoGradesSub),
+                    locale.text(Message::HomeworkPreview),
+                    locale.text(Message::AllHomework),
                     p,
-                ),
-                _ => {
-                    ui.label(RichText::new(locale.text(Message::RecentUnavailable)).color(p.muted));
-                }
-            }
-            destination
-        });
-        let homework = panel(ui, p.low, 32, 20, |ui| {
-            let destination = heading(
-                ui,
-                locale.text(Message::HomeworkPreview),
-                locale.text(Message::AllHomework),
-                p,
-            );
-            match overview.and_then(|data| data.homework.as_deref()) {
-                Some([]) => empty(
-                    ui,
-                    locale.text(Message::NoHomeworkTitle),
-                    locale.text(Message::NoHomeworkSub),
-                    p,
-                ),
-                Some(tasks) => {
-                    for task in ordered_homework(tasks, now.day).into_iter().take(4) {
-                        task_row(ui, task, now.day, p, true);
+                );
+                match overview.and_then(|data| data.homework.as_deref()) {
+                    Some([]) => empty(
+                        ui,
+                        locale.text(Message::NoHomeworkTitle),
+                        locale.text(Message::NoHomeworkSub),
+                        p,
+                    ),
+                    Some(tasks) => {
+                        for task in ordered_homework(tasks, now.day).into_iter().take(4) {
+                            task_row(ui, task, now.day, p, true);
+                        }
+                    }
+                    None => {
+                        ui.label(
+                            RichText::new(locale.text(Message::HomeworkUnavailable)).color(p.muted),
+                        );
                     }
                 }
-                None => {
-                    ui.label(
-                        RichText::new(locale.text(Message::HomeworkUnavailable)).color(p.muted),
-                    );
-                }
-            }
-            destination
-        });
+                destination
+            })
+        };
         if grades {
             Some(Destination::Grades)
         } else if homework {
@@ -1067,6 +1104,63 @@ fn format_average(locale: Locale, hundredths: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_reserves_preview_space_while_the_overview_loads() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        Locale::En.apply(&ctx);
+        let now = SchoolClock {
+            day: "2026-11-24".parse().unwrap(),
+            minute: 8 * 60,
+        };
+        let draw = |loading| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(720.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let overview = if loading {
+                            View::Loading {
+                                previous: None,
+                                preview: None,
+                            }
+                        } else {
+                            View::Unavailable {
+                                previous: None,
+                                error: open_sime_native::LoadError::Network,
+                            }
+                        };
+                        home(ui, overview, View::Idle, None, now);
+                    });
+                },
+            )
+        };
+        let pending = draw(true);
+        let heights: Vec<_> = pending
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == Palette::current(&ctx).container => {
+                    Some(rect.rect.height())
+                }
+                _ => None,
+            })
+            .collect();
+        for height in [160.0, 200.0, 220.0] {
+            assert!(heights.contains(&height));
+        }
+        let failed = draw(false);
+        let unavailable = Locale::En.text(Message::HomeworkUnavailable);
+        assert!(failed.shapes.iter().any(|shape| matches!(
+            &shape.shape, egui::Shape::Text(text) if text.galley.job.text == unavailable
+        )));
+    }
     use open_sime_native::{
         LoadError,
         grades::{Period, Qualifier, Scale},

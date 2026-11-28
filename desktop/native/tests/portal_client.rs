@@ -340,7 +340,7 @@ impl open_sime_native::portal::client::GradeDocuments for Documents {
 }
 
 #[test]
-fn an_inline_semester_survives_an_unrecognized_secondary_report() {
+fn an_inline_semester_is_visible_before_and_survives_a_failed_secondary_report() {
     use open_sime_native::{
         portal::client::{PortalData, PortalQuery},
         worker::AgendaTransport,
@@ -366,7 +366,14 @@ fn an_inline_semester_survives_an_unrecognized_secondary_report() {
     let PortalData::Grades(grades) = signed
         .session
         .read("id_101", |portal, page| {
-            portal.load(page, PortalQuery::Grades)
+            portal.load_with_preview(page, PortalQuery::Grades, |preview| {
+                assert_eq!(expected.borrow().front().unwrap().1, AJAX);
+                let PortalData::Grades(preview) = preview else {
+                    panic!("expected a gradebook preview");
+                };
+                assert_eq!(preview.first.unwrap()[0].label, "Synthetic mathematics");
+                assert!(preview.second.is_err());
+            })
         })
         .unwrap()
     else {

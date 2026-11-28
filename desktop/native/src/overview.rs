@@ -39,7 +39,7 @@ impl AttendanceReport {
     }
 
     pub(crate) fn needs_calendar_details(&self) -> bool {
-        self.rows.as_ref().is_none_or(Vec::is_empty)
+        !self.has_complete_details()
             && matches!((self.first, self.second),
                 (Some(first), Some(second)) if first.total > 0 || second.total > 0)
     }
@@ -154,4 +154,44 @@ fn restore_if_missing<T>(current: &mut Option<T>, previous: Option<T>) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+#[test]
+fn partial_attendance_can_recover_through_the_calendar() {
+    let date = "2026-10-24".parse().unwrap();
+    let absence = |id: &str, subject: &str| Absence {
+        id: id.into(),
+        subject: subject.into(),
+        date,
+        lesson_number: None,
+        lesson_time: None,
+        period: Period::Unknown,
+        status: Status::Excused,
+    };
+    let first = absence("synthetic-1", "Fizică");
+    let mut report = AttendanceReport {
+        first: Some(ReportedTotals {
+            total: 2,
+            excused: Some(2),
+            unexcused: Some(0),
+        }),
+        second: Some(ReportedTotals {
+            total: 0,
+            excused: Some(0),
+            unexcused: Some(0),
+        }),
+        rows: Some(vec![first.clone()]),
+    };
+    assert!(report.needs_calendar_details());
+    report.accept_calendar_details(vec![absence("synthetic-other", "Chimie")]);
+    assert_eq!(report.rows.as_ref().unwrap()[0].id, first.id);
+    assert!(report.needs_calendar_details());
+
+    report.accept_calendar_details(vec![first, absence("synthetic-2", "Biologie")]);
+    assert!(!report.needs_calendar_details());
+    assert_eq!(
+        report.for_period(Period::First).coverage(),
+        Coverage::Complete
+    );
 }

@@ -306,3 +306,18 @@ pub fn spinner(ui: &mut egui::Ui) {
         ui.spinner();
     }
 }
+
+pub fn loading_surface(ui: &mut egui::Ui, height: f32) {
+    let p = Palette::current(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect(
+        rect,
+        24,
+        p.container,
+        p.control_border(),
+        egui::StrokeKind::Inside,
+    );
+}

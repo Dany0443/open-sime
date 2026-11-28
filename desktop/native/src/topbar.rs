@@ -184,9 +184,27 @@ fn account(ui: &mut egui::Ui, avatar: &str, locale: Locale, p: Palette) -> Optio
         p.on_secondary_container,
     );
     let popup_id = egui::Popup::default_response_id(&button);
+    let opened = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let motion_id = popup_id.with("entrance");
+    let now = ui.input(|input| input.time);
+    let gap = if appearance::options(ui.ctx()).reduce_motion {
+        6.0
+    } else if button.clicked() && !opened {
+        ui.ctx().data_mut(|data| data.insert_temp(motion_id, now));
+        0.0
+    } else if opened {
+        let started = ui.ctx().data(|data| data.get_temp::<f64>(motion_id));
+        let gap = account_menu_gap(started.map_or(0.16, |started| now - started));
+        if gap < 6.0 {
+            ui.ctx().request_repaint();
+        }
+        gap
+    } else {
+        6.0
+    };
     let result = egui::Popup::menu(&button)
         .align(egui::RectAlign::BOTTOM_END)
-        .gap(6.0)
+        .gap(gap)
         .width(220.0)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(
@@ -242,6 +260,10 @@ fn account(ui: &mut egui::Ui, avatar: &str, locale: Locale, p: Palette) -> Optio
     result.and_then(|popup| popup.inner)
 }
 
+fn account_menu_gap(elapsed: f64) -> f32 {
+    6.0 * egui::emath::easing::cubic_out((elapsed / 0.16).clamp(0.0, 1.0) as f32)
+}
+
 fn menu_item(ui: &mut egui::Ui, label: &str, icon: Icon, p: Palette) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
@@ -266,6 +288,14 @@ fn menu_item(ui: &mut egui::Ui, label: &str, icon: Icon, p: Palette) -> Response
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_menu_settles_at_its_anchor_gap() {
+        assert_eq!(account_menu_gap(0.0), 0.0);
+        assert!((3.0..6.0).contains(&account_menu_gap(0.08)));
+        assert_eq!(account_menu_gap(0.16), 6.0);
+        assert_eq!(account_menu_gap(1.0), 6.0);
+    }
 
     #[test]
     fn sync_indicator_is_indeterminate_and_respects_reduced_motion() {

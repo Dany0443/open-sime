@@ -256,14 +256,7 @@ impl CalendarDocuments for Documents {
                     return None;
                 }
                 let (day, start_minute) = start.school;
-                let (end_day, end_minute) = end.school;
-                let end_minute = if end_day == day {
-                    end_minute
-                } else if end_minute == 0 && day.shift_days(1) == Some(end_day) {
-                    24 * 60
-                } else {
-                    return None;
-                };
+                let end_minute = lesson_end_minute(day, end.school)?;
                 let doc = Html::parse_fragment(&event.title);
                 let field = |query| {
                     doc.select(&selector(query))
@@ -349,6 +342,9 @@ impl CalendarDocuments for Documents {
                     subject,
                     date,
                     lesson_number: None,
+                    lesson_time: lesson_end_minute(date, end.school)
+                        .filter(|&end_minute| end_minute > minute)
+                        .map(|end_minute| (minute, end_minute)),
                     period: Period::Unknown,
                     status,
                 },
@@ -361,6 +357,16 @@ impl CalendarDocuments for Documents {
 struct CalendarTimestamp {
     school: (LocalDate, u16),
     utc: (LocalDate, u16),
+}
+
+fn lesson_end_minute(day: LocalDate, (end_day, minute): (LocalDate, u16)) -> Option<u16> {
+    if end_day == day {
+        Some(minute)
+    } else if minute == 0 && day.shift_days(1) == Some(end_day) {
+        Some(24 * 60)
+    } else {
+        None
+    }
 }
 
 fn calendar_timestamp(value: &str) -> Option<CalendarTimestamp> {
@@ -758,6 +764,7 @@ fn absences(raw: &str) -> Option<Vec<Absence>> {
                 subject,
                 date,
                 lesson_number: (order != 0).then_some(order),
+                lesson_time: None,
                 period: Period::Unknown,
                 status,
             })

@@ -64,11 +64,11 @@ impl Item {
     }
 }
 
-pub fn show(ctx: &egui::Context, section: &mut Section, settings: &mut Settings) {
+pub fn show(ctx: &egui::Context, section: &mut Section, settings: &mut Settings) -> bool {
     let p = Palette::current(ctx);
     let layout = Layout::for_width(ctx.content_rect().width());
     if layout == Layout::Bottom {
-        egui::TopBottomPanel::bottom("primary-navigation")
+        return egui::TopBottomPanel::bottom("primary-navigation")
             .exact_height(71.0)
             .frame(
                 egui::Frame::new()
@@ -87,9 +87,9 @@ pub fn show(ctx: &egui::Context, section: &mut Section, settings: &mut Settings)
                     divider.y,
                     Stroke::new(1.0_f32, p.divider.gamma_multiply(0.5)),
                 );
-                group(ui, &PRIMARY, layout, p, section, settings);
-            });
-        return;
+                group(ui, &PRIMARY, layout, p, section, settings)
+            })
+            .inner;
     }
 
     let wide = layout == Layout::Drawer;
@@ -131,23 +131,28 @@ pub fn show(ctx: &egui::Context, section: &mut Section, settings: &mut Settings)
                 );
                 ui.add_space(9.0);
             }
-            group(ui, &PRIMARY, layout, p, section, settings);
-            ui.with_layout(egui::Layout::bottom_up(Align::Min), |ui| {
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 125.0 + gap),
-                    egui::Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.painter().hline(
-                            ui.max_rect().x_range(),
-                            ui.cursor().top(),
-                            Stroke::new(1.0_f32, p.divider),
-                        );
-                        ui.add_space(13.0);
-                        group(ui, &PINNED, layout, p, section, settings);
-                    },
-                );
-            });
-        });
+            let primary = group(ui, &PRIMARY, layout, p, section, settings);
+            let pinned = ui
+                .with_layout(egui::Layout::bottom_up(Align::Min), |ui| {
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width(), 125.0 + gap),
+                        egui::Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.painter().hline(
+                                ui.max_rect().x_range(),
+                                ui.cursor().top(),
+                                Stroke::new(1.0_f32, p.divider),
+                            );
+                            ui.add_space(13.0);
+                            group(ui, &PINNED, layout, p, section, settings)
+                        },
+                    )
+                    .inner
+                })
+                .inner;
+            primary || pinned
+        })
+        .inner
 }
 
 fn group(
@@ -157,7 +162,7 @@ fn group(
     p: Palette,
     section: &mut Section,
     settings: &mut Settings,
-) {
+) -> bool {
     let horizontal = layout == Layout::Bottom;
     let group_id = ui.id();
     let id = |item| group_id.with(item);
@@ -186,6 +191,7 @@ fn group(
         }
     }
     let mut draw = |ui: &mut egui::Ui| {
+        let mut selected_page = false;
         let gap = match layout {
             Layout::Bottom => 2.0,
             Layout::Rail => 10.0,
@@ -202,16 +208,20 @@ fn group(
             let response = button(ui, item, id(item), layout, p, width, *section);
             if response.clicked() {
                 match item {
-                    Item::Page(page) => *section = page,
+                    Item::Page(page) => {
+                        *section = page;
+                        selected_page = true;
+                    }
                     Item::Settings => settings.open(response.id),
                 }
             }
         }
+        selected_page
     };
     if horizontal {
-        ui.horizontal(draw);
+        ui.horizontal(draw).inner
     } else {
-        draw(ui);
+        draw(ui)
     }
 }
 
@@ -380,6 +390,7 @@ mod tests {
             };
             let mut frame = |events| {
                 let mut ids = [egui::Id::NULL; 2];
+                let mut activated = false;
                 let _ = ctx.run(
                     egui::RawInput {
                         events,
@@ -388,19 +399,24 @@ mod tests {
                     |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
                             ids = [ui.id().with(PRIMARY[0]), ui.id().with(PRIMARY[4])];
-                            group(ui, &PRIMARY, layout, p, &mut section, &mut settings);
+                            activated = group(ui, &PRIMARY, layout, p, &mut section, &mut settings);
                         });
                     },
                 );
-                (ids, section)
+                (ids, section, activated)
             };
-            let ([first, last], _) = frame(Vec::new());
+            let ([first, last], _, _) = frame(Vec::new());
             ctx.memory_mut(|memory| memory.request_focus(first));
-            let (_, active) = frame(vec![key(arrow)]);
+            let (_, active, activated) = frame(vec![key(arrow)]);
             assert!(active == Section::Home);
+            assert!(!activated);
             assert_eq!(ctx.memory(|memory| memory.focused()), Some(last));
-            let (_, active) = frame(vec![key(Key::Enter)]);
+            let (_, active, activated) = frame(vec![key(Key::Enter)]);
             assert!(active == Section::Homework);
+            assert!(activated);
+            let (_, active, reselected) = frame(vec![key(Key::Space)]);
+            assert!(active == Section::Homework);
+            assert!(reselected);
         }
     }
 }

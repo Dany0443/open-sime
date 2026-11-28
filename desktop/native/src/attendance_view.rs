@@ -12,7 +12,7 @@ use crate::{
     appearance::{self, Palette},
     grade_view,
     locale::{Locale, Message},
-    schedule_view::chip,
+    schedule_view::{chip, hour},
 };
 
 type Selection = (String, egui::Id);
@@ -358,6 +358,17 @@ fn subject_groups(
 
 pub fn row(ui: &mut egui::Ui, record: &Absence, p: Palette) {
     let locale = Locale::current(ui.ctx());
+    let lesson = record
+        .lesson_number
+        .map(|number| locale.format(Message::LessonPeriod, &[("period", number.to_string())]));
+    let time = record
+        .lesson_time
+        .map(|(start, end)| format!("{} - {}", hour(start), hour(end)));
+    let details = [lesson, time]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
     let hovered = ui.rect_contains_pointer(egui::Rect::from_min_size(
         ui.next_widget_position(),
         egui::vec2(ui.available_width(), 80.0),
@@ -393,10 +404,8 @@ pub fn row(ui: &mut egui::Ui, record: &Absence, p: Palette) {
                 let body = |ui: &mut egui::Ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.label(appearance::display(&record.subject, 16.0));
-                    if let Some(number) = record.lesson_number {
-                        let lesson =
-                            locale.format(Message::LessonPeriod, &[("period", number.to_string())]);
-                        ui.label(RichText::new(lesson).color(p.muted).size(14.0));
+                    if !details.is_empty() {
+                        ui.label(RichText::new(&details).color(p.muted).size(14.0));
                     }
                 };
                 if compact {
@@ -427,11 +436,7 @@ pub fn row(ui: &mut egui::Ui, record: &Absence, p: Palette) {
                             ui.allocate_ui_with_layout(
                                 egui::vec2(
                                     ui.available_width(),
-                                    if record.lesson_number.is_some() {
-                                        40.0
-                                    } else {
-                                        20.0
-                                    },
+                                    if details.is_empty() { 20.0 } else { 40.0 },
                                 ),
                                 egui::Layout::top_down(egui::Align::Min),
                                 body,
@@ -509,7 +514,8 @@ mod tests {
             id: "synthetic".into(),
             subject: "Synthetic course".into(),
             date: "2026-10-01".parse().unwrap(),
-            lesson_number: Some(2),
+            lesson_number: None,
+            lesson_time: Some((540, 585)),
             period: Period::First,
             status: Status::Unexcused,
         };
@@ -541,6 +547,8 @@ mod tests {
                     .unwrap()
             };
             let subject = text(record.subject.as_str());
+            let time = text("09:00 - 09:45");
+            assert!(time.pos.y > subject.pos.y);
             let badge = text(Locale::Ro.text(Message::AbsStatusUnexcused));
             assert!(badge.pos.x + badge.galley.size().x < width - 20.0);
             if compact {
@@ -560,6 +568,7 @@ mod tests {
             subject: "Synthetic course".into(),
             date: "2026-10-01".parse().unwrap(),
             lesson_number: Some(2),
+            lesson_time: None,
             period: Period::First,
             status: Status::Excused,
         };
@@ -637,6 +646,7 @@ mod tests {
             subject: "Synthetic course".into(),
             date,
             lesson_number: Some(4),
+            lesson_time: None,
             period: Period::Unknown,
             status: Status::Unknown,
         }]);

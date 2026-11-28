@@ -283,8 +283,10 @@ fn attendance_calendar_requires_structured_absence_markers() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].subject, "Fizica");
     assert_eq!(rows[0].status, Status::Unexcused);
+    assert_eq!(rows[0].lesson_time, Some((540, 585)));
     assert_eq!(rows[1].subject, "Biologie");
     assert_eq!(rows[1].status, Status::Excused);
+    assert_eq!(rows[1].lesson_time, Some((600, 645)));
     assert!(rows.iter().all(|row| row.lesson_number.is_none()));
 
     let body = serde_json::json!([{
@@ -298,6 +300,16 @@ fn attendance_calendar_requires_structured_absence_markers() {
             .unwrap()
             .is_empty()
     );
+
+    let body = serde_json::json!([{
+        "start": "2026-10-24T20:30:00Z",
+        "end": "2026-10-24T21:00:00Z",
+        "className": "motivat",
+        "title": "<span class=\"lesson-text-wrap\">Sintetic</span>",
+    }]);
+    let rows = Documents.calendar_absences(&body.to_string()).unwrap();
+    assert_eq!(rows[0].date, "2026-10-24".parse().unwrap());
+    assert_eq!(rows[0].lesson_time, Some((1410, 1440)));
 }
 
 #[test]

@@ -68,24 +68,31 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
     };
     let p = Palette::current(ui.ctx());
     let width = ui.available_width();
-    let gap = if width < 340.0 { 3.0 } else { 6.0 };
-    let width_of_day = ((width - 96.0 - 6.0 * gap) / 5.0).max(0.0);
-    let previous = week.step(*selected, -1);
-    let next = week.step(*selected, 1);
+    let arrows_inline = width >= 7.0 * 48.0;
+    let day_space = if arrows_inline { width - 96.0 } else { width };
+    let gaps = if arrows_inline { 6.0 } else { 4.0 };
+    let gap = ((day_space - 5.0 * 48.0) / gaps).clamp(0.0, 6.0);
+    let width_of_day = (day_space - gaps * gap) / 5.0;
+    let step = |ui: &mut egui::Ui, selected: &mut LocalDate, delta| {
+        let target = week.step(*selected, delta);
+        let (icon, title) = if delta < 0 {
+            (Icon::ChevronLeft, Message::PrevDay)
+        } else {
+            (Icon::ChevronRight, Message::NextDay)
+        };
+        if step_button(ui, icon, locale.text(title), target.is_some(), p)
+            && let Some(day) = target
+        {
+            *selected = day;
+        }
+    };
     ui.allocate_ui_with_layout(
         egui::vec2(width, 62.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            if step_button(
-                ui,
-                Icon::ChevronLeft,
-                locale.text(Message::PrevDay),
-                previous.is_some(),
-                p,
-            ) && let Some(day) = previous
-            {
-                *selected = day;
+            if arrows_inline {
+                step(ui, selected, -1);
             }
             for (index, label) in locale.weekdays_short().into_iter().enumerate() {
                 let Some(day) = week.first.shift_days(index as i8) else {
@@ -167,18 +174,19 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
                     *selected = day;
                 }
             }
-            if step_button(
-                ui,
-                Icon::ChevronRight,
-                locale.text(Message::NextDay),
-                next.is_some(),
-                p,
-            ) && let Some(day) = next
-            {
-                *selected = day;
+            if arrows_inline {
+                step(ui, selected, 1);
             }
         },
     );
+    if !arrows_inline {
+        ui.horizontal(|ui| {
+            step(ui, selected, -1);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                step(ui, selected, 1);
+            });
+        });
+    }
 }
 
 fn step_button(ui: &mut egui::Ui, icon: Icon, title: &str, enabled: bool, p: Palette) -> bool {
@@ -544,7 +552,9 @@ mod tests {
     fn weekday_picker_exposes_the_selected_day_and_disabled_week_edges() {
         let today = date("2026-01-05");
         for (width, selected_day, previous_disabled, next_disabled) in [
+            (280.0, today, true, false),
             (320.0, today, true, false),
+            (355.0, today, true, false),
             (720.0, date("2026-01-09"), false, true),
         ] {
             let ctx = egui::Context::default();
@@ -580,16 +590,26 @@ mod tests {
                 assert!(rect.width() >= 48.0 && rect.height() >= 48.0);
                 assert!(rect.x0 >= 0.0 && rect.x1 <= f64::from(width));
             }
-            let label = if selected_day == today {
-                format!(
-                    "{} · {}",
-                    Locale::Ro.long_date(today),
-                    Locale::Ro.text(Message::Today)
-                )
-            } else {
-                Locale::Ro.long_date(selected_day)
-            };
-            assert_eq!(node(&label).toggled(), Some(egui::accesskit::Toggled::True));
+            for index in 0..5 {
+                let day = today.shift_days(index).unwrap();
+                let label = if day == today {
+                    format!(
+                        "{} · {}",
+                        Locale::Ro.long_date(today),
+                        Locale::Ro.text(Message::Today)
+                    )
+                } else {
+                    Locale::Ro.long_date(day)
+                };
+                let weekday = node(&label);
+                let rect = weekday.bounds().unwrap();
+                assert!(rect.width() >= 47.99 && rect.height() >= 48.0);
+                assert!(rect.x0 >= 0.0 && rect.x1 <= f64::from(width));
+                assert_eq!(
+                    weekday.toggled() == Some(egui::accesskit::Toggled::True),
+                    day == selected_day
+                );
+            }
         }
     }
 

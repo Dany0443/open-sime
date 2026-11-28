@@ -7,6 +7,7 @@ fn row(id: &str, subject: &str, period: Period, status: Status) -> Absence {
         subject: subject.into(),
         date: "2026-11-24".parse().unwrap(),
         lesson_number: None,
+        lesson_time: None,
         period,
         status,
     }
@@ -91,6 +92,14 @@ fn chronological_rows_use_the_portal_lesson_order_within_a_day() {
             lesson_number: Some(2),
             ..row("second", "Fizică", Period::First, Status::Unknown)
         },
+        Absence {
+            lesson_time: Some((600, 645)),
+            ..row("later", "Chimie", Period::First, Status::Excused)
+        },
+        Absence {
+            lesson_time: Some((540, 585)),
+            ..row("earlier", "Matematică", Period::First, Status::Excused)
+        },
         row("unknown", "Biologie", Period::First, Status::Unexcused),
     ];
     let report = Attendance::reconcile(Period::First, None, Some(&rows));
@@ -99,5 +108,5 @@ fn chronological_rows_use_the_portal_lesson_order_within_a_day() {
         .iter()
         .map(|record| record.id.as_str())
         .collect();
-    assert_eq!(ids, ["second", "sixth", "unknown"]);
+    assert_eq!(ids, ["second", "sixth", "earlier", "later", "unknown"]);
 }

@@ -523,7 +523,20 @@ impl<H: PortalHttp, D: CalendarDocuments> PortalClient<H, D> {
 
 impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
     pub fn grades(&mut self, page: &StudentPage) -> Result<Gradebook, SessionError> {
+        self.grades_with_preview(page, |_| {})
+    }
+
+    fn grades_with_preview(
+        &mut self,
+        page: &StudentPage,
+        preview: impl FnOnce(&[Subject]),
+    ) -> Result<Gradebook, SessionError> {
         let first = keep_report(self.semester_report(page, Period::First))?;
+        if let Ok(rows) = &first
+            && !rows.is_empty()
+        {
+            preview(rows);
+        }
         let second = keep_report(self.semester_report(page, Period::Second))?;
         if let (Err(error), Err(_)) = (&first, &second) {
             return Err(*error);
@@ -590,8 +603,11 @@ impl<H: PortalHttp, D: OverviewDocuments + CalendarDocuments> PortalClient<H, D>
         }
         let mut overview = parsed.data;
         if overview.attendance.needs_calendar_details() {
-            // At most one additional read, bounded to the current school year.
-            overview.attendance.rows = None;
+            // Use one school-year calendar read when the dashboard rows don't
+            // account for its totals. Keep available rows if it can't fill the gap.
+            if overview.attendance.rows.as_ref().is_some_and(Vec::is_empty) {
+                overview.attendance.rows = None;
+            }
             preview(&overview);
             let rows = keep_report(self.attendance_calendar(page, today))?;
             if let Ok(rows) = rows {
@@ -696,12 +712,19 @@ impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments + GradeDocuments + Ov
         query: PortalQuery,
         preview: impl FnOnce(PortalData),
     ) -> Result<PortalData, SessionError> {
-        if query == PortalQuery::Overview {
-            self.load_current_overview(page, |overview| {
+        match query {
+            PortalQuery::Overview => self.load_current_overview(page, |overview| {
                 preview(PortalData::Overview(Box::new(overview.clone())))
-            })
-        } else {
-            self.load(page, query)
+            }),
+            PortalQuery::Grades => self
+                .grades_with_preview(page, |first| {
+                    preview(PortalData::Grades(Gradebook::new(
+                        Ok(first.to_vec()),
+                        Err(SessionError::IncompleteDashboard),
+                    )));
+                })
+                .map(PortalData::Grades),
+            _ => self.load(page, query),
         }
     }
 }

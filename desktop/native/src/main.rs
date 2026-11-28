@@ -91,6 +91,8 @@ struct Desktop {
     restore_subject_focus: Option<egui::Id>,
     section: Section,
     section_entered: Option<(Section, f64)>,
+    scroll_to_top: bool,
+    startup_refresh_pending: bool,
     day: LocalDate,
     period: Option<Period>,
     error: Option<Message>,
@@ -112,6 +114,8 @@ impl Desktop {
             restore_subject_focus: None,
             section,
             section_entered: None,
+            scroll_to_top: false,
+            startup_refresh_pending: true,
             day: today(),
             period: None,
             error: None,
@@ -366,7 +370,14 @@ impl Desktop {
                 ..
             }
         );
-        topbar::sync_progress(ui, self.agenda.sync_state() == SyncState::Running);
+        topbar::sync_progress(
+            ui,
+            self.agenda.sync_state() == SyncState::Running
+                || matches!(
+                    self.agenda.data(&PortalQuery::Overview),
+                    View::Loading { previous: None, .. }
+                ),
+        );
         let action = topbar::show(
             ui,
             self.section.title(locale, simple),
@@ -377,6 +388,7 @@ impl Desktop {
         );
         if matches!(action, Some(topbar::AccountAction::Profile)) {
             self.section = Section::Profile;
+            self.scroll_to_top = true;
         }
         if matches!(action, Some(topbar::AccountAction::Logout)) {
             self.student_labels.clear();
@@ -416,6 +428,11 @@ impl Desktop {
         ) {
             ui.ctx()
                 .request_repaint_after(Duration::from_secs(60 - seconds % 60));
+        }
+        let query = self.query();
+        if self.startup_refresh_pending && self.agenda.sync(startup_queries(query, now.day)) {
+            self.startup_refresh_pending = false;
+            ui.ctx().request_repaint();
         }
         let sync = self.agenda.sync_state();
         ui.horizontal_wrapped(|ui| {
@@ -460,17 +477,14 @@ impl Desktop {
                 ui.ctx().request_repaint_after(Duration::from_secs(1));
             }
         });
-        let query = self.query();
         let today_schedule = CalendarRange::school_week(now.day)
             .ok()
             .map(PortalQuery::Timetable);
         let teacher_calendar = PortalQuery::teacher_calendar(now.day);
-        self.agenda.load_if_idle(query);
-        if self.section == Section::Home
-            && !matches!(self.agenda.data(&query), View::Idle | View::Loading { .. })
-            && let Some(schedule) = today_schedule
-        {
-            self.agenda.load_if_idle(schedule);
+        for resource in visible_queries(self.section, query, today_schedule) {
+            if self.agenda.load_if_idle(resource) {
+                break;
+            }
         }
         if self.section == Section::Profile {
             self.load_teacher_sources(teacher_calendar);
@@ -490,7 +504,7 @@ impl Desktop {
             &student,
             (self.section == Section::Timetable).then_some(self.day),
         ));
-        if entering {
+        if std::mem::take(&mut self.scroll_to_top) || entering {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
         let selected = scroll
@@ -519,13 +533,6 @@ impl Desktop {
                         }
                         _ => {}
                     }
-                    let overview = match verified(overview) {
-                        Some(PortalData::Overview(overview)) => Some(overview.as_ref()),
-                        _ => None,
-                    };
-                    if overview.is_some_and(|data| data.has_cached_sections) {
-                        ui.label(locale.text(Message::OverviewCachedSections));
-                    }
                     let grades = match verified(self.agenda.data(&PortalQuery::Grades)) {
                         Some(PortalData::Grades(grades)) => Some(grades),
                         _ => None,
@@ -552,6 +559,13 @@ impl Desktop {
                     View::Loading {
                         preview: Some(_),
                         ..
+                    }
+                );
+                let using_preview = matches!(
+                    view,
+                    View::Loading {
+                        previous: None,
+                        preview: Some(_),
                     }
                 );
                 let data = match view {
@@ -583,7 +597,7 @@ impl Desktop {
                     ui.label(locale.text(Message::OverviewCachedSections));
                 }
                 match data {
-                    Some(PortalData::Grades(book)) => grade_view::grades(ui, book),
+                    Some(PortalData::Grades(book)) => grade_view::grades(ui, book, using_preview),
                     Some(PortalData::Overview(data)) => match self.section {
                         Section::Attendance => {
                             let period = self.period.get_or_insert_with(|| {
@@ -773,6 +787,24 @@ impl Desktop {
             }
         }
     }
+}
+
+fn visible_queries(
+    section: Section,
+    page: PortalQuery,
+    today_schedule: Option<PortalQuery>,
+) -> impl Iterator<Item = PortalQuery> {
+    let follow_up = if section == Section::Home {
+        today_schedule
+    } else {
+        (page != PortalQuery::Overview).then_some(PortalQuery::Overview)
+    };
+    [Some(page), follow_up].into_iter().flatten()
+}
+
+fn startup_queries(page: PortalQuery, today: LocalDate) -> impl Iterator<Item = PortalQuery> {
+    // App::sync deduplicates the current page and the standard refresh list.
+    std::iter::once(page).chain(PortalQuery::for_sync(today, None))
 }
 
 fn using_cached(view: &View<'_, PortalData>) -> bool {
@@ -984,12 +1016,14 @@ impl eframe::App for Desktop {
         if !signed_in {
             self.student_labels.clear();
             self.period = None;
+            self.startup_refresh_pending = true;
+            self.scroll_to_top = false;
             if self.section_entered.take().is_some() {
                 self.day = today();
             }
         }
-        if signed_in {
-            navigation::show(ctx, &mut self.section, &mut self.settings);
+        if signed_in && navigation::show(ctx, &mut self.section, &mut self.settings) {
+            self.scroll_to_top = true;
         }
         let p = Palette::current(ctx);
         let inset = if ctx.content_rect().width() < 600.0 {
@@ -1066,6 +1100,23 @@ fn main() -> eframe::Result {
             Ok(Box::new(Desktop::new(&cc.egui_ctx)))
         }),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn startup_prioritizes_the_open_page_and_includes_both_grade_reports() {
+    let day = "2026-11-24".parse().unwrap();
+    let calendar = PortalQuery::Timetable(CalendarRange::school_week(day).unwrap());
+    for page in [PortalQuery::Overview, PortalQuery::Grades, calendar] {
+        let mut queries = startup_queries(page, day);
+        assert!(queries.next() == Some(page));
+        assert!(queries.eq([
+            PortalQuery::Overview,
+            PortalQuery::Grades,
+            calendar,
+            PortalQuery::teacher_calendar(day).unwrap(),
+        ]));
+    }
 }
 
 #[cfg(test)]

@@ -131,7 +131,11 @@ pub fn has_subject(book: &Gradebook, label: &str) -> bool {
     found
 }
 
-pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)> {
+pub fn grades(
+    ui: &mut egui::Ui,
+    book: &Gradebook,
+    second_pending: bool,
+) -> Option<(String, egui::Id)> {
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
     if book.first.is_err() {
@@ -139,7 +143,9 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
     } else if book.semester_cached(Period::First) {
         ui.label(locale.text(Message::ReportFirstCached));
     }
-    if book.second.is_err() {
+    if second_pending {
+        ui.label(locale.text(Message::SyncSyncing));
+    } else if book.second.is_err() {
         ui.label(locale.text(Message::ReportSecondUnavailable));
     } else if book.semester_cached(Period::Second) {
         ui.label(locale.text(Message::ReportSecondCached));
@@ -201,8 +207,7 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
                 for (i, row) in rows.iter().enumerate() {
                     ui.add(egui::Separator::default().spacing(1.0));
                     let background = if i % 2 == 0 { p.low } else { p.container };
-                    egui::Frame::new()
-                        .fill(background)
+                    let mut surface = egui::Frame::new()
                         .corner_radius(if i + 1 == rows.len() {
                             egui::CornerRadius {
                                 nw: 0,
@@ -214,23 +219,37 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
                             0.into()
                         })
                         .inner_margin(egui::Margin::symmetric(16, 12))
-                        .show(ui, |ui| {
-                            ui.columns(4, |cols| {
-                                if let Some(id) = subject_link(&mut cols[0], row, false, p) {
-                                    selected = Some((row.label.to_owned(), id));
-                                }
-                                for (col, (period, _)) in cols[1..].iter_mut().zip(PERIODS) {
-                                    grade_pills(
-                                        col,
-                                        row,
-                                        period,
-                                        missing_marks(book, period, row),
-                                        false,
-                                        p,
-                                    );
-                                }
-                            });
-                        });
+                        .begin(ui);
+                    surface.content_ui.columns(4, |cols| {
+                        if let Some(id) = subject_link(&mut cols[0], row, false, p) {
+                            selected = Some((row.label.to_owned(), id));
+                        }
+                        for (col, (period, _)) in cols[1..].iter_mut().zip(PERIODS) {
+                            grade_pills(
+                                col,
+                                row,
+                                period,
+                                missing_marks(book, period, row, second_pending),
+                                false,
+                                p,
+                            );
+                        }
+                    });
+                    let response = surface.allocate_space(ui);
+                    if ui.is_rect_visible(response.rect) {
+                        let options = appearance::options(ui.ctx());
+                        let amount = ui.ctx().animate_bool_with_time(
+                            response.id,
+                            ui.rect_contains_pointer(response.rect),
+                            if options.reduce_motion { 0.0 } else { 0.16 },
+                        );
+                        surface.frame.fill = egui::lerp(
+                            egui::Rgba::from(background)..=egui::Rgba::from(p.high),
+                            amount,
+                        )
+                        .into();
+                        surface.paint(ui);
+                    }
                 }
             });
     } else {
@@ -250,11 +269,20 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
                         if row.marks(period).next().is_some() {
                             has_marks = true;
                             ui.label(appearance::display(locale.text(title), 13.0).color(p.muted));
-                            grade_pills(ui, row, period, missing_marks(book, period, row), true, p);
+                            grade_pills(
+                                ui,
+                                row,
+                                period,
+                                missing_marks(book, period, row, second_pending),
+                                true,
+                                p,
+                            );
                         }
                     }
                     if !has_marks && !row.ambiguous {
-                        let message = if book.fresh() {
+                        let message = if second_pending {
+                            Message::SyncSyncing
+                        } else if book.fresh() {
                             empty_mark_text(row)
                         } else {
                             Message::DataUnavailable
@@ -331,9 +359,15 @@ fn empty_mark_text(row: &SubjectRow<'_>) -> Message {
     }
 }
 
-fn missing_marks(book: &Gradebook, period: Period, row: &SubjectRow<'_>) -> Message {
+fn missing_marks(
+    book: &Gradebook,
+    period: Period,
+    row: &SubjectRow<'_>,
+    second_pending: bool,
+) -> Message {
     match period {
         _ if row.ambiguous => Message::UnverifiedData,
+        Period::Second | Period::Unknown if second_pending => Message::SyncSyncing,
         Period::First if book.first.is_err() => Message::ReportFirstUnavailable,
         Period::Second if book.second.is_err() => Message::ReportSecondUnavailable,
         Period::Unknown if book.first.is_err() || book.second.is_err() => Message::DataUnavailable,
@@ -696,7 +730,7 @@ pub fn details(
                     section(ui, title, |ui| {
                         let mut marks = details.marks(period).peekable();
                         if marks.peek().is_none() {
-                            ui.label(locale.text(missing_marks(book, period, row)));
+                            ui.label(locale.text(missing_marks(book, period, row, false)));
                         }
                         for mark in marks {
                             ui.add_space(8.0);
@@ -837,6 +871,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wide_grade_rows_highlight_under_the_pointer_with_reduced_motion() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        appearance::configure(
+            &ctx,
+            appearance::AppearanceOptions {
+                reduce_motion: true,
+                ..Default::default()
+            },
+        );
+        let book = Gradebook::new(
+            Ok(vec![subject(
+                "Matematică",
+                "Profesor sintetic",
+                Period::First,
+            )]),
+            Ok(Vec::new()),
+        );
+        let draw = |events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| grades(ui, &book, false));
+                },
+            )
+        };
+        let initial = draw(Vec::new());
+        let label_pos = initial
+            .shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Text(text) if text.galley.job.text == "Matematică" => Some(text.pos),
+                _ => None,
+            })
+            .unwrap();
+        let hovered = draw(vec![egui::Event::PointerMoved(label_pos)]);
+        assert!(hovered.shapes.iter().any(|item| matches!(
+            &item.shape,
+            egui::Shape::Rect(rect)
+                if rect.rect.contains(label_pos) && rect.fill == Palette::current(&ctx).high
+        )));
+    }
+
+    #[test]
     fn subject_sheet_motion_preserves_opacity_on_interrupted_open_and_respects_reduced_motion() {
         let mut motion = SheetMotion::default();
         assert_eq!(motion.opacity(0.0, false), 0.0);
@@ -939,7 +1024,7 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| grades(ui, book));
+                egui::CentralPanel::default().show(ctx, |ui| grades(ui, book, false));
             },
         )
         .shapes
@@ -1090,7 +1175,7 @@ mod tests {
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         ui.set_width(640.0);
-                        grades(ui, &book)
+                        grades(ui, &book, false)
                     },
                 );
             });
