@@ -277,31 +277,7 @@ impl Desktop {
                 .color(p.muted),
         );
         ui.add_space(20.0);
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-            for (parent, title) in [
-                (false, locale.text(Message::RoleStudent)),
-                (true, locale.text(Message::RoleParent)),
-            ] {
-                let active = self.parent == parent;
-                let background = if active { p.primary } else { p.high };
-                let text = RichText::new(title).strong().color(if active {
-                    p.on_primary
-                } else {
-                    p.muted
-                });
-                if ui
-                    .add_sized(
-                        [width, 48.0],
-                        appearance::pill(text, background, if active { 16 } else { 24 })
-                            .stroke(p.control_border()),
-                    )
-                    .clicked()
-                {
-                    self.parent = parent;
-                }
-            }
-        });
+        login_role_selector(ui, &mut self.parent, locale, p);
         ui.add_space(10.0);
         let busy = self.agenda.account_state() == AccountState::SigningIn;
         let wait = self.agenda.retry_after();
@@ -730,9 +706,10 @@ impl Desktop {
                                         appearance::pill(
                                             appearance::display(label, 14.0).color(color),
                                             fill,
-                                            if selected { 16 } else { 24 },
+                                            24,
                                         )
                                         .stroke(p.control_border())
+                                        .selected(selected)
                                         .min_size(egui::vec2(104.0, 48.0)),
                                     );
                                     response.widget_info(|| {
@@ -984,6 +961,111 @@ fn cubic_bezier(progress: f32, [x1, y1]: [f32; 2], [x2, y2]: [f32; 2]) -> f32 {
     let t = (lower + upper) * 0.5;
     let s = 1.0 - t;
     3.0 * (y1 * s * s * t + y2 * s * t * t) + t * t * t
+}
+
+fn login_role_selector(ui: &mut egui::Ui, parent: &mut bool, locale: Locale, p: Palette) {
+    let (track, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::hover());
+    let role_id = |role| response.id.with(role);
+    if ui.memory(|memory| {
+        memory.allows_interaction(ui.layer_id())
+            && matches!(memory.focused(), Some(id) if id == role_id(false) || id == role_id(true))
+    }) {
+        let target = ui.input_mut(|input| {
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                Some(false)
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                Some(true)
+            } else {
+                None
+            }
+        });
+        if let Some(target) = target {
+            *parent = target;
+            ui.memory_mut(|memory| {
+                memory.move_focus(egui::FocusDirection::None);
+                memory.request_focus(role_id(target));
+            });
+        }
+    }
+    let options = appearance::options(ui.ctx());
+    let inner = track.shrink(4.0);
+    let size = egui::vec2(inner.width() / 2.0, inner.height());
+    let slide = motion::selection(
+        ui.ctx(),
+        response.id.with("role-indicator"),
+        *parent,
+        motion::SPATIAL,
+        options.reduce_motion,
+    )
+    .clamp(0.0, 1.0);
+    let painter = ui.painter();
+    painter.rect(
+        track,
+        28,
+        p.high,
+        p.control_border(),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect(
+        egui::Rect::from_min_size(inner.min + egui::vec2(size.x * slide, 0.0), size),
+        24,
+        p.primary_container,
+        if options.high_contrast {
+            egui::Stroke::new(2.0_f32, p.primary)
+        } else {
+            egui::Stroke::NONE
+        },
+        egui::StrokeKind::Inside,
+    );
+    let current = *parent;
+    for (index, label) in [Message::RoleStudent, Message::RoleParent]
+        .into_iter()
+        .enumerate()
+    {
+        let role = index == 1;
+        let title = locale.text(label);
+        let rect =
+            egui::Rect::from_min_size(inner.min + egui::vec2(size.x * index as f32, 0.0), size);
+        let option = ui.interact(rect, role_id(role), egui::Sense::click());
+        option.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, role == current, title)
+        });
+        let radius = motion::press_radius(ui.ctx(), &option, 24.0, 12.0, options.reduce_motion);
+        if option.hovered() || option.is_pointer_button_down_on() {
+            let strength = if option.is_pointer_button_down_on() {
+                0.12
+            } else {
+                0.08
+            };
+            painter.rect_filled(rect, radius, p.text.gamma_multiply(strength));
+        }
+        if option.has_focus() {
+            painter.rect_stroke(
+                rect,
+                radius,
+                egui::Stroke::new(2.0_f32, p.primary),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let font = if role == current {
+            egui::FontId::new(14.0, egui::FontFamily::Name("display".into()))
+        } else {
+            egui::FontId::proportional(14.0)
+        };
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            title,
+            font,
+            p.text,
+        );
+        if option.clicked() {
+            option.request_focus();
+            *parent = role;
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 fn login_field(
@@ -1317,6 +1399,71 @@ fn main() -> eframe::Result {
 }
 
 const VERSION_LABEL: &str = concat!("Open SIME Native ", env!("CARGO_PKG_VERSION"));
+
+#[cfg(test)]
+#[test]
+fn login_account_roles_expose_and_change_the_radio_selection() {
+    use egui::accesskit::{Action, ActionRequest, Role, Toggled};
+
+    let ctx = egui::Context::default();
+    appearance::apply(&ctx);
+    ctx.enable_accesskit();
+    let mut desktop = Desktop::new(settings::Settings::in_memory(&ctx), None);
+    let mut frame = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(420.0, 720.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| desktop.login(ui));
+            },
+        )
+        .platform_output
+        .accesskit_update
+        .unwrap()
+    };
+    let initial = frame(Vec::new());
+    let radio = |message| {
+        initial
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::RadioButton && node.label() == Some(Locale::Ro.text(message))
+            })
+            .unwrap()
+    };
+    let (student_id, student) = radio(Message::RoleStudent);
+    let (parent, initial_parent) = radio(Message::RoleParent);
+    assert_eq!(student.toggled(), Some(Toggled::True));
+    assert_eq!(initial_parent.toggled(), Some(Toggled::False));
+    frame(vec![egui::Event::AccessKitActionRequest(ActionRequest {
+        action: Action::Click,
+        target: *parent,
+        data: None,
+    })]);
+    let update = frame(Vec::new());
+    let (_, selected) = update.nodes.iter().find(|(id, _)| id == parent).unwrap();
+    assert_eq!(selected.toggled(), Some(Toggled::True));
+    let keyboard = frame(vec![egui::Event::Key {
+        key: egui::Key::ArrowLeft,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    assert_eq!(keyboard.focus, *student_id);
+    let (_, selected) = keyboard
+        .nodes
+        .iter()
+        .find(|(id, _)| id == student_id)
+        .unwrap();
+    assert_eq!(selected.toggled(), Some(Toggled::True));
+}
 
 #[cfg(test)]
 #[test]

@@ -226,14 +226,6 @@ fn step_button(ui: &mut egui::Ui, icon: Icon, title: &str, enabled: bool, p: Pal
             .min_size(egui::Vec2::splat(48.0)),
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, title));
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            response.rect,
-            24,
-            egui::Stroke::new(2.0_f32, p.primary),
-            egui::StrokeKind::Inside,
-        );
-    }
     icon.paint(
         ui.painter(),
         response.rect.center(),

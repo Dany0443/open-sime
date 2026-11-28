@@ -153,11 +153,13 @@ fn control(ui: &mut egui::Ui, label: &str, tonal: bool, p: Palette) -> Response 
     } else {
         Color32::TRANSPARENT
     };
-    let radius = if response.is_pointer_button_down_on() {
-        8
-    } else {
-        24
-    };
+    let radius = motion::press_radius(
+        ui.ctx(),
+        &response,
+        24.0,
+        8.0,
+        appearance::options(ui.ctx()).reduce_motion,
+    );
     let border = if response.has_focus() {
         Stroke::new(2.0_f32, p.primary)
     } else {

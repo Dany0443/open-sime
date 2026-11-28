@@ -1,6 +1,6 @@
 //! Native rendering of the desktop web client's Material 3 tokens.
 
-use eframe::egui::{self, Color32, Stroke};
+use eframe::egui::{self, Color32, Stroke, epaint::RectShape};
 
 use crate::{
     locale::{Locale, Message},
@@ -278,15 +278,111 @@ pub fn scallop(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: 
     painter.add(egui::Shape::mesh(mesh));
 }
 
-pub fn pill(
-    title: impl Into<egui::WidgetText>,
+pub fn pill(title: impl Into<egui::WidgetText>, fill: Color32, radius: u8) -> Pill {
+    Pill {
+        button: egui::Button::new(title)
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE),
+        fill,
+        border: Stroke::NONE,
+        radius,
+        selected: None,
+    }
+}
+
+#[must_use]
+pub struct Pill {
+    button: egui::Button<'static>,
     fill: Color32,
+    border: Stroke,
     radius: u8,
-) -> egui::Button<'static> {
-    egui::Button::new(title)
-        .fill(fill)
-        .stroke(Stroke::NONE)
-        .corner_radius(radius)
+    selected: Option<bool>,
+}
+
+impl Pill {
+    pub fn stroke(mut self, border: Stroke) -> Self {
+        self.border = border;
+        self
+    }
+
+    pub fn min_size(mut self, size: egui::Vec2) -> Self {
+        self.button = self.button.min_size(size);
+        self
+    }
+
+    pub fn wrap(mut self) -> Self {
+        self.button = self.button.wrap();
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = Some(selected);
+        self
+    }
+}
+
+impl egui::Widget for Pill {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        // Keep egui's button layout, text and activation, and paint the animated
+        // surface behind them using the real response and its stable hit area.
+        let surface = ui.painter().add(egui::Shape::Noop);
+        let state_layer = ui.painter().add(egui::Shape::Noop);
+        let response = self.button.ui(ui);
+        if ui.is_rect_visible(response.rect) {
+            let p = Palette::current(ui.ctx());
+            let reduced = options(ui.ctx()).reduce_motion;
+            let resting = f32::from(self.radius);
+            let resting = self.selected.map_or(resting, |selected| {
+                let progress = motion::selection(
+                    ui.ctx(),
+                    response.id.with("pill-selection"),
+                    selected,
+                    motion::FAST_SPATIAL,
+                    reduced,
+                );
+                egui::lerp(resting..=16.0, progress)
+            });
+            let radius = motion::press_radius(ui.ctx(), &response, resting, 8.0, reduced);
+            let primary = self.fill == p.primary;
+            let border = if response.has_focus() {
+                Stroke::new(2.0_f32, if primary { p.on_primary } else { p.primary })
+            } else {
+                self.border
+            };
+            let painter = ui.painter();
+            painter.set(
+                surface,
+                RectShape::new(
+                    response.rect,
+                    radius,
+                    self.fill,
+                    border,
+                    egui::StrokeKind::Inside,
+                ),
+            );
+            let hovered = motion::selection(
+                ui.ctx(),
+                response.id.with("pill-hover"),
+                response.enabled() && response.hovered(),
+                motion::EFFECTS,
+                reduced,
+            )
+            .clamp(0.0, 1.0);
+            let opacity = if response.is_pointer_button_down_on() {
+                0.12
+            } else {
+                0.08 * hovered
+            };
+            if opacity > 0.0 {
+                let ink = if primary { p.on_primary } else { p.text };
+                painter.set(
+                    state_layer,
+                    RectShape::filled(response.rect, radius, ink.gamma_multiply(opacity)),
+                );
+            }
+        }
+        response
+    }
 }
 
 pub fn initials(name: &str) -> String {
@@ -355,4 +451,71 @@ pub fn loading_surface(ui: &mut egui::Ui, height: f32) {
         p.control_border(),
         egui::StrokeKind::Inside,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pill_morphs_while_pressed_without_changing_its_hit_area() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let fill = Palette::at(false).primary;
+        let frame = |time, events| {
+            let mut bounds = egui::Rect::NOTHING;
+            let mut clicked = false;
+            let output = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let response =
+                            ui.add(pill("Apply", fill, 24).min_size(egui::vec2(112.0, 48.0)));
+                        bounds = response.rect;
+                        clicked = response.clicked();
+                    });
+                },
+            );
+            let radius = output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.corner_radius.nw),
+                    _ => None,
+                })
+                .unwrap();
+            (bounds, radius, clicked)
+        };
+        let (target, resting, _) = frame(0.0, Vec::new());
+        let pos = target.center();
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (_, start, _) = frame(0.016, vec![egui::Event::PointerMoved(pos), pointer(true)]);
+        let (held_bounds, held, _) = frame(0.08, Vec::new());
+        assert_eq!(resting, 24);
+        assert_eq!(start, resting);
+        assert!(held < resting);
+        assert_eq!(held_bounds, target);
+        assert!(frame(0.096, vec![pointer(false)]).2);
+        assert_eq!(frame(0.8, Vec::new()).1, resting);
+
+        configure(
+            &ctx,
+            AppearanceOptions {
+                reduce_motion: true,
+                ..Default::default()
+            },
+        );
+        let (bounds, reduced, _) = frame(0.9, vec![pointer(true)]);
+        assert_eq!(bounds, target);
+        assert_eq!(reduced, 8);
+    }
 }

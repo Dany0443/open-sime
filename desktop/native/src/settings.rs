@@ -368,16 +368,17 @@ fn choices<T: Copy + PartialEq, const N: usize>(
             ui.spacing_mut().item_spacing.x = 6.0;
             for &(value, label) in row {
                 let active = value == *selection;
-                let (fill, text, radius) = if active {
-                    (p.primary, p.on_primary, 16)
+                let (fill, text) = if active {
+                    (p.primary, p.on_primary)
                 } else {
-                    (p.highest, p.text, 24)
+                    (p.highest, p.text)
                 };
                 let response = ui.add_sized(
                     [width, 48.0],
-                    appearance::pill(appearance::display(label, 14.0).color(text), fill, radius)
+                    appearance::pill(appearance::display(label, 14.0).color(text), fill, 24)
                         .stroke(p.control_border())
-                        .wrap(),
+                        .wrap()
+                        .selected(active),
                 );
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, label)
