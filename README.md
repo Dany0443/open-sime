@@ -38,6 +38,8 @@ cargo test --locked --manifest-path desktop/native/Cargo.toml
 
 The Linux client supports Wayland and X11. The desktop CI configuration builds the Rust client on Linux, Windows, and both macOS architectures. Local Linux and macOS packaging scripts live in [desktop/native](desktop/native). The [Tauri build instructions](docs/desktop-builds.md) apply to the existing published desktop client.
 
+For a Linux AppImage intended to run across distributions, build the release binary on the oldest distribution you plan to support. The AppImage packager uses that binary as-is, including its glibc requirements. For example, a native build made on Debian 12 can be packaged with `desktop/native/package-appimage.sh` and tested there before distributing it to users on newer systems.
+
 ## Disclaimer
 
 This is an independent open-source project. It is not affiliated with, endorsed by, or sponsored by CTICE (Centrul Tehnologii Informaționale și Comunicaționale în Educație) or the Ministry of Education and Research of the Republic of Moldova.
