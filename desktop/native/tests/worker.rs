@@ -464,6 +464,51 @@ fn focus_refresh_waits_for_stale_data_and_throttles_failed_attempts() {
 }
 
 #[test]
+fn focus_refresh_does_not_advance_the_full_sync_timestamp() {
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    let finish_read = |app: &mut open_sime_native::app::App<Fake>| {
+        assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+        release.send(()).unwrap();
+        notify.recv_timeout(timeout).unwrap();
+        app.poll();
+    };
+
+    assert!(app.sync([0, 1]));
+    finish_read(&mut app);
+    finish_read(&mut app);
+    let full_sync = app.last_complete_sync().unwrap();
+    let other_tab = app.verified_at(&1).unwrap();
+
+    assert!(app.sync_if_stale(full_sync + Duration::from_secs(300), [0]));
+    finish_read(&mut app);
+    assert_eq!(app.last_complete_sync(), Some(full_sync));
+    assert_eq!(app.verified_at(&1), Some(other_tab));
+}
+
+#[test]
+fn focus_refresh_skips_a_resource_that_already_has_fresh_data() {
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    assert!(app.refresh(0));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    let fresh = app.verified_at(&0).unwrap();
+
+    assert!(app.sync_if_stale(fresh, [0, 1]));
+    assert!(matches!(app.data(&0), View::Ready(_)));
+    assert!(matches!(app.data(&1), View::Loading { .. }));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&1), View::Ready(_)));
+    assert_eq!(app.verified_at(&0), Some(fresh));
+}
+
+#[test]
 fn tab_changes_wait_for_the_active_load_and_only_fetch_the_visible_tab() {
     let (mut app, entered, release, notify) = sync_app();
     let timeout = Duration::from_secs(2);

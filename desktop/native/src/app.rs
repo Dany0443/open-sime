@@ -41,6 +41,7 @@ struct Sync<Q> {
     pending: VecDeque<Q>,
     active: Option<Q>,
     failed: bool,
+    full: bool,
 }
 
 struct StudentCache<T: AgendaTransport> {
@@ -247,7 +248,7 @@ where
     /// Refresh the selected student's resources in order, with at most one
     /// load in flight.
     pub fn sync(&mut self, queries: impl IntoIterator<Item = T::Query>) -> bool {
-        self.start_sync(Instant::now(), queries)
+        self.start_sync(Instant::now(), queries, true)
     }
 
     /// Called when the desktop regains focus. A failed refresh still counts
@@ -257,14 +258,23 @@ where
         now: Instant,
         queries: impl IntoIterator<Item = T::Query>,
     ) -> bool {
-        let recently_synced = [self.last_sync_started, self.last_complete_sync]
+        let recent = |time| now.saturating_duration_since(time) < FOCUS_REFRESH_INTERVAL;
+        if self.has_pending_load() || self.last_sync_started.is_some_and(recent) {
+            return false;
+        }
+        let stale: Vec<_> = queries
             .into_iter()
-            .flatten()
-            .any(|time| now.saturating_duration_since(time) < FOCUS_REFRESH_INTERVAL);
-        !recently_synced && !self.has_pending_load() && self.start_sync(now, queries)
+            .filter(|query| self.verified_at(query).is_none_or(|time| !recent(time)))
+            .collect();
+        self.start_sync(now, stale, false)
     }
 
-    fn start_sync(&mut self, now: Instant, queries: impl IntoIterator<Item = T::Query>) -> bool {
+    fn start_sync(
+        &mut self,
+        now: Instant,
+        queries: impl IntoIterator<Item = T::Query>,
+        full: bool,
+    ) -> bool {
         if self.account != AccountState::SignedIn
             || self.sync.is_some()
             || !self.retry_after().is_zero()
@@ -285,6 +295,7 @@ where
             pending,
             active: None,
             failed: false,
+            full,
         });
         self.sync_state = SyncState::Running;
         self.last_sync_started = Some(now);
@@ -345,7 +356,9 @@ where
         self.sync_state = if sync.failed {
             SyncState::Incomplete
         } else {
-            self.last_complete_sync = Some(Instant::now());
+            if sync.full {
+                self.last_complete_sync = Some(Instant::now());
+            }
             SyncState::Complete
         };
     }
