@@ -1266,7 +1266,7 @@ impl eframe::App for StartupSmoke {
 fn main() -> eframe::Result {
     let argument = std::env::args_os().nth(1);
     if argument.as_deref() == Some(std::ffi::OsStr::new("--version")) {
-        println!("Open SIME Native {}", env!("CARGO_PKG_VERSION"));
+        println!("{VERSION_LABEL}");
         return Ok(());
     }
     let smoke_test = argument.as_deref() == Some(std::ffi::OsStr::new("--smoke-test"));
@@ -1312,6 +1312,8 @@ fn main() -> eframe::Result {
     }
     Ok(())
 }
+
+const VERSION_LABEL: &str = concat!("Open SIME Native ", env!("CARGO_PKG_VERSION"));
 
 #[cfg(test)]
 #[test]

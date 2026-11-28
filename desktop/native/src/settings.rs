@@ -184,10 +184,18 @@ impl Settings {
                         egui::vec2(ui.available_width(), 48.0),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            ui.label(appearance::display(
-                                locale.text(Message::SettingsTitle),
-                                20.0,
-                            ));
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.label(appearance::display(
+                                    locale.text(Message::SettingsTitle),
+                                    20.0,
+                                ));
+                                ui.label(
+                                    RichText::new(crate::VERSION_LABEL)
+                                        .size(13.0)
+                                        .color(p.muted),
+                                );
+                            });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let response = ui
                                     .add_sized(
@@ -469,6 +477,32 @@ fn write_preferences(path: &Path, preferences: &Preferences) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_identifies_the_running_build_in_a_compact_window() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let mut settings = Settings::in_memory(&ctx);
+        settings.open(egui::Id::new("synthetic-settings-trigger"));
+        let mut frame = || {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(380.0, 540.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| settings.show(ctx, None),
+            )
+        };
+        let _ = frame();
+        let output = frame();
+        let version = concat!("Open SIME Native ", env!("CARGO_PKG_VERSION"));
+        assert!(output.shapes.iter().any(|item| matches!(
+            &item.shape, egui::Shape::Text(text) if text.galley.job.text == version
+        )));
+    }
 
     #[test]
     fn last_sync_caption_uses_web_time_thresholds_and_locale() {
