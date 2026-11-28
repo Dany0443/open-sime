@@ -405,7 +405,10 @@ impl Desktop {
         if self.section == Section::Timetable {
             self.day = schedule_view::selected_weekday(self.day, now.day);
         }
-        if matches!(self.section, Section::Home | Section::Timetable) {
+        if matches!(
+            self.section,
+            Section::Home | Section::Timetable | Section::Profile
+        ) {
             ui.ctx()
                 .request_repaint_after(Duration::from_secs(60 - seconds % 60));
         }
@@ -456,6 +459,7 @@ impl Desktop {
         let today_schedule = CalendarRange::school_week(now.day)
             .ok()
             .map(PortalQuery::Timetable);
+        let teacher_calendar = PortalQuery::teacher_calendar(now.day);
         self.agenda.load_if_idle(query);
         if self.section == Section::Home
             && !matches!(self.agenda.data(&query), View::Idle | View::Loading { .. })
@@ -464,7 +468,7 @@ impl Desktop {
             self.agenda.load_if_idle(schedule);
         }
         if self.section == Section::Profile {
-            self.load_teacher_sources(today_schedule);
+            self.load_teacher_sources(teacher_calendar);
         }
         ui.separator();
         if self.section == Section::Timetable {
@@ -646,7 +650,8 @@ impl Desktop {
                                 name,
                                 index.unwrap_or_default(),
                                 self.agenda.data(&PortalQuery::Grades),
-                                today_schedule.map_or(View::Idle, |query| self.agenda.data(&query)),
+                                teacher_calendar
+                                    .map_or(View::Idle, |query| self.agenda.data(&query)),
                             );
                             None
                         }

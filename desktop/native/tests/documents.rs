@@ -336,11 +336,11 @@ fn public_dialog_supports_the_current_portal_escape_format() {
 fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
     use open_sime_native::portal::{
         apex::AjaxRequest,
-        client::{HttpError, PortalClient, PortalHttp, Response},
+        client::{HttpError, PortalClient, PortalData, PortalHttp, PortalQuery, Response},
         destination::PortalUrl,
         login::{LoginForm, sign_in},
     };
-    use open_sime_native::timetable::CalendarRange;
+    use open_sime_native::{timetable::CalendarRange, worker::AgendaTransport};
     use std::collections::VecDeque;
 
     struct Script(VecDeque<String>);
@@ -377,8 +377,12 @@ fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
                     request.field("p_request"),
                     Some("PLUGIN=AJAX_CAL_SANITIZED_2")
                 );
-                assert_eq!(request.field("x02"), Some("20260901000000"));
-                assert_eq!(request.field("x03"), Some("20261024235959"));
+                if request.field("x02") == Some("20261017000000") {
+                    assert_eq!(request.field("x03"), Some("20261107235959"));
+                } else {
+                    assert_eq!(request.field("x02"), Some("20260901000000"));
+                    assert_eq!(request.field("x03"), Some("20261024235959"));
+                }
                 assert!(
                     referer.as_str().contains("ID_601")
                         || referer.as_str().contains("main-page?session=")
@@ -397,6 +401,7 @@ fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
     let calendar = fixture!("calendar_events_week_sanitized.json");
     let events: serde_json::Value = serde_json::from_str(calendar).unwrap();
     let one_absence = serde_json::json!([events[1]]).to_string();
+    let teachers_next_week = calendar.replace("2026-10-24", "2026-11-02");
     let http = Script(
         [
             fixture!("public_entry_parent_and_student.html"),
@@ -411,6 +416,8 @@ fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
             fixture!("dashboard_student_b_sanitized.html"),
             calendar,
             fixture!("dashboard_student_a_sanitized.html"),
+            fixture!("dashboard_student_b_sanitized.html"),
+            &teachers_next_week,
         ]
         .into_iter()
         .map(str::to_owned)
@@ -444,6 +451,29 @@ fn concrete_documents_drive_timetable_and_attendance_for_two_students() {
     assert!(read(second).attendance.rows.is_none());
     let first = read(&signed.initial_student);
     assert_eq!(first.attendance.rows.unwrap().len(), 2);
+    let query = PortalQuery::teacher_calendar(day).unwrap();
+    let teacher_data = signed
+        .session
+        .read(second, |portal, page| {
+            assert!(
+                portal
+                    .load(page, PortalQuery::TeacherCalendar(week))
+                    .is_err()
+            );
+            portal.load(page, query)
+        })
+        .unwrap();
+    let PortalData::Timetable(teacher_data) = teacher_data else {
+        unreachable!()
+    };
+    let outside_this_week = "2026-11-02".parse().unwrap();
+    assert!(timetable.day(outside_this_week).is_none());
+    assert_eq!(
+        teacher_data.day(outside_this_week).unwrap()[0]
+            .teacher
+            .as_deref(),
+        Some("Profesor 1")
+    );
 }
 
 #[test]

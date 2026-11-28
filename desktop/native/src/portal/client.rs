@@ -170,11 +170,17 @@ pub enum PortalQuery {
     Overview,
     Timetable(CalendarRange),
     Grades,
+    TeacherCalendar(CalendarRange),
 }
 
 impl PortalQuery {
-    /// One dashboard, both grade periods and the school week. If a different
-    /// week is open in Timetable, include that week in the explicit refresh.
+    pub fn teacher_calendar(today: LocalDate) -> Option<Self> {
+        let range = CalendarRange::new(today.shift_days(-7)?, today.shift_days(14)?).ok()?;
+        Some(Self::TeacherCalendar(range))
+    }
+
+    /// Refresh the student dashboard, both grade periods, the displayed weeks
+    /// and the bounded calendar window used in Profile.
     pub fn for_sync(today: LocalDate, viewed_day: Option<LocalDate>) -> impl Iterator<Item = Self> {
         let current = CalendarRange::school_week(today).ok();
         let viewed = viewed_day
@@ -183,6 +189,7 @@ impl PortalQuery {
         [Self::Overview, Self::Grades]
             .into_iter()
             .chain(current.into_iter().chain(viewed).map(Self::Timetable))
+            .chain(Self::teacher_calendar(today))
     }
 }
 
@@ -194,12 +201,22 @@ fn sync_queries_include_only_distinct_relevant_weeks() {
     let current = PortalQuery::Timetable(CalendarRange::school_week(today).unwrap());
     let historical_day = date("2026-10-14");
     let historical = PortalQuery::Timetable(CalendarRange::school_week(historical_day).unwrap());
-    let base = [PortalQuery::Overview, PortalQuery::Grades, current];
+    let teachers = PortalQuery::teacher_calendar(today).unwrap();
+    let base = [
+        PortalQuery::Overview,
+        PortalQuery::Grades,
+        current,
+        teachers,
+    ];
     assert!(PortalQuery::for_sync(today, None).eq(base));
     assert!(PortalQuery::for_sync(today, Some(date("2026-11-27"))).eq(base));
-    assert!(
-        PortalQuery::for_sync(today, Some(historical_day)).eq(base.into_iter().chain([historical]))
-    );
+    assert!(PortalQuery::for_sync(today, Some(historical_day)).eq([
+        PortalQuery::Overview,
+        PortalQuery::Grades,
+        current,
+        historical,
+        teachers
+    ]));
 }
 
 #[cfg(test)]
@@ -489,10 +506,18 @@ impl<H: PortalHttp, D: CalendarDocuments> PortalClient<H, D> {
         if CalendarRange::school_week(week.bounds().0) != Ok(week) {
             return Err(SessionError::IncompleteDashboard);
         }
+        self.calendar(page, week)
+    }
+
+    fn calendar(
+        &mut self,
+        page: &StudentPage,
+        range: CalendarRange,
+    ) -> Result<Timetable, SessionError> {
         let fields = self.documents.calendar_fields(&page.response.body)?;
-        let response = self.ajax(page, &fields, AjaxKind::Calendar(week))?;
+        let response = self.ajax(page, &fields, AjaxKind::Calendar(range))?;
         let rows = self.documents.calendar_rows(&response.body)?;
-        Timetable::verify(week, rows).map_err(|_| SessionError::IncompleteDashboard)
+        Timetable::verify(range, rows).map_err(|_| SessionError::IncompleteDashboard)
     }
 }
 
@@ -655,6 +680,13 @@ impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments + GradeDocuments + Ov
             PortalQuery::Overview => self.load_current_overview(page, |_| {}),
             PortalQuery::Timetable(week) => self.timetable(page, week).map(PortalData::Timetable),
             PortalQuery::Grades => self.grades(page).map(PortalData::Grades),
+            PortalQuery::TeacherCalendar(range) => {
+                let (start, end) = range.bounds();
+                if end.days_since(start) != 21 {
+                    return Err(SessionError::IncompleteDashboard);
+                }
+                self.calendar(page, range).map(PortalData::Timetable)
+            }
         }
     }
 

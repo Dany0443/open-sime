@@ -92,30 +92,50 @@ pub fn profile(
         .as_deref()
         .or(roster_name)
         .unwrap_or_else(|| locale.text(Message::RoleStudent));
+    let name = title_case(name);
     card(ui, p.primary_container, 44, 28, p, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 24.0;
-            avatar(ui, name, student_index, 80.0, p);
-            ui.vertical(|ui| {
-                let title_size = (ui.ctx().content_rect().width() * 0.06).clamp(28.0, 40.0);
-                ui.label(appearance::display(name, title_size).color(p.on_primary_container));
-                if profile.class_name.is_some() || profile.enrollment_status.is_some() {
-                    ui.horizontal_wrapped(|ui| {
-                        if let Some(class) = &profile.class_name {
-                            chip(
-                                ui,
-                                format!("{}{class}", locale.text(Message::ClassPrefix)),
-                                p.highest,
-                                p.text,
-                            );
-                        }
-                        if let Some(status) = &profile.enrollment_status {
-                            chip(ui, status, p.success_container, p.on_success_container);
-                        }
-                    });
-                }
+        let title_size = (ui.ctx().content_rect().width() * 0.06).clamp(28.0, 40.0);
+        let title = appearance::display(&name, title_size).color(p.on_primary_container);
+        let title_width = egui::WidgetText::from(title.clone())
+            .into_galley(
+                ui,
+                Some(egui::TextWrapMode::Extend),
+                f32::INFINITY,
+                egui::TextStyle::Body,
+            )
+            .size()
+            .x;
+        let details = |ui: &mut egui::Ui| {
+            ui.add(egui::Label::new(title).wrap());
+            if profile.class_name.is_some() || profile.enrollment_status.is_some() {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if let Some(class) = &profile.class_name {
+                        chip(
+                            ui,
+                            format!("{}{class}", locale.text(Message::ClassPrefix)),
+                            p.secondary_container,
+                            p.on_secondary_container,
+                        );
+                    }
+                    if let Some(status) = &profile.enrollment_status {
+                        chip(ui, status, p.success_container, p.on_success_container);
+                    }
+                });
+            }
+        };
+        if ui.available_width() >= 104.0 + 24.0 + title_width {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 24.0;
+                avatar(ui, &name, student_index, 104.0, p);
+                ui.vertical(details);
             });
-        });
+        } else {
+            avatar(ui, &name, student_index, 104.0, p);
+            ui.add_space(12.0);
+            details(ui);
+        }
     });
 
     let birth = profile.birth_date.map(|date| {
@@ -136,7 +156,8 @@ pub fn profile(
         for row in fields.chunks(columns) {
             ui.columns(columns, |cols| {
                 for (ui, &(label, value)) in cols.iter_mut().zip(row) {
-                    card(ui, p.low, 16, 16, p, |ui| {
+                    card(ui, p.low, 16, egui::Margin::symmetric(18, 14), p, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(appearance::display(locale.text(label), 13.0).color(p.muted));
                         ui.label(appearance::display(value, 15.0));
                     });
@@ -145,7 +166,7 @@ pub fn profile(
         }
     }
 
-    ui.add_space(16.0);
+    ui.add_space(20.0);
     ui.label(appearance::display(
         locale.text(Message::TeachersSection),
         24.0,
@@ -153,7 +174,7 @@ pub fn profile(
     let grade_fresh = matches!(&grade_view, View::Ready(PortalData::Grades(book)) if book.fresh());
     let schedule_fresh = matches!(&schedule_view, View::Ready(PortalData::Timetable(_)));
     let loading = matches!(&grade_view, View::Idle | View::Loading { .. })
-        || matches!(&schedule_view, View::Loading { .. });
+        || matches!(&schedule_view, View::Idle | View::Loading { .. });
     let grades = match verified(grade_view) {
         Some(PortalData::Grades(grades)) => Some(grades),
         _ => None,
@@ -186,17 +207,23 @@ pub fn profile(
         ui.columns(columns, |cols| {
             for (j, (ui, teacher)) in cols.iter_mut().zip(row).enumerate() {
                 card(ui, p.low, 24, 16, p, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        avatar(ui, teacher.name, i * columns + j + 1, 42.0, p);
-                        ui.label(appearance::display(teacher.name, 16.0));
-                        if teacher.class_master {
-                            chip(
-                                ui,
-                                locale.text(Message::ClassMasterLabel),
-                                p.primary_container,
-                                p.on_primary_container,
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        avatar(ui, teacher.name, i * columns + j + 1, 48.0, p);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.add(
+                                egui::Label::new(appearance::display(teacher.name, 16.0)).wrap(),
                             );
-                        }
+                            if teacher.class_master {
+                                chip(
+                                    ui,
+                                    locale.text(Message::ClassMasterLabel),
+                                    p.primary_container,
+                                    p.on_primary_container,
+                                );
+                            }
+                        });
                     });
                     if !teacher.subjects.is_empty() {
                         ui.horizontal_wrapped(|ui| {
@@ -225,9 +252,26 @@ fn avatar(ui: &mut egui::Ui, name: &str, index: usize, size: f32, p: Palette) {
         rect.center(),
         egui::Align2::CENTER_CENTER,
         initials,
-        egui::FontId::proportional(size * 0.32),
+        egui::FontId::new(
+            if size > 48.0 { 36.0 } else { 16.0 },
+            egui::FontFamily::Name("display".into()),
+        ),
         text,
     );
+}
+
+fn title_case(name: &str) -> String {
+    let mut capitalize = true;
+    let mut result = String::new();
+    for character in name.chars() {
+        if capitalize {
+            result.extend(character.to_uppercase());
+        } else {
+            result.extend(character.to_lowercase());
+        }
+        capitalize = character.is_whitespace() || character == '-';
+    }
+    result
 }
 
 fn columns(ui: &egui::Ui, min_width: f32) -> usize {
@@ -238,7 +282,7 @@ fn card<R>(
     ui: &mut egui::Ui,
     color: Color32,
     radius: u8,
-    padding: i8,
+    padding: impl Into<egui::Margin>,
     p: Palette,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
@@ -273,6 +317,11 @@ mod tests {
             reported_average: None,
             marks: Vec::new(),
         }
+    }
+
+    #[test]
+    fn profile_title_case_handles_diacritics_and_hyphens() {
+        assert_eq!(title_case("ȘTEFAN-ANDREI DE ȚEST"), "Ștefan-Andrei De Țest");
     }
 
     #[test]
