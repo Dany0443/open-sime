@@ -439,20 +439,15 @@ impl Desktop {
         let today_schedule = CalendarRange::school_week(now.day)
             .ok()
             .map(PortalQuery::Timetable);
-        if self.agenda.sync_state() != SyncState::Running && self.agenda.retry_after().is_zero() {
-            if matches!(self.agenda.data(&query), View::Idle) {
-                self.agenda.refresh(query);
-            }
-            if self.section == Section::Home
-                && !matches!(self.agenda.data(&query), View::Idle | View::Loading { .. })
-                && let Some(schedule) = today_schedule
-                && matches!(self.agenda.data(&schedule), View::Idle)
-            {
-                self.agenda.refresh(schedule);
-            }
-            if self.section == Section::Profile {
-                self.load_teacher_sources(today_schedule);
-            }
+        self.agenda.load_if_idle(query);
+        if self.section == Section::Home
+            && !matches!(self.agenda.data(&query), View::Idle | View::Loading { .. })
+            && let Some(schedule) = today_schedule
+        {
+            self.agenda.load_if_idle(schedule);
+        }
+        if self.section == Section::Profile {
+            self.load_teacher_sources(today_schedule);
         }
         ui.separator();
         if self.section == Section::Timetable {
@@ -475,7 +470,7 @@ impl Desktop {
                 if self.section == Section::Home {
                     let overview = self.agenda.data(&query);
                     match overview {
-                        View::Loading { previous: None } => {
+                        View::Idle | View::Loading { previous: None } => {
                             ui.label(locale.text(Message::SyncSyncing));
                         }
                         View::Unavailable {
@@ -514,7 +509,11 @@ impl Desktop {
                 }
                 let data = match self.agenda.data(&query) {
                     View::Idle => {
-                        ui.label(locale.text(Message::DataUnavailable));
+                        if self.agenda.retry_after().is_zero() {
+                            ui.label(locale.text(Message::SyncSyncing));
+                        } else {
+                            ui.label(locale.text(Message::DataUnavailable));
+                        }
                         None
                     }
                     View::Loading { previous } => {
@@ -660,25 +659,13 @@ impl Desktop {
 
     fn load_teacher_sources(&mut self, timetable: Option<PortalQuery>) {
         let overview = self.agenda.data(&PortalQuery::Overview);
-        if matches!(overview, View::Loading { .. })
-            || verified(overview).is_none()
-            || !self.agenda.retry_after().is_zero()
-        {
-            return;
-        }
-        let queries = [Some(PortalQuery::Grades), timetable];
-        if queries
-            .iter()
-            .flatten()
-            .any(|query| matches!(self.agenda.data(query), View::Loading { .. }))
-        {
+        if verified(overview).is_none() {
             return;
         }
         // The existing worker verifies ownership and serializes portal reads.
         // Request each missing source only once.
-        for query in queries.into_iter().flatten() {
-            if matches!(self.agenda.data(&query), View::Idle) {
-                self.agenda.refresh(query);
+        for query in [Some(PortalQuery::Grades), timetable].into_iter().flatten() {
+            if self.agenda.load_if_idle(query) {
                 break;
             }
         }

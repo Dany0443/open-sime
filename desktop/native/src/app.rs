@@ -184,6 +184,21 @@ where
         self.sync.is_none() && self.refresh_one(query)
     }
 
+    /// Load the visible resource once the preceding read has settled.
+    /// Worker replies wake the UI, which can then recheck the current tab.
+    pub fn load_if_idle(&mut self, query: T::Query) -> bool {
+        matches!(self.data(&query), View::Idle)
+            && self.retry_after().is_zero()
+            && !self.has_pending_load()
+            && self.refresh(query)
+    }
+
+    fn has_pending_load(&self) -> bool {
+        self.data
+            .values()
+            .any(|data| matches!(data.view(), View::Loading { .. }))
+    }
+
     /// Refresh the selected student's resources in order, with at most one
     /// load in flight. Only an explicit sync starts this batch.
     pub fn sync(&mut self, queries: impl IntoIterator<Item = T::Query>) -> bool {
@@ -222,12 +237,7 @@ where
     }
 
     fn advance_sync(&mut self) {
-        if self.sync.is_none()
-            || self
-                .data
-                .values()
-                .any(|data| matches!(data.view(), View::Loading { .. }))
-        {
+        if self.sync.is_none() || self.has_pending_load() {
             return;
         }
         let mut sync = self.sync.take().expect("running sync");

@@ -167,6 +167,44 @@ fn sync_waits_for_startup_and_refreshes_every_resource_once() {
 }
 
 #[test]
+fn tab_changes_wait_for_the_active_load_and_only_fetch_the_visible_tab() {
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    assert!(app.load_if_idle(0));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+
+    // Browse two other tabs while the first read is still blocked. Neither
+    // should create work or store a synthetic queue-full failure.
+    for query in [1, 5] {
+        assert!(!app.load_if_idle(query));
+        assert!(matches!(app.data(&query), View::Idle));
+    }
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+
+    // A worker reply triggers another frame for the currently visible tab.
+    assert!(app.load_if_idle(5));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&5), View::Ready(value) if value == "a"));
+    assert!(!app.load_if_idle(5));
+    assert!(matches!(app.data(&1), View::Idle));
+
+    assert!(app.load_if_idle(4));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&4), View::Unavailable { .. }));
+    assert!(!app.load_if_idle(4), "a portal failure must not auto-retry");
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+}
+
+#[test]
 fn sync_drops_remaining_requests_on_student_switch_or_rate_limit() {
     use open_sime_native::app::SyncState;
     let (mut app, entered, release, notify) = sync_app();
