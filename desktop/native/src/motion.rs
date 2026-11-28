@@ -105,6 +105,23 @@ pub fn selection(
     value
 }
 
+pub fn press_radius(
+    ctx: &egui::Context,
+    response: &egui::Response,
+    resting: f32,
+    pressed: f32,
+    reduced: bool,
+) -> u8 {
+    let progress = selection(
+        ctx,
+        response.id.with("pressed-shape"),
+        response.is_pointer_button_down_on(),
+        FAST_SPATIAL,
+        reduced,
+    );
+    egui::lerp(resting..=pressed, progress).round() as u8
+}
+
 pub fn repaint_loading(ctx: &egui::Context) {
     const FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
     let predicted = ctx.input(|input| Duration::from_secs_f32(input.predicted_dt));

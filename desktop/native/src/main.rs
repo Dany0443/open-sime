@@ -463,7 +463,7 @@ impl Desktop {
         } else {
             name.unwrap_or_else(|| locale.text(Message::RoleStudent))
         };
-        let subtitle = if parent_session {
+        let subtitle = if parent_session && self.agenda.students().len() < 2 {
             let class = details
                 .and_then(student_switcher::StudentLabels::class_name)
                 .map(|class| format!("{}{class}", locale.text(Message::ClassPrefix)));
@@ -514,20 +514,23 @@ impl Desktop {
         if self.agenda.account_state() != AccountState::SignedIn {
             return;
         }
-        if let Some(next) = student_switcher::strip(
-            ui,
-            self.agenda.students(),
-            &self.student_labels,
-            &student,
-            matches!(
-                self.agenda.visible_data(&self.query()),
-                View::Idle | View::Loading { .. }
-            ),
-        ) {
+        if parent_session
+            && let Some(next) = student_switcher::strip(
+                ui,
+                self.agenda.students(),
+                &self.student_labels,
+                &student,
+                matches!(
+                    self.agenda.visible_data(&self.query()),
+                    View::Idle | View::Loading { .. }
+                ),
+            )
+        {
             student = next;
         }
         if self.agenda.selected_student() != Some(student.as_str()) {
             self.period = None;
+            self.section_entered = None;
             ui.ctx().request_repaint();
         }
         self.agenda.select_student(&student);

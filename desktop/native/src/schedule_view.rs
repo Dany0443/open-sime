@@ -12,6 +12,7 @@ use open_sime_native::{
 use crate::{
     appearance::{self, Palette},
     icons::Icon,
+    motion,
 };
 
 pub fn hour(minute: u16) -> String {
@@ -143,30 +144,28 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
                 let (_, rect) = ui.allocate_space(egui::vec2(width_of_day, 62.0));
                 let response = ui.interact(rect, day_id(day), egui::Sense::click());
                 let options = appearance::options(ui.ctx());
-                let progress = ui.ctx().animate_bool_with_time_and_easing(
-                    response.id,
+                let reduced = options.reduce_motion || options.high_contrast;
+                let progress = motion::selection(
+                    ui.ctx(),
+                    response.id.with("selected-shape"),
                     active,
-                    if options.reduce_motion || options.high_contrast {
-                        0.0
-                    } else {
-                        0.36
-                    },
-                    |value| crate::cubic_ease(value, 0.16, 0.3),
+                    motion::FAST_SPATIAL,
+                    reduced,
                 );
                 let pressed = response.is_pointer_button_down_on();
-                let radius = if pressed {
-                    if active { 8 } else { 16 }
-                } else {
-                    egui::lerp(24.0..=16.0, progress).round() as u8
-                };
+                let radius = motion::press_radius(
+                    ui.ctx(),
+                    &response,
+                    egui::lerp(24.0..=16.0, progress),
+                    if active { 8.0 } else { 16.0 },
+                    reduced,
+                );
+                let foreground = if active { p.on_primary } else { p.muted };
                 let paint = ui.painter().with_clip_rect(rect);
-                paint.rect_filled(rect, radius, p.high);
-                if progress > 0.0 {
-                    paint.rect_filled(rect, radius, p.primary.gamma_multiply(progress));
-                }
+                paint.rect_filled(rect, radius, if active { p.primary } else { p.high });
                 if response.hovered() || pressed {
                     let amount = if pressed { 0.12 } else { 0.08 };
-                    paint.rect_filled(rect, radius, p.text.gamma_multiply(amount));
+                    paint.rect_filled(rect, radius, foreground.gamma_multiply(amount));
                 }
                 let outline = if response.has_focus() {
                     egui::Stroke::new(2.0_f32, if active { p.on_primary } else { p.primary })
@@ -174,7 +173,6 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
                     p.control_border()
                 };
                 paint.rect_stroke(rect, radius, outline, egui::StrokeKind::Inside);
-                let foreground = if active { p.on_primary } else { p.muted };
                 let display =
                     |size| egui::FontId::new(size, egui::FontFamily::Name("display".into()));
                 paint.text(

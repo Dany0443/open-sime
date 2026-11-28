@@ -1,6 +1,6 @@
-//! The parent account's student strip. The app owns selection and portal reads.
+//! Student controls for parent accounts. The app owns selection and portal reads.
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use eframe::egui::{self, Color32, FontId};
 use open_sime_native::portal::login::Student;
@@ -8,6 +8,7 @@ use open_sime_native::portal::login::Student;
 use crate::{
     appearance::{self, Palette},
     locale::{Locale, Message},
+    motion,
 };
 
 #[derive(Default)]
@@ -47,7 +48,13 @@ pub fn strip(
     }
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
-    let max_width = (ui.available_width() * 0.78).clamp(120.0, 340.0);
+    let width = ui.available_width();
+    let gaps = (students.len() - 1) as f32 * ui.spacing().item_spacing.x;
+    let width_per_child = (width - gaps) / students.len() as f32;
+    if width < 480.0 || width_per_child < 144.0 {
+        return compact(ui, students, labels, selected, locale, p);
+    }
+    let max_width = width_per_child.min(340.0);
     egui::ScrollArea::horizontal()
         .id_salt("student-strip")
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
@@ -56,22 +63,12 @@ pub fn strip(
                 let mut next = None;
                 for (index, student) in students.iter().enumerate() {
                     let details = labels.get(&student.id);
-                    let fallback;
-                    let name = if let Some(name) = details
-                        .and_then(StudentLabels::name)
-                        .or(student.name.as_deref())
-                    {
-                        name
-                    } else {
-                        fallback = locale.format(
-                            Message::StudentNumber,
-                            &[("count", (index + 1).to_string())],
-                        );
-                        &fallback
-                    };
+                    let name = student_name(student, details, index, locale);
                     let active = student.id == selected;
                     let class = details.and_then(StudentLabels::class_name);
-                    if button(ui, name, class, active, loading && active, max_width, p).clicked() {
+                    if button(ui, &name, class, active, loading && active, max_width, p).clicked()
+                        && !active
+                    {
                         next = Some(student.id.clone());
                     }
                 }
@@ -80,6 +77,78 @@ pub fn strip(
             .inner
         })
         .inner
+}
+
+fn student_name<'a>(
+    student: &'a Student,
+    details: Option<&'a StudentLabels>,
+    index: usize,
+    locale: Locale,
+) -> Cow<'a, str> {
+    details
+        .and_then(StudentLabels::name)
+        .or(student.name.as_deref())
+        .map_or_else(
+            || {
+                Cow::Owned(locale.format(
+                    Message::StudentNumber,
+                    &[("count", (index + 1).to_string())],
+                ))
+            },
+            Cow::Borrowed,
+        )
+}
+
+fn compact(
+    ui: &mut egui::Ui,
+    students: &[Student],
+    labels: &HashMap<String, StudentLabels>,
+    selected: &str,
+    locale: Locale,
+    p: Palette,
+) -> Option<String> {
+    let caption = |index, student: &Student| {
+        let details = labels.get(&student.id);
+        let name = student_name(student, details, index, locale);
+        match details.and_then(StudentLabels::class_name) {
+            Some(class) => format!("{name} · {class}"),
+            None => name.into_owned(),
+        }
+    };
+    let (index, current) = students
+        .iter()
+        .enumerate()
+        .find(|(_, student)| student.id == selected)?;
+    let label =
+        ui.label(appearance::display(locale.text(Message::ActiveStudent), 13.0).color(p.muted));
+    let width = ui.available_width();
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(12.0, 16.0);
+        let open = &mut ui.visuals_mut().widgets.open;
+        open.corner_radius = 16.into();
+        open.bg_fill = p.highest;
+        open.weak_bg_fill = p.highest;
+        let chooser = egui::ComboBox::from_id_salt("active-student")
+            .width(width)
+            .height(250.0)
+            .wrap_mode(egui::TextWrapMode::Truncate)
+            .popup_style(egui::style::StyleModifier::new(|style| {
+                style.visuals.menu_corner_radius = 16.into();
+            }))
+            .selected_text(appearance::display(caption(index, current), 14.0))
+            .show_ui(ui, |ui| {
+                students.iter().enumerate().find_map(|(index, student)| {
+                    let active = student.id == selected;
+                    let row = egui::Button::selectable(active, caption(index, student))
+                        .wrap_mode(egui::TextWrapMode::Truncate)
+                        .min_size(egui::vec2(ui.available_width(), 48.0));
+                    (ui.add(row).clicked() && !active).then(|| student.id.clone())
+                })
+            });
+        let _ = chooser.response.labelled_by(label.id);
+        chooser.inner.flatten()
+    })
+    .inner
 }
 
 fn button(
@@ -91,10 +160,10 @@ fn button(
     max_width: f32,
     p: Palette,
 ) -> egui::Response {
-    let (color, text, radius) = if active {
-        (p.primary, p.on_primary, 16)
+    let (color, text) = if active {
+        (p.primary, p.on_primary)
     } else {
-        (p.high, p.muted, 24)
+        (p.high, p.muted)
     };
     let max_text_width = max_width - 62.0;
     let text_galley = |label: &str, font: FontId| {
@@ -127,12 +196,31 @@ fn button(
     if response.clicked() {
         response.request_focus();
     }
+    let reduced = appearance::options(ui.ctx()).reduce_motion;
+    let selected_shape = motion::selection(
+        ui.ctx(),
+        response.id.with("selected-shape"),
+        active,
+        motion::FAST_SPATIAL,
+        reduced,
+    );
+    let radius = motion::press_radius(
+        ui.ctx(),
+        &response,
+        24.0 - 8.0 * selected_shape,
+        8.0,
+        reduced,
+    );
     let background = if response.hovered() && !active {
         p.highest
     } else {
         color
     };
     ui.painter().rect_filled(rect, radius, background);
+    if response.is_pointer_button_down_on() {
+        ui.painter()
+            .rect_filled(rect, radius, text.gamma_multiply(0.12));
+    }
     let outline = if response.has_focus() {
         egui::Stroke::new(2.0_f32, if active { p.on_primary } else { p.primary })
     } else {
@@ -171,4 +259,72 @@ fn button(
         response.scroll_to_me(None);
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::accesskit::{Action, ActionRequest, Role};
+
+    #[test]
+    fn compact_selector_exposes_and_selects_a_child_outside_the_visible_strip() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let students = [
+            Student {
+                id: "id-a".into(),
+                name: Some("Synthetic child A".into()),
+            },
+            Student {
+                id: "id-b".into(),
+                name: Some("Synthetic child B".into()),
+            },
+            Student {
+                id: "id-c".into(),
+                name: Some("Synthetic child C".into()),
+            },
+        ];
+        let labels = HashMap::new();
+        let frame = |events| {
+            let mut chosen = None;
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(380.0, 540.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        chosen = strip(ui, &students, &labels, "id-a", false);
+                    });
+                },
+            );
+            (chosen, output.platform_output.accesskit_update.unwrap())
+        };
+        let click = |target| {
+            vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Click,
+                target,
+                data: None,
+            })]
+        };
+        let (_, root) = frame(Vec::new());
+        let (chooser, button) = root
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::ComboBox)
+            .unwrap();
+        assert!(button.bounds().unwrap().height() >= 48.0);
+        let (_, menu) = frame(click(*chooser));
+        let (third, _) = menu
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Synthetic child C"))
+            .unwrap();
+        assert_eq!(frame(click(*third)).0.as_deref(), Some("id-c"));
+    }
 }

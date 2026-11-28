@@ -259,14 +259,13 @@ fn button(
         }
     });
     let paint = ui.painter().with_clip_rect(rect);
-    let pressed = response.is_pointer_button_down_on();
-    let radius = if wide && !pressed {
-        28
-    } else if pressed && !wide {
-        4
-    } else {
-        16
-    };
+    let radius = crate::motion::press_radius(
+        ui.ctx(),
+        &response,
+        if wide { 28.0 } else { 16.0 },
+        if wide { 16.0 } else { 4.0 },
+        options.reduce_motion,
+    );
     let highlight = crate::motion::selection(
         ui.ctx(),
         response.id.with("highlight"),
@@ -319,14 +318,14 @@ fn button(
         if layout == Layout::Bottom && response.hovered() && !active {
             paint.rect_filled(
                 Rect::from_center_size(center, vec2(pill_width.min(width), 32.0)),
-                if pressed { 4 } else { 16 },
+                radius,
                 p.text.gamma_multiply(0.08),
             );
         }
         if highlight > 0.0 {
             paint.rect_filled(
                 Rect::from_center_size(center, vec2(pill_width.min(width), 32.0)),
-                if pressed { 4 } else { 16 },
+                radius,
                 p.secondary_container.gamma_multiply(highlight),
             );
         }
