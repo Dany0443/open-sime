@@ -44,7 +44,11 @@ Native executables also accept `--smoke-test` to open, render, and close the sig
 
 For desktop testing, download the `open-sime-native-*` artifact for your runner from the CI run’s **Artifacts** section. Inside the download, Linux provides a tarball with an executable AppImage, Windows provides a portable ZIP, and macOS provides a DMG with an ad-hoc-signed preview app. Choose `macos-15` for Apple Silicon or `macos-15-intel` for Intel.
 
-On Linux, the native client uses the system's graphics and keyboard libraries. X11 needs `libxkbcommon-x11.so.0`, which Debian and Ubuntu provide in `libxkbcommon-x11-0`.
+On Linux, the native client uses the system's graphics and keyboard libraries. A minimal Debian or Ubuntu X11 setup with Mesa needs these runtime packages:
+
+```sh
+sudo apt install libegl1 libgl1 libgl1-mesa-dri libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0
+```
 
 On Windows, build a portable ZIP from the repository root with PowerShell 7.
 

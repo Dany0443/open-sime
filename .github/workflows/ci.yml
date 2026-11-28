@@ -181,7 +181,8 @@ jobs:
         timeout-minutes: 5
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libxkbcommon-x11-0
+          sudo apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 \
+            libgl1-mesa-dri libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0
 
           tool="$RUNNER_TEMP/appimagetool.AppImage"
           runtime="$RUNNER_TEMP/runtime-x86_64"
