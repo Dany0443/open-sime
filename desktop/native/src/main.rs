@@ -6,6 +6,7 @@ mod grade_view;
 mod home_view;
 mod icons;
 mod locale;
+mod motion;
 mod navigation;
 mod profile_view;
 mod schedule_view;
@@ -104,7 +105,7 @@ struct Desktop {
     subject_details: Option<OpenSubject>,
     restore_subject_focus: Option<egui::Id>,
     section: Section,
-    section_entered: Option<(Section, f64)>,
+    section_entered: Option<(Section, motion::Spring)>,
     scroll_to_top: bool,
     startup_refresh_pending: bool,
     day: LocalDate,
@@ -614,7 +615,6 @@ impl Desktop {
             .show(ui, |ui| {
                 if entrance < 1.0 {
                     ui.multiply_opacity(entrance);
-                    ui.add_space(6.0 * (1.0 - entrance));
                 }
                 if self.section == Section::Home {
                     let overview = self.agenda.visible_data(&query);
@@ -951,21 +951,23 @@ fn using_cached(view: &View<'_, PortalData>) -> bool {
 fn view_entrance(
     ctx: &egui::Context,
     section: Section,
-    entered: &mut Option<(Section, f64)>,
+    entered: &mut Option<(Section, motion::Spring)>,
 ) -> f32 {
     let now = ctx.input(|input| input.time);
     if !entered.is_some_and(|(previous, _)| previous == section) {
-        *entered = Some((section, now));
+        *entered = Some((section, motion::Spring::new(now, false)));
     }
-    if appearance::options(ctx).reduce_motion {
-        return 1.0;
-    }
-    let elapsed = now - entered.expect("active section").1;
-    let progress = (elapsed / 0.22).clamp(0.0, 1.0) as f32;
-    if progress < 1.0 {
+    let (_, spring) = entered.as_mut().expect("active section");
+    let progress = spring.sample(
+        now,
+        true,
+        motion::EFFECTS,
+        appearance::options(ctx).reduce_motion,
+    );
+    if spring.moving() {
         ctx.request_repaint();
     }
-    cubic_ease(progress, 0.22, 0.36)
+    egui::lerp(0.84..=1.0, progress.clamp(0.0, 1.0))
 }
 
 fn cubic_ease(progress: f32, x1: f32, x2: f32) -> f32 {
@@ -1387,12 +1389,12 @@ fn view_entrance_runs_once_per_section_and_respects_reduced_motion() {
         );
         opacity
     };
-    assert_eq!(frame(1.0, Section::Home), 0.0);
+    assert_eq!(frame(1.0, Section::Home), 0.84);
     let halfway = frame(1.11, Section::Home);
-    assert!((0.95..0.98).contains(&halfway));
-    assert_eq!(frame(1.22, Section::Home), 1.0);
+    assert!((0.98..1.0).contains(&halfway));
+    assert_eq!(frame(1.25, Section::Home), 1.0);
     assert_eq!(frame(1.35, Section::Home), 1.0);
-    assert_eq!(frame(1.36, Section::Grades), 0.0);
+    assert_eq!(frame(1.36, Section::Grades), 0.84);
 
     appearance::configure(
         &ctx,

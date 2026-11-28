@@ -13,7 +13,10 @@ use open_sime_native::{
     timetable::{LocalDate, Timetable},
 };
 
-use crate::appearance::{self, Palette};
+use crate::{
+    appearance::{self, Palette},
+    motion,
+};
 
 struct SubjectRow<'a> {
     label: &'a str,
@@ -823,33 +826,37 @@ pub struct DetailSources<'a> {
 
 #[derive(Default)]
 pub struct SheetMotion {
-    opened_at: Option<f64>,
-    closing: Option<(f64, f32)>,
+    springs: Option<[motion::Spring; 2]>,
+    closing: bool,
+}
+
+struct SheetFrame {
+    position: f32,
+    opacity: f32,
+    moving: bool,
 }
 
 impl SheetMotion {
     pub fn closing(&self) -> bool {
-        self.closing.is_some()
+        self.closing
     }
 
-    fn close(&mut self, now: f64, opacity: f32) {
-        self.closing.get_or_insert((now, opacity));
+    fn close(&mut self, now: f64) {
+        self.closing = true;
+        self.sample(now, false);
     }
 
-    fn opacity(&mut self, now: f64, reduced: bool) -> f32 {
-        let opened_at = *self.opened_at.get_or_insert(now);
-        if let Some((closed_at, opacity)) = self.closing {
-            if reduced {
-                return 0.0;
-            }
-            let elapsed = ((now - closed_at) / 0.14).clamp(0.0, 1.0) as f32;
-            return opacity * (1.0 - crate::cubic_bezier(elapsed, [0.42, 0.0], [1.0, 1.0]));
+    fn sample(&mut self, now: f64, reduced: bool) -> SheetFrame {
+        let [position, opacity] = self
+            .springs
+            .get_or_insert_with(|| [motion::Spring::new(now, false); 2]);
+        SheetFrame {
+            position: position.sample(now, !self.closing, motion::SPATIAL, reduced),
+            opacity: opacity
+                .sample(now, !self.closing, motion::EFFECTS, reduced)
+                .clamp(0.0, 1.0),
+            moving: position.moving() || opacity.moving(),
         }
-        if reduced {
-            return 1.0;
-        }
-        let elapsed = ((now - opened_at) / 0.24).clamp(0.0, 1.0) as f32;
-        crate::cubic_ease(elapsed, 0.22, 0.36)
     }
 }
 
@@ -861,13 +868,32 @@ pub fn details(
     data: DetailSources<'_>,
     motion: &mut SheetMotion,
 ) -> bool {
-    let locale = Locale::current(ctx);
-    let rows = subject_rows(book);
-    let Some(row) = rows
-        .iter()
-        .find(|row| row.label == label && !row.ambiguous(Period::Unknown))
-    else {
+    let opening = motion.springs.is_none();
+    let now = ctx.input(|input| input.time);
+    let reduced = appearance::options(ctx).reduce_motion;
+    let frame = motion.sample(now, reduced);
+    if motion.closing() && frame.opacity < 0.002 {
         return true;
+    }
+    let locale = Locale::current(ctx);
+    let mut reports = [None; 3];
+    for (report, output) in book.subjects_by_period().into_iter().zip(&mut reports) {
+        let mut matches = report
+            .unwrap_or_default()
+            .iter()
+            .filter(|subject| subject.label == label);
+        *output = matches.next();
+        if matches.next().is_some() {
+            return true;
+        }
+    }
+    if reports.iter().all(Option::is_none) {
+        return true;
+    }
+    let row = &SubjectRow {
+        label,
+        reports,
+        ambiguous_reports: [false; 3],
     };
     let subject = [row.combined()];
     let attendance = data.overview.map(|data| {
@@ -897,35 +923,32 @@ pub fn details(
     let padding = if bounds.width() < 600.0 { 16 } else { 24 };
     let p = Palette::current(ctx);
     let id = egui::Id::new(("subject-details", student, label));
-    let opening = motion.opened_at.is_none();
-    let now = ctx.input(|input| input.time);
-    let reduced = appearance::options(ctx).reduce_motion;
-    let opacity = motion.opacity(now, reduced);
-    if motion.closing() && opacity == 0.0 {
-        return true;
-    }
-    if motion.closing() || opacity < 1.0 {
+    if frame.moving {
         ctx.request_repaint();
     }
+    // Keep the surface connected to the window edge even at the spring's peak.
+    let offset = egui::vec2(
+        f32::from(padding) * (1.0 - frame.position).clamp(0.0, 1.0),
+        0.0,
+    );
     let modal = egui::Modal::new(id)
         .area(
             egui::Modal::default_area(id)
-                .anchor(egui::Align2::RIGHT_TOP, egui::Vec2::ZERO)
+                .default_size(egui::vec2(width, bounds.height()))
+                .anchor(egui::Align2::RIGHT_TOP, offset)
+                .constrain(offset.x == 0.0)
                 .fade_in(false),
         )
-        .backdrop_color(p.text.gamma_multiply(0.32))
-        .frame(egui::Frame::new().fill(p.low).inner_margin(padding))
+        .backdrop_color(Color32::from_black_alpha(82).gamma_multiply(frame.opacity))
+        .frame(
+            egui::Frame::new()
+                .fill(p.low.gamma_multiply(frame.opacity))
+                .inner_margin(padding),
+        )
         .show(ctx, |ui| {
             ui.set_width(width - 2.0 * f32::from(padding));
             ui.set_height(bounds.height() - 2.0 * f32::from(padding));
-            // The sheet and backdrop stay in place while their contents move.
-            let panel = ui.max_rect();
-            let offset = egui::vec2(16.0 * (1.0 - opacity), 0.0);
-            let mut content =
-                ui.new_child(egui::UiBuilder::new().max_rect(panel.translate(offset)));
-            content.set_clip_rect(ui.clip_rect().intersect(panel));
-            content.multiply_opacity(opacity);
-            let ui = &mut content;
+            ui.multiply_opacity(frame.opacity);
             let close = ui
                 .horizontal_top(|ui| {
                     let available = ui.available_width() - 48.0 - ui.spacing().item_spacing.x;
@@ -933,6 +956,7 @@ pub fn details(
                         egui::vec2(available, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
+                            ui.set_width(available);
                             ui.label(locale.text(Message::SubjectDetails));
                             ui.add(egui::Label::new(appearance::display(label, 28.0)).wrap());
                             if let Some(teacher) = &details.subject.teacher {
@@ -1056,7 +1080,7 @@ pub fn details(
         if reduced {
             return true;
         }
-        motion.close(now, opacity);
+        motion.close(now);
         ctx.request_repaint();
     }
     false
@@ -1407,20 +1431,32 @@ mod tests {
     }
 
     #[test]
-    fn subject_sheet_motion_preserves_opacity_on_interrupted_open_and_respects_reduced_motion() {
+    fn subject_sheet_motion_preserves_position_and_opacity_on_interrupted_open() {
         let mut motion = SheetMotion::default();
-        assert_eq!(motion.opacity(0.0, false), 0.0);
-        let mid_open = motion.opacity(0.12, false);
-        assert!((mid_open - 0.961).abs() < 0.002);
-        motion.close(0.12, mid_open);
-        assert_eq!(motion.opacity(0.12, false), mid_open);
-        assert!((motion.opacity(0.19, false) - mid_open * 0.685).abs() < 0.002);
-        assert_eq!(motion.opacity(0.261, false), 0.0);
+        assert_eq!(motion.sample(0.0, false).opacity, 0.0);
+        let mid_open = motion.sample(0.08, false);
+        assert!((0.0..1.0).contains(&mid_open.position));
+        assert!((0.0..1.0).contains(&mid_open.opacity));
+        motion.close(0.08);
+        let reversed = motion.sample(0.08, false);
+        assert_eq!(reversed.position, mid_open.position);
+        assert_eq!(reversed.opacity, mid_open.opacity);
+        let exit = motion.sample(0.16, false);
+        assert!(exit.position < mid_open.position);
+        assert!(exit.opacity < mid_open.opacity);
+        let settled = motion.sample(0.7, false);
+        assert_eq!(settled.opacity, 0.0);
+        assert!(!settled.moving);
 
         let mut reduced = SheetMotion::default();
-        assert_eq!(reduced.opacity(0.0, true), 1.0);
-        reduced.close(0.01, 1.0);
-        assert_eq!(reduced.opacity(0.01, true), 0.0);
+        let snapped_open = reduced.sample(0.0, true);
+        assert_eq!(snapped_open.position, 1.0);
+        assert_eq!(snapped_open.opacity, 1.0);
+        reduced.close(0.01);
+        let snapped_closed = reduced.sample(0.01, true);
+        assert_eq!(snapped_closed.position, 0.0);
+        assert_eq!(snapped_closed.opacity, 0.0);
+        assert!(!snapped_closed.moving);
     }
 
     #[test]
@@ -1474,6 +1510,7 @@ mod tests {
                         assert_eq!(node.role(), egui::accesskit::Role::Button);
                         let bounds = node.bounds().unwrap();
                         assert!(bounds.x0 >= 0.0 && bounds.x1 <= f64::from(width));
+                        assert!(bounds.x1 >= f64::from(width) - 22.0);
                         assert!(bounds.y0 >= 0.0 && bounds.y1 <= f64::from(height));
                         assert!(
                             bounds.width() >= 48.0 && bounds.height() >= 48.0,
@@ -1505,7 +1542,7 @@ mod tests {
             (0.25, false, false),
             (0.3, true, false),
             (0.4, false, false),
-            (0.45, false, true),
+            (0.55, false, true),
         ] {
             let mut input = egui::RawInput {
                 time: Some(time),

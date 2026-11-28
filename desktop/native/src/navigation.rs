@@ -267,10 +267,23 @@ fn button(
     } else {
         16
     };
-    if wide && active {
-        paint.rect_filled(rect, radius, p.secondary_container);
-    } else if layout != Layout::Bottom && response.hovered() {
+    let highlight = crate::motion::selection(
+        ui.ctx(),
+        response.id.with("highlight"),
+        active,
+        crate::motion::EFFECTS,
+        options.reduce_motion,
+    )
+    .clamp(0.0, 1.0);
+    if !active && layout != Layout::Bottom && response.hovered() {
         paint.rect_filled(rect, radius, p.highest);
+    }
+    if wide && highlight > 0.0 {
+        paint.rect_filled(
+            rect,
+            radius,
+            p.secondary_container.gamma_multiply(highlight),
+        );
     }
     if response.has_focus() {
         paint.rect_stroke(
@@ -289,25 +302,20 @@ fn button(
     } else {
         let center =
             rect.center_top() + vec2(0.0, if layout == Layout::Bottom { 16.0 } else { 20.0 });
-        let animate = |key, seconds, easing| {
-            ui.ctx().animate_bool_with_time_and_easing(
-                response.id.with(key),
-                active,
-                if options.reduce_motion { 0.0 } else { seconds },
-                easing,
-            )
-        };
         let pill_width = if layout == Layout::Rail {
             56.0
         } else {
             egui::lerp(
                 36.0..=64.0,
-                animate("width", 0.36, |value| crate::cubic_ease(value, 0.16, 0.3)),
+                crate::motion::selection(
+                    ui.ctx(),
+                    response.id.with("width"),
+                    active,
+                    crate::motion::FAST_SPATIAL,
+                    options.reduce_motion,
+                ),
             )
         };
-        let highlight = animate("highlight", 0.28, |value| {
-            crate::cubic_ease(value, 0.22, 0.36)
-        });
         if layout == Layout::Bottom && response.hovered() && !active {
             paint.rect_filled(
                 Rect::from_center_size(center, vec2(pill_width.min(width), 32.0)),
