@@ -110,25 +110,41 @@ pub fn options(ctx: &egui::Context) -> AppearanceOptions {
 }
 
 pub fn apply(ctx: &egui::Context) {
-    // Use the same first available desktop typeface as the web UI when it is
-    // installed locally. The bundled egui fonts cover other installations.
     let mut fonts = egui::FontDefinitions::default();
-    let strong = egui::FontFamily::Name("display".into());
+    let display = egui::FontFamily::Name("display".into());
     fonts.families.insert(
-        strong.clone(),
+        display.clone(),
         fonts.families[&egui::FontFamily::Proportional].clone(),
     );
-    if let Some((directory, regular, bold)) = system_typeface() {
-        for (filename, family) in [(regular, egui::FontFamily::Proportional), (bold, strong)] {
-            if let Ok(font) = std::fs::read(directory.join(filename)) {
-                fonts
-                    .font_data
-                    .insert(filename.into(), egui::FontData::from_owned(font).into());
-                fonts
-                    .families
-                    .entry(family)
-                    .or_default()
-                    .insert(0, filename.into());
+    // Roboto 2.138 from openSUSE's google-roboto-fonts package.
+    for (name, bytes, family) in [
+        (
+            "Roboto Regular",
+            include_bytes!("../fonts/Roboto-Regular.ttf").as_slice(),
+            egui::FontFamily::Proportional,
+        ),
+        (
+            "Roboto Bold",
+            include_bytes!("../fonts/Roboto-Bold.ttf").as_slice(),
+            display.clone(),
+        ),
+    ] {
+        add_typeface(&mut fonts, family, name, egui::FontData::from_static(bytes));
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(root) = std::env::var_os("WINDIR") {
+        let directory = std::path::PathBuf::from(root).join("Fonts");
+        for (filename, family) in [
+            ("segoeui.ttf", egui::FontFamily::Proportional),
+            ("segoeuib.ttf", display),
+        ] {
+            if let Ok(bytes) = std::fs::read(directory.join(filename)) {
+                add_typeface(
+                    &mut fonts,
+                    family,
+                    filename,
+                    egui::FontData::from_owned(bytes),
+                );
             }
         }
     }
@@ -136,25 +152,18 @@ pub fn apply(ctx: &egui::Context) {
     configure(ctx, AppearanceOptions::default());
 }
 
-fn system_typeface() -> Option<(std::path::PathBuf, &'static str, &'static str)> {
-    #[cfg(target_os = "linux")]
-    return Some((
-        "/usr/share/fonts/truetype".into(),
-        "Roboto-Regular.ttf",
-        "Roboto-Bold.ttf",
-    ));
-
-    #[cfg(target_os = "windows")]
-    return std::env::var_os("WINDIR").map(|root| {
-        (
-            std::path::PathBuf::from(root).join("Fonts"),
-            "segoeui.ttf",
-            "segoeuib.ttf",
-        )
-    });
-
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    None
+fn add_typeface(
+    fonts: &mut egui::FontDefinitions,
+    family: egui::FontFamily,
+    name: &str,
+    face: egui::FontData,
+) {
+    fonts.font_data.insert(name.into(), face.into());
+    fonts
+        .families
+        .entry(family)
+        .or_default()
+        .insert(0, name.into());
 }
 
 pub fn configure(ctx: &egui::Context, options: AppearanceOptions) {

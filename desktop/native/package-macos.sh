@@ -39,6 +39,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 install -m 0755 "$binary" "$contents/MacOS/$executable"
 install -m 0644 "$source_dir/../src-tauri/icons/icon.icns" "$contents/Resources/OpenSIME.icns"
 install -m 0644 "$source_dir/../../LICENSE" "$contents/Resources/LICENSE"
+install -m 0644 "$source_dir/fonts/LICENSE-Roboto" "$contents/Resources/LICENSE-Roboto"
 
 cat >"$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

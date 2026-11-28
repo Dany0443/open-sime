@@ -39,6 +39,7 @@ mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
     "$appdir/usr/share/icons/hicolor/512x512/apps" "$appdir/usr/share/licenses/open-sime-native"
 install -m 0755 "$binary" "$appdir/usr/bin/open-sime-native"
 install -m 0644 "$source_dir/../../LICENSE" "$appdir/usr/share/licenses/open-sime-native/LICENSE"
+install -m 0644 "$source_dir/fonts/LICENSE-Roboto" "$appdir/usr/share/licenses/open-sime-native/LICENSE-Roboto"
 install -m 0644 "$icon" "$appdir/usr/share/icons/hicolor/512x512/apps/$app_id.png"
 ln -s usr/bin/open-sime-native "$appdir/AppRun"
 ln -s "usr/share/icons/hicolor/512x512/apps/$app_id.png" "$appdir/$app_id.png"
