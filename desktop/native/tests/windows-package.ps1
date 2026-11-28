@@ -41,6 +41,32 @@ try {
         if ($actual.Hash -ne $original.Hash) { throw "The archive changed '$name'." }
     }
 
+    if ($IsWindows) {
+        $program = Join-Path $unpacked 'Open SIME Native.exe'
+        $stdout = Join-Path $work 'version.txt'
+        $process = Start-Process -FilePath $program -ArgumentList '--version' `
+            -WorkingDirectory $unpacked -RedirectStandardOutput $stdout -PassThru
+        try {
+            if (!$process.WaitForExit(30000)) {
+                $process.Kill()
+                [void]$process.WaitForExit(5000)
+                throw 'The extracted Windows executable timed out while reporting its version.'
+            }
+            if ($process.ExitCode -ne 0) {
+                throw "The extracted Windows executable exited with code $($process.ExitCode)."
+            }
+        } finally {
+            $process.Dispose()
+        }
+        $manifest = Join-Path $native 'Cargo.toml'
+        $version = Select-String -LiteralPath $manifest -Pattern '^version = "([^"]+)"$'
+        $expectedVersion = "Open SIME Native $($version.Matches[0].Groups[1].Value)"
+        if ([IO.File]::ReadAllText($stdout).Trim() -cne $expectedVersion) {
+            throw "Expected the extracted Windows executable to report '$expectedVersion'."
+        }
+        Write-Output "Verified extracted Windows executable reports '$expectedVersion'."
+    }
+
     $originalHash = (Get-FileHash -LiteralPath $zip).Hash
     Assert-PackageRejected $binaryPath $zip 'already exists'
     if ((Get-FileHash -LiteralPath $zip).Hash -ne $originalHash) {
