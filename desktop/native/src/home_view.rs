@@ -209,30 +209,31 @@ fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p:
             });
         } else {
             panel(ui, p.high, 32, 20, |ui| {
-                let (state, title, note) = if let Some(last) = lessons.last() {
-                    (
-                        locale.text(Message::EndedBadge),
-                        locale.text(Message::LessonsFinishedToday),
-                        locale.format(
-                            Message::LastLessonInfo,
-                            &[
-                                ("subject", last.subject.clone()),
-                                ("end", hour(last.end_minute)),
-                            ],
-                        ),
-                    )
-                } else {
-                    let state = if now.day.days_since_monday() > 4 {
-                        locale.text(Message::WeekendBadge)
+                let (state, title, note) =
+                    if let Some(last) = lessons.iter().max_by_key(|lesson| lesson.end_minute) {
+                        (
+                            locale.text(Message::EndedBadge),
+                            locale.text(Message::LessonsFinishedToday),
+                            locale.format(
+                                Message::LastLessonInfo,
+                                &[
+                                    ("subject", last.subject.clone()),
+                                    ("end", hour(last.end_minute)),
+                                ],
+                            ),
+                        )
                     } else {
-                        locale.text(Message::FreeDayBadge)
+                        let state = if now.day.days_since_monday() > 4 {
+                            locale.text(Message::WeekendBadge)
+                        } else {
+                            locale.text(Message::FreeDayBadge)
+                        };
+                        (
+                            state,
+                            locale.text(Message::NoLessonsTodayTitle),
+                            locale.text(Message::NoLessonsTodaySub).into(),
+                        )
                     };
-                    (
-                        state,
-                        locale.text(Message::NoLessonsTodayTitle),
-                        locale.text(Message::NoLessonsTodaySub).into(),
-                    )
-                };
                 chip(ui, state, p.highest, p.muted);
                 ui.label(appearance::display(title, hero_size));
                 ui.label(RichText::new(note).color(p.muted));
@@ -1400,6 +1401,28 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    #[test]
+    fn home_ended_state_uses_the_lesson_that_finishes_last() {
+        let day = date("2026-01-05");
+        let rows = [(400, 490, "Lecție lungă"), (430, 470, "Lecție scurtă")].map(
+            |(start_minute, end_minute, subject)| {
+                Some(Lesson {
+                    day,
+                    start_minute,
+                    end_minute,
+                    subject: subject.into(),
+                    teacher: None,
+                    room: None,
+                })
+            },
+        );
+        let data = PortalData::Timetable(
+            Timetable::verify(CalendarRange::school_week(day).unwrap(), rows).unwrap(),
+        );
+        let text = live_text(&View::Ready(&data), day);
+        assert!(text.contains("Ultima oră: Lecție lungă, până la 08:10"));
     }
 
     #[test]

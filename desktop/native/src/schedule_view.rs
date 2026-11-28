@@ -328,9 +328,9 @@ fn lesson_list(ui: &mut egui::Ui, lessons: &[Lesson], now: SchoolClock) {
     let p = Palette::current(ui.ctx());
     let next = next_index(lessons, now);
     let wide = ui.ctx().content_rect().width() >= 600.0;
-    let mut previous_end = 0;
+    let mut latest_end = 0;
     for (index, lesson) in lessons.iter().enumerate() {
-        let gap = lesson.start_minute.saturating_sub(previous_end);
+        let gap = lesson.start_minute.saturating_sub(latest_end);
         if index > 0 && gap >= 5 {
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), 0.0),
@@ -355,7 +355,7 @@ fn lesson_list(ui: &mut egui::Ui, lessons: &[Lesson], now: SchoolClock) {
             now.minute,
             p,
         );
-        previous_end = lesson.end_minute;
+        latest_end = latest_end.max(lesson.end_minute);
     }
 }
 
@@ -645,6 +645,32 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    #[test]
+    fn timetable_shows_breaks_only_after_all_overlapping_lessons_end() {
+        let day = date("2026-01-05");
+        let rows =
+            [(480, 600), (510, 525), (540, 555), (610, 650)].map(|(start_minute, end_minute)| {
+                Some(Lesson {
+                    day,
+                    start_minute,
+                    end_minute,
+                    subject: "Lecție sintetică".into(),
+                    teacher: None,
+                    room: None,
+                })
+            });
+        let schedule = PortalData::Timetable(
+            Timetable::verify(CalendarRange::school_week(day).unwrap(), rows).unwrap(),
+        );
+        let locale = Locale::Ro;
+        let format_break =
+            |minutes| locale.format(Message::BreakText, &[("time", locale.minutes(minutes))]);
+        let text = visible_text(locale, View::Ready(&schedule), day);
+        assert!(text.contains(&format_break(10)));
+        assert!(!text.contains(&format_break(15)));
+        assert!(!text.contains(&format_break(55)));
     }
 
     #[test]
