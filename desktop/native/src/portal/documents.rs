@@ -626,23 +626,36 @@ impl OverviewDocuments for Documents {
 
 fn homework(raw: &str) -> Option<Vec<Homework>> {
     let doc = Html::parse_fragment(raw);
-    let due = doc
-        .select(&selector("b"))
-        .next()
-        .and_then(|date| portal_date(&text(date)));
-    let rows = doc
-        .select(&selector("ul > li"))
-        .map(|row| {
-            let spans = selector("span");
-            let mut fields = row.select(&spans).map(text);
-            let subject = fields.next()?;
-            Some(Homework {
-                subject: label(subject.trim_end_matches(':'))?,
-                description: label(&fields.next()?)?,
-                due,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let spans = selector("span");
+    let mut due = None;
+    let mut rows = Vec::new();
+    for item in doc.select(&selector("b, ul > li")) {
+        if item
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .any(|element| element.value().name() == "li")
+        {
+            continue;
+        }
+        if item.value().name() == "b" {
+            due = portal_date(&text(item));
+            continue;
+        }
+        let mut fields = item.select(&spans);
+        let subject = text(fields.next()?);
+        let description = fields
+            .next()?
+            .text()
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        rows.push(Homework {
+            subject: label(subject.trim_end_matches(':'))?,
+            description: label(&description)?,
+            due,
+        });
+    }
     (!rows.is_empty()).then_some(rows)
 }
 

@@ -217,6 +217,30 @@ fn timetable_and_grade_fixtures_retain_details() {
 }
 
 #[test]
+fn homework_uses_the_date_heading_for_each_group() {
+    let raw = fixture!("dashboard_student_a_sanitized.html");
+    let first = "&lt;b&gt;25.10.2026&lt;/b&gt;&lt;ul&gt;&lt;li&gt;&lt;span&gt;Matematica:&lt;/span&gt;&lt;span&gt;Ex. 12 pag. 44&lt;/span&gt;&lt;/li&gt;&lt;/ul&gt;";
+    let second = first
+        .replace("25.10.2026", "27.10.2026")
+        .replace("Ex. 12 pag. 44", "Ex. 13 pag. 44");
+    let undated = first
+        .replace("25.10.2026", "Termen necunoscut")
+        .replace("Ex. 12 pag. 44", "Ex. 14 pag. 44");
+    assert!(raw.contains(first));
+    let body = raw.replace(first, &format!("{first}{second}{undated}"));
+    let overview = Documents.overview(&body).unwrap().data;
+    let tasks = overview.homework.unwrap();
+    assert_eq!(
+        tasks.iter().map(|task| task.due).collect::<Vec<_>>(),
+        [
+            Some("2026-10-25".parse().unwrap()),
+            Some("2026-10-27".parse().unwrap()),
+            None,
+        ]
+    );
+}
+
+#[test]
 fn attendance_calendar_requires_structured_absence_markers() {
     use open_sime_native::attendance::Status;
     let rows = Documents

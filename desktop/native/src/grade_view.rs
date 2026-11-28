@@ -738,7 +738,7 @@ fn subject_schedule(
         Some(mut tasks) => {
             crate::home_view::sort_homework(&mut tasks, today);
             for task in tasks {
-                crate::home_view::task_row(ui, task, today, p);
+                crate::home_view::task_row(ui, task, today, p, false);
             }
         }
         None => {

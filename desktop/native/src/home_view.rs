@@ -90,7 +90,7 @@ pub fn home(
                 ),
                 Some(tasks) => {
                     for task in ordered_homework(tasks, now.day).into_iter().take(4) {
-                        task_row(ui, task, now.day, p);
+                        task_row(ui, task, now.day, p, true);
                     }
                 }
                 None => {
@@ -787,11 +787,18 @@ fn mark_text(
     });
 }
 
-pub fn task_row(ui: &mut egui::Ui, task: &Homework, today: LocalDate, p: Palette) {
+pub fn task_row(ui: &mut egui::Ui, task: &Homework, today: LocalDate, p: Palette, compact: bool) {
     let locale = Locale::current(ui.ctx());
-    panel(ui, p.container, 24, 14, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(appearance::display(&task.subject, 15.0));
+    egui::Frame::new()
+        .fill(p.container)
+        .stroke(p.control_border())
+        .corner_radius(24)
+        .inner_margin(egui::Margin::symmetric(16, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let width = ui.available_width();
+            let subject = appearance::display(&task.subject, 15.0);
             if let Some(day) = task.due {
                 let label = format!(
                     "{}, {}",
@@ -803,11 +810,55 @@ pub fn task_row(ui: &mut egui::Ui, task: &Homework, today: LocalDate, p: Palette
                     0 | 1 => (p.warning_container, p.on_warning_container),
                     _ => (p.primary_container, p.on_primary_container),
                 };
-                chip(ui, label, fill, text);
+                let measure = |label: RichText| {
+                    egui::WidgetText::from(label)
+                        .into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Extend),
+                            f32::INFINITY,
+                            egui::TextStyle::Body,
+                        )
+                        .size()
+                        .x
+                        .ceil()
+                };
+                let badge_width = measure(appearance::display(&label, 12.0)) + 18.0;
+                if measure(subject.clone()) + badge_width + 12.0 <= width {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, 24.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(badge_width, 24.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| chip(ui, label, fill, text),
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width(), 24.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| ui.label(subject),
+                            );
+                        },
+                    );
+                } else {
+                    ui.add(egui::Label::new(subject).wrap());
+                    chip(ui, label, fill, text);
+                }
+            } else {
+                ui.add(egui::Label::new(subject).wrap());
             }
+            let mut description = egui::text::LayoutJob::simple(
+                task.description.clone(),
+                egui::FontId::proportional(15.0),
+                p.muted,
+                width,
+            );
+            if compact {
+                description.wrap.max_rows = 2;
+            }
+            ui.label(description);
         });
-        ui.label(RichText::new(&task.description).color(p.muted));
-    });
 }
 
 pub fn homework(ui: &mut egui::Ui, tasks: Option<&[Homework]>, today: LocalDate) {
@@ -827,7 +878,13 @@ pub fn homework(ui: &mut egui::Ui, tasks: Option<&[Homework]>, today: LocalDate)
         }),
         Some(tasks) => {
             let tasks = ordered_homework(tasks, today);
-            for group in tasks.chunk_by(|left, right| left.due == right.due) {
+            for (index, group) in tasks
+                .chunk_by(|left, right| left.due == right.due)
+                .enumerate()
+            {
+                if index > 0 {
+                    ui.add_space(16.0);
+                }
                 let title = match group[0].due {
                     Some(due) => format!(
                         "{}, {}",
@@ -836,11 +893,10 @@ pub fn homework(ui: &mut egui::Ui, tasks: Option<&[Homework]>, today: LocalDate)
                     ),
                     None => locale.text(Message::NoDueDate).to_owned(),
                 };
-                ui.label(appearance::display(title, 20.0));
+                ui.label(appearance::display(title, 15.0));
                 for task in group {
-                    task_row(ui, task, today, p);
+                    task_row(ui, task, today, p, false);
                 }
-                ui.add_space(12.0);
             }
         }
     }
@@ -1094,6 +1150,54 @@ mod tests {
             assert!(action_area.right() <= width + 8.0);
             if width >= 230.0 {
                 assert!((title_area.center().y - action_area.center().y).abs() <= 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn homework_preview_limits_description_and_wide_rows_align_due_date() {
+        let task = Homework {
+            subject: "Synthetic subject".into(),
+            description: "Read one page. ".repeat(30).trim_end().into(),
+            due: Some(date("2026-01-06")),
+        };
+        let today = date("2026-01-05");
+        for (width, compact) in [(240.0, true), (420.0, false)] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    column(ui, width, |ui| {
+                        task_row(ui, &task, today, Palette::current(ctx), compact)
+                    });
+                });
+            });
+            let text = |label| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|item| match &item.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let subject = text(task.subject.as_str());
+            let description = text(task.description.as_str());
+            if compact {
+                assert_eq!(description.galley.rows.len(), 2);
+                assert!(description.galley.elided);
+            } else {
+                assert!(description.galley.rows.len() > 2);
+                assert!(!description.galley.elided);
+                let due = format!(
+                    "{}, {}",
+                    Locale::Ro.relative_day(task.due.unwrap(), today),
+                    Locale::Ro.short_date(task.due.unwrap())
+                );
+                let badge = text(due.as_str());
+                assert!(badge.pos.x - subject.pos.x > width / 2.0);
+                assert!(badge.pos.x + badge.galley.size().x <= width);
             }
         }
     }
