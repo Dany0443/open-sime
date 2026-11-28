@@ -71,12 +71,27 @@ fn report_plugin_accepts_whitespace_between_apex_arguments() {
         r#"apex.widget.report.init("sem2","AJAX_SEM2_SANITIZED_1",{});"#,
         "apex.widget.report.init(\n \"sem2\",\n \"AJAX_SEM2_SANITIZED_1\", {});",
     );
-    let source = Documents.report_source(&html, Period::Second).unwrap();
-    let ReportSource::Ajax(fields) = source else {
+    let [_, second] = Documents.semester_sources(&html);
+    let Ok(ReportSource::Ajax(fields)) = second else {
         panic!("expected the second-semester report plugin");
     };
     assert_eq!(fields.raw_student, "ID_101");
     assert_eq!(fields.plugin, "AJAX_SEM2_SANITIZED_1");
+}
+
+#[test]
+fn missing_ajax_fields_do_not_hide_the_inline_semester() {
+    let html = fixture!("dashboard_student_a_sanitized.html")
+        .replace("id=\"pSalt\"", "id=\"missing-salt\"");
+    let [first, second] = Documents.semester_sources(&html);
+    let Ok(ReportSource::Inline(subjects)) = first else {
+        panic!("expected both inline marks to survive");
+    };
+    assert_eq!(subjects[0].marks.len(), 2);
+    assert!(matches!(
+        second,
+        Err(open_sime_native::portal::SessionError::IncompleteDashboard)
+    ));
 }
 
 #[test]
@@ -88,8 +103,8 @@ fn grades_find_androids_semester_region_and_apex_header_tokens() {
             "headers=\"LISTA_EVALUATION\"",
             "headers=\"scope lista_evaluation\"",
         );
-    let ReportSource::Inline(subjects) = Documents.report_source(&html, Period::First).unwrap()
-    else {
+    let [first, _] = Documents.semester_sources(&html);
+    let Ok(ReportSource::Inline(subjects)) = first else {
         panic!("expected the inline first-semester report");
     };
     assert_eq!(subjects[0].label, "Matematica");
@@ -109,11 +124,12 @@ fn grades_keep_both_semesters_from_androids_combined_report_shape() {
         .replace("id=\"SEMESTER_REG_1\"", "id=\"combined-report\"")
         .replace("headers=\"LISTA_EVALUATION\"", "headers=\"LISTA_EVALUATION_1\"")
         .replace("<td headers=\"MED_SEM\">", "<td headers=\"LISTA_EVALUATION_2\"><span title=\"20.02.2027\">7</span></td><td headers=\"MED_SEM1\">");
-    for (period, labels) in [
+    let expected = [
         (Period::First, &["8", "10"][..]),
         (Period::Second, &["7"][..]),
-    ] {
-        let ReportSource::Inline(subjects) = Documents.report_source(&html, period).unwrap() else {
+    ];
+    for ((period, labels), source) in expected.into_iter().zip(Documents.semester_sources(&html)) {
+        let Ok(ReportSource::Inline(subjects)) = source else {
             panic!("expected semester from the combined report");
         };
         let marks = &subjects[0].marks;
@@ -269,22 +285,9 @@ fn timetable_and_grade_fixtures_retain_details() {
     assert!(marks[0].marks[2].thesis);
     assert!(matches!(marks[1].marks[0].value, Grade::Qualitative(_)));
     assert!(matches!(marks[2].marks[0].value, Grade::Other));
-    assert!(matches!(
-        docs.report_source(
-            fixture!("dashboard_student_a_sanitized.html"),
-            Period::First
-        )
-        .unwrap(),
-        ReportSource::Inline(_)
-    ));
-    assert!(matches!(
-        docs.report_source(
-            fixture!("dashboard_student_a_sanitized.html"),
-            Period::Second
-        )
-        .unwrap(),
-        ReportSource::Ajax(_)
-    ));
+    let [first, second] = docs.semester_sources(fixture!("dashboard_student_a_sanitized.html"));
+    assert!(matches!(first, Ok(ReportSource::Inline(_))));
+    assert!(matches!(second, Ok(ReportSource::Ajax(_))));
 }
 
 #[test]
@@ -493,10 +496,7 @@ fn grade_reports_keep_dates_and_values_in_non_span_wrappers() {
 fn unassigned_report_requires_one_recognized_table() {
     let html = fixture!("report_sem1_marks_theses_qualifiers.html");
     let nested = format!("<table><tr><td>{html}</td></tr></table>");
-    let source = Documents.report_source(&nested, Period::Unknown).unwrap();
-    let ReportSource::Inline(subjects) = source else {
-        panic!("expected the unassigned report");
-    };
+    let subjects = Documents.unassigned_report(&nested).unwrap();
     assert_eq!(subjects.len(), 3);
     assert!(
         subjects
@@ -505,12 +505,7 @@ fn unassigned_report_requires_one_recognized_table() {
             .all(|mark| mark.period == Period::Unknown)
     );
     let duplicate = format!("{html}{html}");
-    assert!(matches!(
-        Documents
-            .report_source(&duplicate, Period::Unknown)
-            .unwrap(),
-        ReportSource::Unavailable
-    ));
+    assert!(Documents.unassigned_report(&duplicate).is_none());
 }
 
 #[test]

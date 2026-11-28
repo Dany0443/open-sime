@@ -302,33 +302,36 @@ fn calendar_reads_use_verified_dashboard_fields_and_reject_partial_results() {
 }
 
 impl open_sime_native::portal::client::GradeDocuments for Documents {
-    fn report_source(
+    fn semester_sources(
         &self,
         dashboard: &str,
-        period: open_sime_native::grades::Period,
-    ) -> Result<open_sime_native::portal::client::ReportSource, SessionError> {
+    ) -> [Result<open_sime_native::portal::client::ReportSource, SessionError>; 2] {
         use open_sime_native::{
             grades::{Period, Scale},
             portal::client::ReportSource,
             subject::Subject,
         };
-        Ok(match (dashboard, period) {
+        [Period::First, Period::Second].map(|period| match (dashboard, period) {
             ("a", Period::First) | ("a with inline semester two", Period::Second) => {
-                ReportSource::Inline(vec![Subject {
+                Ok(ReportSource::Inline(vec![Subject {
                     label: "Synthetic mathematics".into(),
                     teacher: None,
                     scale: Scale::Numeric,
                     reported_average: None,
                     marks: vec![],
-                }])
+                }]))
             }
             ("a", Period::Second) | ("a with inline semester two", Period::First) => {
                 let mut fields = self.calendar_fields("a")?;
                 fields.plugin = "SYNTHETIC_REPORT_2".into();
-                ReportSource::Ajax(fields)
+                Ok(ReportSource::Ajax(fields))
             }
-            _ => ReportSource::Unavailable,
+            _ => Ok(ReportSource::Unavailable),
         })
+    }
+
+    fn unassigned_report(&self, _: &str) -> Option<Vec<open_sime_native::subject::Subject>> {
+        None
     }
 
     fn report_rows(

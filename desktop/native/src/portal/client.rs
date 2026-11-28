@@ -106,7 +106,9 @@ pub enum ReportSource {
 }
 
 pub trait GradeDocuments {
-    fn report_source(&self, dashboard: &str, period: Period) -> Result<ReportSource, SessionError>;
+    /// Returns the first and second semester sources independently from one dashboard.
+    fn semester_sources(&self, dashboard: &str) -> [Result<ReportSource, SessionError>; 2];
+    fn unassigned_report(&self, dashboard: &str) -> Option<Vec<Subject>>;
     fn report_rows(&self, body: &str, period: Period) -> Result<Vec<Subject>, SessionError>;
 }
 
@@ -552,9 +554,7 @@ impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
         {
             return Err(SessionError::StudentMismatch);
         }
-        let source = |period| self.documents.report_source(&page.response.body, period);
-        let first = source(Period::First);
-        let second = source(Period::Second);
+        let [first, second] = self.documents.semester_sources(&page.response.body);
         let pending = || Err(SessionError::IncompleteDashboard);
         let (first, second) = if matches!(&first, Ok(ReportSource::Ajax(_)))
             && matches!(&second, Ok(ReportSource::Inline(_)))
@@ -579,15 +579,11 @@ impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
         };
         let mut book = Gradebook::new(first, second);
         if let (Err(error), Err(_)) = (&book.first, &book.second) {
-            let source = self
+            book.unassigned = self
                 .documents
-                .report_source(&page.response.body, Period::Unknown);
-            if let Ok(ReportSource::Inline(rows)) = source {
-                book.unassigned = rows;
-            }
-            if book.unassigned.is_empty() {
-                return Err(*error);
-            }
+                .unassigned_report(&page.response.body)
+                .filter(|rows| !rows.is_empty())
+                .ok_or(*error)?;
         }
         Ok(book)
     }

@@ -688,26 +688,25 @@ fn report_plugin(doc: &Html, number: u8) -> Option<String> {
 }
 
 impl GradeDocuments for Documents {
-    fn report_source(&self, body: &str, period: Period) -> Result<ReportSource, SessionError> {
+    fn semester_sources(&self, body: &str) -> [Result<ReportSource, SessionError>; 2] {
         let doc = Html::parse_document(body);
-        let number = match period {
-            Period::First => 1,
-            Period::Second => 2,
-            // A unique grade table without period evidence can still supply marks.
-            Period::Unknown => {
-                return Ok(unique_report(&doc, period, &SEMESTER_COLUMNS)
-                    .map_or(ReportSource::Unavailable, ReportSource::Inline));
+        [(Period::First, 1), (Period::Second, 2)].map(|(period, number)| {
+            if let Some(rows) = inline_report(&doc, period, number)
+                .or_else(|| unique_report(&doc, period, &COMBINED_COLUMNS[usize::from(number - 1)]))
+            {
+                return Ok(ReportSource::Inline(rows));
             }
-        };
-        if let Some(rows) = inline_report(&doc, period, number)
-            .or_else(|| unique_report(&doc, period, &COMBINED_COLUMNS[usize::from(number - 1)]))
-        {
-            return Ok(ReportSource::Inline(rows));
-        }
-        match report_plugin(&doc, number) {
-            Some(plugin) => ajax_fields(&doc, &plugin).map(ReportSource::Ajax),
-            None => Ok(ReportSource::Unavailable),
-        }
+            match report_plugin(&doc, number) {
+                Some(plugin) => ajax_fields(&doc, &plugin).map(ReportSource::Ajax),
+                None => Ok(ReportSource::Unavailable),
+            }
+        })
+    }
+
+    fn unassigned_report(&self, body: &str) -> Option<Vec<Subject>> {
+        let doc = Html::parse_document(body);
+        // A unique grade table without period evidence can still supply marks.
+        unique_report(&doc, Period::Unknown, &SEMESTER_COLUMNS)
     }
 
     fn report_rows(&self, body: &str, period: Period) -> Result<Vec<Subject>, SessionError> {
