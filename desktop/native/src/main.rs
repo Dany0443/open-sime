@@ -978,10 +978,15 @@ fn unix_day(days: u64) -> String {
 }
 
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("Open SIME Native {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     eframe::run_native(
         "Open SIME Native",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
+                .with_app_id("md.sime.opensime.native")
                 .with_inner_size([1000.0, 720.0])
                 .with_min_inner_size([380.0, 540.0]),
             ..Default::default()
