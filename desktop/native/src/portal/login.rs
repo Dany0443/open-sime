@@ -124,6 +124,7 @@ pub trait LoginTransport: PortalTransport {
 }
 
 pub struct SignedIn<T: PortalTransport> {
+    pub(crate) role: Role,
     pub initial_student: String,
     pub students: Vec<Student>,
     pub session: PortalSession<T>,
@@ -190,6 +191,7 @@ fn finish_sign_in<T: LoginTransport>(
         students.iter().skip(1).map(|student| student.id.as_str()),
     );
     Ok(SignedIn {
+        role,
         initial_student,
         students,
         session,

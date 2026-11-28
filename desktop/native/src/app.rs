@@ -51,6 +51,7 @@ struct StudentCache<T: AgendaTransport> {
 
 pub struct App<T: AgendaTransport> {
     account: AccountState,
+    account_role: Option<Role>,
     cooldown: Cooldown,
     worker: Option<Worker<T>>,
     students: Vec<Student>,
@@ -67,6 +68,7 @@ impl<T: AgendaTransport> Default for App<T> {
     fn default() -> Self {
         Self {
             account: AccountState::SignedOut,
+            account_role: None,
             cooldown: Cooldown::default(),
             worker: None,
             students: Vec::new(),
@@ -134,16 +136,19 @@ where
         self.parked.clear();
         self.clear_sync();
         self.account = AccountState::SignedOut;
+        self.account_role = None;
     }
 
     pub fn poll(&mut self) {
         while let Some(worker) = self.worker.as_ref() {
             match worker.try_event() {
                 Ok(Event::SignedIn {
+                    role,
                     initial_student,
                     students,
                 }) => {
                     self.account = AccountState::SignedIn;
+                    self.account_role = Some(role);
                     self.students = students;
                     self.select_student(&initial_student);
                 }
@@ -196,6 +201,10 @@ where
 
     pub fn account_state(&self) -> AccountState {
         self.account
+    }
+
+    pub fn account_role(&self) -> Option<Role> {
+        self.account_role
     }
 
     pub fn students(&self) -> &[Student] {

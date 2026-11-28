@@ -612,12 +612,14 @@ fn next_event(worker: &Worker<Fake>) -> Event<u8, String> {
 fn delayed_reads_serialize_and_apply_only_to_the_current_selection() {
     let (worker, entered, release) = setup();
     let Event::SignedIn {
+        role,
         initial_student,
         students,
     } = next_event(&worker)
     else {
         panic!("expected sign-in");
     };
+    assert!(matches!(role, Role::Parent));
     assert_eq!(initial_student, "a");
     assert_eq!(
         students.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
@@ -729,8 +731,10 @@ fn application_drives_sign_in_refresh_and_logout() {
     )
     .unwrap();
     assert_eq!(app.account_state(), AccountState::SigningIn);
+    assert!(app.account_role().is_none());
     notified.recv_timeout(Duration::from_secs(2)).unwrap();
     app.poll();
+    assert!(matches!(app.account_role(), Some(Role::Parent)));
     assert_eq!(app.selected_student(), Some("a"));
     assert_eq!(
         app.students()
@@ -788,6 +792,7 @@ fn application_drives_sign_in_refresh_and_logout() {
     notified.recv_timeout(Duration::from_secs(2)).unwrap();
     app.poll();
     assert_eq!(app.account_state(), AccountState::SessionExpired);
+    assert!(app.account_role().is_none());
     assert!(matches!(app.data(&0), View::Idle));
 
     app.logout();

@@ -63,7 +63,7 @@ struct Restored {
 }
 
 /// Saves only verified session material after an explicit opt-in.
-pub fn save(path: &Path, role: Role, signed: &SignedIn<Portal>) -> Result<(), SnapshotError> {
+pub fn save(path: &Path, signed: &SignedIn<Portal>) -> Result<(), SnapshotError> {
     let created = now()?;
     let (http, redirect) = signed
         .session
@@ -81,7 +81,7 @@ pub fn save(path: &Path, role: Role, signed: &SignedIn<Portal>) -> Result<(), Sn
             seal(
                 &key,
                 created,
-                role,
+                signed.role,
                 redirect.endpoint().as_str(),
                 &students,
                 store,
@@ -351,6 +351,8 @@ mod tests {
         };
         let a = restore(first, &["id_101", "id_201"]).unwrap();
         let b = restore(second, &["id_101", "id_201"]).unwrap();
+        assert!(matches!(a.role, Role::Parent));
+        assert!(matches!(b.role, Role::Parent));
         assert_eq!(a.initial_student, "id_101");
         assert_eq!(b.initial_student, "id_201");
         assert_eq!(b.students.len(), 2);

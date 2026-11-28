@@ -48,6 +48,7 @@ pub trait AgendaTransport: LoginTransport {
 
 pub enum Event<Q, T> {
     SignedIn {
+        role: Role,
         initial_student: String,
         students: Vec<Student>,
     },
@@ -173,6 +174,7 @@ impl<T: AgendaTransport + 'static> Worker<T> {
                     }
                 };
                 if !publish(Event::SignedIn {
+                    role: login.role,
                     initial_student: login.initial_student,
                     students: login.students,
                 }) {

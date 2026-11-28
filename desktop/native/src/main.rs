@@ -386,7 +386,7 @@ impl Desktop {
                             )?;
                             drop(password);
                             if let Some(path) = path
-                                && remember::save(&path, role, &signed).is_err()
+                                && remember::save(&path, &signed).is_err()
                             {
                                 remember_failed.store(true, Ordering::Relaxed);
                             }
@@ -457,12 +457,13 @@ impl Desktop {
         let name = details
             .and_then(student_switcher::StudentLabels::name)
             .or(roster_name);
-        let avatar = if self.parent {
+        let parent_session = matches!(self.agenda.account_role(), Some(Role::Parent));
+        let avatar = if parent_session {
             locale.text(Message::RoleParent)
         } else {
             name.unwrap_or_else(|| locale.text(Message::RoleStudent))
         };
-        let subtitle = if self.parent {
+        let subtitle = if parent_session {
             let class = details
                 .and_then(student_switcher::StudentLabels::class_name)
                 .map(|class| format!("{}{class}", locale.text(Message::ClassPrefix)));
