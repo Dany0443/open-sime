@@ -1,5 +1,8 @@
 #requires -Version 7.0
-param([Parameter(Mandatory, Position = 0)][string]$Binary)
+param(
+    [Parameter(Mandatory, Position = 0)][string]$Binary,
+    [string]$Output
+)
 
 $ErrorActionPreference = 'Stop'
 $native = Split-Path -Parent $PSScriptRoot
@@ -50,6 +53,10 @@ try {
     Assert-PackageRejected $invalidBinary $invalidZip 'Windows GUI executable'
     if (Test-Path -LiteralPath $invalidZip) { throw 'Invalid input left an archive.' }
     Write-Output 'Verified Windows ZIP contents, hashes, and rejection paths.'
+    if ($Output) {
+        $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+        [IO.File]::Copy($zip, $destination)
+    }
 } finally {
     [IO.Directory]::Delete($work, $true)
 }

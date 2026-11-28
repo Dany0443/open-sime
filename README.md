@@ -40,6 +40,8 @@ The Linux client supports Wayland and X11. The desktop CI configuration builds t
 
 Native executables also accept `--smoke-test` to open, render, and close the sign-in window without loading saved sessions or preferences. Linux CI runs this check from the packaged AppImage.
 
+For desktop testing, download the `open-sime-native-*` artifact for your runner from the CI run’s **Artifacts** section. Extract the download, then extract the platform archive inside it. Linux includes the executable AppImage, Windows includes the portable executable and its licenses, and macOS includes an ad-hoc-signed preview app. Choose `macos-15` for Apple Silicon or `macos-15-intel` for Intel.
+
 On Linux, the native client uses the system's graphics and keyboard libraries. X11 needs `libxkbcommon-x11.so.0`, which Debian and Ubuntu provide in `libxkbcommon-x11-0`.
 
 On Windows, build a portable ZIP from the repository root with PowerShell 7.

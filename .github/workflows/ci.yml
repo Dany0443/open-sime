@@ -200,18 +200,40 @@ jobs:
             ./package-appimage.sh target/release/open-sime-native "$image"
           test "$("$image" --appimage-extract-and-run --version)" = "$(target/release/open-sime-native --version)"
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a timeout 30s "$image" --appimage-extract-and-run --smoke-test
+          mkdir -p "$RUNNER_TEMP/native-preview"
+          tar -czf "$RUNNER_TEMP/native-preview/Open-SIME-Native-Linux-x64.tar.gz" \
+            -C "$RUNNER_TEMP" Open-SIME-Native.AppImage
 
       - name: Package and check Windows ZIP
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./tests/windows-package.ps1 target/release/open-sime-native.exe
+        run: |
+          $preview = Join-Path $env:RUNNER_TEMP 'native-preview'
+          New-Item -ItemType Directory -Path $preview -Force | Out-Null
+          ./tests/windows-package.ps1 target/release/open-sime-native.exe `
+            -Output (Join-Path $preview 'Open-SIME-Native-Windows-x64.zip')
 
       - name: Package and check macOS app
         if: runner.os == 'macOS'
         run: |
           bundle="$RUNNER_TEMP/Open SIME Native.app"
+          archive="$RUNNER_TEMP/native-preview/Open-SIME-Native-macOS.zip"
+          extracted="$RUNNER_TEMP/native-preview-check/Open SIME Native.app"
           ./package-macos.sh target/release/open-sime-native "$bundle"
-          "$bundle/Contents/MacOS/open-sime-native" --version
+          mkdir -p "$RUNNER_TEMP/native-preview"
+          ditto -c -k --sequesterRsrc --keepParent "$bundle" "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP/native-preview-check"
+          codesign --verify --strict "$extracted"
+          test "$("$extracted/Contents/MacOS/open-sime-native" --version)" = \
+            "$(target/release/open-sime-native --version)"
+
+      - name: Upload checked native package
+        uses: actions/upload-artifact@v4
+        with:
+          name: open-sime-native-${{ matrix.runner }}
+          path: ${{ runner.temp }}/native-preview/
+          if-no-files-found: error
+          compression-level: 0
 
   ci-status:
     name: CI Completed
