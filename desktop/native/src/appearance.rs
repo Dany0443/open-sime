@@ -31,6 +31,7 @@ pub struct Palette {
     pub error_container: Color32,
     pub on_error_container: Color32,
     pub secondary_container: Color32,
+    pub on_secondary_container: Color32,
     high_contrast: bool,
 }
 
@@ -66,6 +67,7 @@ impl Palette {
             error_container: color(0xffdad6, 0x93000a),
             on_error_container: color(0x410002, 0xffdad6),
             secondary_container: color(0xdfe1f9, 0x424659),
+            on_secondary_container: color(0x161b2c, 0xdfe1f9),
             high_contrast: false,
         }
     }

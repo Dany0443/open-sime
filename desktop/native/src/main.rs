@@ -5,6 +5,7 @@ mod attendance_view;
 mod grade_view;
 mod home_view;
 mod locale;
+mod navigation;
 mod profile_view;
 mod schedule_view;
 mod settings;
@@ -43,23 +44,24 @@ enum Section {
 }
 
 impl Section {
-    const ALL: [Self; 6] = [
-        Self::Home,
-        Self::Grades,
-        Self::Timetable,
-        Self::Attendance,
-        Self::Homework,
-        Self::Profile,
-    ];
-
-    fn title(self, locale: Locale) -> &'static str {
+    fn title(self, locale: Locale, simple: bool) -> &'static str {
+        if simple {
+            return locale.text(match self {
+                Self::Home => Message::TabHome,
+                Self::Timetable => Message::SimpleTabTimetable,
+                Self::Grades => Message::SimpleTabGrades,
+                Self::Attendance => Message::SimpleTabAttendance,
+                Self::Homework => Message::SimpleTabHomework,
+                Self::Profile => Message::SimpleTabProfile,
+            });
+        }
         match self {
             Self::Home => locale.text(Message::TabHome),
             Self::Timetable => locale.text(Message::TabTimetable),
             Self::Grades => locale.text(Message::TabMarks),
             Self::Attendance => locale.text(Message::TabAbsences),
             Self::Homework => locale.text(Message::TabHomework),
-            Self::Profile => locale.text(Message::TabProfileShort),
+            Self::Profile => locale.text(Message::TabProfile),
         }
     }
 }
@@ -299,139 +301,6 @@ impl Desktop {
         }
     }
 
-    fn navigation(&mut self, ctx: &egui::Context) {
-        let locale = Locale::current(ctx);
-        let p = Palette::current(ctx);
-        let width = ctx.content_rect().width();
-        if width >= 600.0 {
-            let wide = width >= 840.0;
-            let rail_width = if wide { 280.0 } else { 80.0 };
-            egui::SidePanel::left("primary-navigation")
-                .exact_width(rail_width)
-                .resizable(false)
-                .frame(
-                    egui::Frame::new()
-                        .fill(p.surface)
-                        .stroke(egui::Stroke::new(1.0_f32, p.divider))
-                        .inner_margin(egui::Margin::symmetric(11, 19)),
-                )
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add_space(if wide { 12.0 } else { 8.0 });
-                        appearance::brand_icon(ui, 40.0);
-                        if wide {
-                            ui.label(RichText::new("Open SIME").strong().size(22.0));
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.separator();
-                    for section in Section::ALL
-                        .into_iter()
-                        .filter(|section| *section != Section::Profile)
-                    {
-                        self.nav_button(ui, section, wide, p);
-                    }
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                        let settings = ui.add_sized(
-                            [ui.available_width(), 56.0],
-                            egui::Button::new(locale.text(Message::SettingsTitle)).frame(false),
-                        );
-                        if settings.clicked() {
-                            self.settings.open(settings.id);
-                        }
-                        self.nav_button(ui, Section::Profile, wide, p);
-                        ui.separator();
-                    });
-                });
-        } else {
-            egui::TopBottomPanel::bottom("primary-navigation")
-                .exact_height(80.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(p.low)
-                        .inner_margin(egui::Margin::same(4)),
-                )
-                .show(ctx, |ui| {
-                    ui.columns(Section::ALL.len() - 1, |columns| {
-                        for (column, section) in columns.iter_mut().zip(Section::ALL) {
-                            self.nav_button(column, section, false, p);
-                        }
-                    });
-                });
-        }
-    }
-
-    fn nav_button(&mut self, ui: &mut egui::Ui, section: Section, wide: bool, p: Palette) {
-        let locale = Locale::current(ui.ctx());
-        let active = section == self.section;
-        let icon = match section {
-            Section::Home => "⌂",
-            Section::Timetable => "▦",
-            Section::Grades => "★",
-            Section::Attendance => "◷",
-            Section::Homework => "▤",
-            Section::Profile => "●",
-        };
-        let full_title = section.title(locale);
-        let compact_title = match (locale, section) {
-            (Locale::Ru, Section::Grades) => locale.text(Message::TabGradesCompact),
-            (Locale::Ru, Section::Homework) => locale.text(Message::TabHomeworkCompact),
-            _ => full_title,
-        };
-        let title = if wide {
-            format!("{icon}    {full_title}")
-        } else {
-            format!("{icon}\n{compact_title}")
-        };
-        let fill = if active {
-            p.secondary_container
-        } else {
-            egui::Color32::TRANSPARENT
-        };
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::click());
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::Button,
-                true,
-                active,
-                section.title(locale),
-            )
-        });
-        let fill = if response.hovered() && !active {
-            p.high
-        } else {
-            fill
-        };
-        ui.painter().rect_filled(rect, 24, fill);
-        if response.has_focus() {
-            ui.painter().rect_stroke(
-                rect.shrink(1.0),
-                24,
-                egui::Stroke::new(2.0_f32, p.primary),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let (position, alignment) = if wide {
-            (
-                rect.left_center() + egui::vec2(16.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-            )
-        } else {
-            (rect.center(), egui::Align2::CENTER_CENTER)
-        };
-        ui.painter().text(
-            position,
-            alignment,
-            title,
-            egui::FontId::proportional(if wide { 14.0 } else { 12.0 }),
-            if active { p.text } else { p.muted },
-        );
-        if response.clicked() {
-            self.section = section;
-        }
-    }
-
     fn signed_in(&mut self, ui: &mut egui::Ui) {
         let locale = Locale::current(ui.ctx());
         let Some(current) = self.agenda.selected_student() else {
@@ -472,7 +341,11 @@ impl Desktop {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(heading_width);
-                    ui.label(appearance::display(self.section.title(locale), 26.0));
+                    let simple = appearance::options(ui.ctx()).simple;
+                    ui.label(appearance::display(
+                        self.section.title(locale, simple),
+                        26.0,
+                    ));
                     if self.parent {
                         let class = details
                             .and_then(student_switcher::StudentLabels::class_name)
@@ -848,20 +721,20 @@ fn view_entrance(
     if progress < 1.0 {
         ctx.request_repaint();
     }
-    web_view_ease(progress)
+    cubic_ease(progress, 0.22, 0.36)
 }
 
-fn web_view_ease(progress: f32) -> f32 {
+fn cubic_ease(progress: f32, x1: f32, x2: f32) -> f32 {
     if progress == 0.0 || progress == 1.0 {
         return progress;
     }
-    // CSS cubic-bezier(0.22, 1, 0.36, 1): solve x(t), then evaluate y(t).
+    // The web easing curves end with two y controls at 1. Solve x(t) first.
     let mut lower = 0.0;
     let mut upper = 1.0;
     for _ in 0..12 {
         let t = (lower + upper) * 0.5;
         let s = 1.0 - t;
-        let x = 3.0 * (0.22 * s * s * t + 0.36 * s * t * t) + t * t * t;
+        let x = 3.0 * (x1 * s * s * t + x2 * s * t * t) + t * t * t;
         if x < progress {
             lower = t;
         } else {
@@ -1024,7 +897,7 @@ impl eframe::App for Desktop {
             self.section_entered = None;
         }
         if signed_in {
-            self.navigation(ctx);
+            navigation::show(ctx, &mut self.section, &mut self.settings);
         }
         let p = Palette::current(ctx);
         let inset = if ctx.content_rect().width() < 600.0 {
