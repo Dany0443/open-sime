@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::locale::{Locale, Message};
 use eframe::egui::{self, Color32, RichText, Stroke};
 use open_sime_native::{
     attendance::Status,
@@ -95,23 +96,24 @@ impl SubjectRow<'_> {
     }
 }
 
-const PERIODS: [(Period, &str); 3] = [
-    (Period::First, "Semestrul 1"),
-    (Period::Second, "Semestrul 2"),
-    (Period::Unknown, "Perioadă neidentificată"),
+const PERIODS: [(Period, Message); 3] = [
+    (Period::First, Message::Semester1),
+    (Period::Second, Message::Semester2),
+    (Period::Unknown, Message::SubjectUnknownPeriod),
 ];
 
 pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)> {
+    let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
     if book.first.is_err() {
-        ui.label("Raportul pentru semestrul I este indisponibil.");
+        ui.label(locale.text(Message::ReportFirstUnavailable));
     }
     if book.second.is_err() {
-        ui.label("Raportul pentru semestrul II este indisponibil.");
+        ui.label(locale.text(Message::ReportSecondUnavailable));
     }
     let rows = subject_rows(book);
     if rows.is_empty() {
-        ui.label("Nu sunt discipline afișate.");
+        ui.label(locale.text(Message::NoDisciplinesTitle));
         return None;
     }
     let wide = ui.ctx().content_rect().width() >= 840.0;
@@ -134,11 +136,14 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
                     .inner_margin(egui::Margin::symmetric(16, 12))
                     .show(ui, |ui| {
                         ui.columns(4, |cols| {
-                            cols[0].label(appearance::display("Disciplină", 12.0).color(p.muted));
+                            cols[0].label(
+                                appearance::display(locale.text(Message::Discipline), 12.0)
+                                    .color(p.muted),
+                            );
                             for (col, title) in cols[1..].iter_mut().zip([
-                                "Semestrul 1: Note",
-                                "Semestrul 2: Note",
-                                "Perioadă neidentificată",
+                                locale.text(Message::Semester1Marks),
+                                locale.text(Message::Semester2Marks),
+                                locale.text(Message::SubjectUnknownPeriod),
                             ]) {
                                 col.label(appearance::display(title, 12.0).color(p.muted));
                             }
@@ -186,7 +191,7 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
                     }
                     for (period, title) in PERIODS {
                         if row.marks(period).next().is_some() {
-                            ui.label(appearance::display(title, 13.0).color(p.muted));
+                            ui.label(appearance::display(locale.text(title), 13.0).color(p.muted));
                             grade_pills(ui, row, period, p);
                         }
                     }
@@ -197,10 +202,11 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
 }
 
 fn subject_link(ui: &mut egui::Ui, row: &SubjectRow<'_>, p: Palette) -> Option<egui::Id> {
+    let locale = Locale::current(ui.ctx());
     let mut opened = None;
     if row.ambiguous {
         ui.label(appearance::display(row.label, 16.0));
-        ui.label(RichText::new("Date neconfirmate.").color(p.muted));
+        ui.label(RichText::new(locale.text(Message::UnverifiedData)).color(p.muted));
     } else {
         let response = ui.add(
             egui::Button::new(appearance::display(row.label, 16.0).color(p.primary))
@@ -246,6 +252,7 @@ pub fn large_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
 }
 
 fn grade_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, size: [f32; 2], font_size: f32) {
+    let locale = Locale::current(ui.ctx());
     let dark = ui.ctx().theme() == egui::Theme::Dark;
     let color = |light: u32, night: u32| {
         let hex = if dark { night } else { light };
@@ -274,7 +281,7 @@ fn grade_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, size: [f32; 2
         Stroke::NONE
     };
     let rendered = if mark.thesis {
-        format!("{} · Teză", mark.label)
+        locale.format(Message::ThesisBadge, &[("mark", mark.label.clone())])
     } else {
         mark.label.clone()
     };
@@ -292,7 +299,7 @@ fn grade_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, size: [f32; 2
         })
         .response;
     if let Some(date) = mark.date {
-        response.on_hover_text(date.to_string());
+        response.on_hover_text(locale.long_date(date));
     }
 }
 
@@ -306,6 +313,7 @@ pub fn details(
     overview: Option<&Overview>,
     timetable: Option<&Timetable>,
 ) -> bool {
+    let locale = Locale::current(ctx);
     let rows = subject_rows(book);
     let Some(row) = rows.iter().find(|row| row.label == label && !row.ambiguous) else {
         return true;
@@ -341,50 +349,73 @@ pub fn details(
         .show(ctx, |ui| {
             ui.set_width(width - 2.0 * f32::from(padding));
             ui.set_height(bounds.height() - 2.0 * f32::from(padding));
-            let close = ui.horizontal_top(|ui| {
-                let available = ui.available_width() - 56.0;
-                ui.vertical(|ui| {
-                    ui.set_width(available);
-                    ui.label("Detalii despre disciplină");
-                    ui.label(appearance::display(label, 28.0));
-                    if let Some(teacher) = &details.subject.teacher {
-                        ui.label(RichText::new(teacher).color(p.muted));
+            let close = ui
+                .horizontal_top(|ui| {
+                    let available = ui.available_width() - 56.0;
+                    ui.vertical(|ui| {
+                        ui.set_width(available);
+                        ui.label(locale.text(Message::SubjectDetails));
+                        ui.label(appearance::display(label, 28.0));
+                        if let Some(teacher) = &details.subject.teacher {
+                            ui.label(RichText::new(teacher).color(p.muted));
+                        }
+                    });
+                    let close = ui
+                        .add_sized(
+                            [48.0, 48.0],
+                            egui::Button::new(RichText::new("×").size(24.0).color(p.muted))
+                                .frame(false),
+                        )
+                        .on_hover_text(locale.text(Message::SubjectClose));
+                    if opening {
+                        close.request_focus();
+                        ctx.data_mut(|data| data.insert_temp(id, true));
                     }
-                });
-                let close = ui.add_sized([48.0, 48.0], egui::Button::new(RichText::new("×").size(24.0).color(p.muted)).frame(false)).on_hover_text("Închide detaliile");
-                if opening {
-                    close.request_focus();
-                    ctx.data_mut(|data| data.insert_temp(id, true));
-                }
-                close.clicked()
-            }).inner;
+                    close.clicked()
+                })
+                .inner;
             let mut scrolling = egui::ScrollArea::vertical();
             if opening {
                 scrolling = scrolling.vertical_scroll_offset(0.0);
             }
             scrolling.show(ui, |ui| {
                 ui.add_space(12.0);
-                ui.label(RichText::new("Sunt afișate doar datele disponibile. Rapoartele pot fi incomplete; lipsa înregistrărilor nu confirmă lipsa notelor, absențelor sau temelor.").color(p.muted));
+                ui.label(RichText::new(locale.text(Message::SubjectCoverage)).color(p.muted));
                 ui.add_space(20.0);
-                section(ui, "Media provizorie", |ui| {
+                section(ui, Message::SubjectProvisional, |ui| {
                     let value = match details.provisional {
-                        Some(Estimate::Numeric { hundredths, .. }) => format!("{},{:02}", hundredths / 100, hundredths % 100),
+                        Some(Estimate::Numeric { hundredths, .. }) => {
+                            locale.decimal(format!("{}.{:02}", hundredths / 100, hundredths % 100))
+                        }
                         Some(Estimate::Qualitative(qualifier)) => match qualifier {
-                            Qualifier::VeryGood => "FB", Qualifier::Good => "B", Qualifier::Sufficient => "S", Qualifier::Insufficient => "I",
-                        }.into(),
+                            Qualifier::VeryGood => "FB",
+                            Qualifier::Good => "B",
+                            Qualifier::Sufficient => "S",
+                            Qualifier::Insufficient => "I",
+                        }
+                        .into(),
                         None => "—".into(),
                     };
                     ui.add_space(8.0);
                     ui.label(appearance::display(value, 40.0).color(p.primary));
                     if let Some(Estimate::Numeric { eligible, .. }) = details.provisional {
-                        ui.label(format!("{eligible} note numerice eligibile în semestrul curent"));
+                        ui.label(
+                            locale.format(
+                                Message::SubjectEligible,
+                                &[("count", eligible.to_string())],
+                            ),
+                        );
                     }
-                    ui.label(RichText::new("Estimare din notele cunoscute ale semestrului curent, fără teze. Nu este o medie oficială.").color(p.muted));
+                    ui.label(
+                        RichText::new(locale.text(Message::SubjectEstimateNote)).color(p.muted),
+                    );
                 });
                 for (period, title) in PERIODS {
                     section(ui, title, |ui| {
                         let mut marks = details.marks(period).peekable();
-                        if marks.peek().is_none() { ui.label("Date indisponibile sau neconfirmate."); }
+                        if marks.peek().is_none() {
+                            ui.label(locale.text(Message::SubjectUnavailable));
+                        }
                         for mark in marks {
                             ui.add_space(8.0);
                             ui.horizontal_top(|ui| {
@@ -393,39 +424,69 @@ pub fn details(
                                 ui.vertical(|ui| {
                                     ui.label(mark.assessment.as_deref().unwrap_or(&mark.label));
                                     if let Some(date) = mark.date {
-                                        ui.label(RichText::new(date.to_string()).color(p.muted).size(14.0));
+                                        ui.label(
+                                            RichText::new(locale.long_date(date))
+                                                .color(p.muted)
+                                                .size(14.0),
+                                        );
                                     }
                                 });
                             });
                         }
                     });
                 }
-                section(ui, "Absențe", |ui| {
+                section(ui, Message::TabAbsences, |ui| {
                     if let Some(counts) = &details.absence_counts {
-                        ui.label(format!("Motivate: {} · Nemotivate: {}", counts.excused, counts.unexcused));
+                        ui.label(locale.format(
+                            Message::AttendanceCounts,
+                            &[
+                                ("excused", counts.excused.to_string()),
+                                ("unexcused", counts.unexcused.to_string()),
+                            ],
+                        ));
                     }
                     if let Some(absences) = details.absences.filter(|rows| !rows.is_empty()) {
                         for row in absences {
-                            let status = match row.status { Status::Excused => "Motivată", Status::Unexcused => "Nemotivată", Status::Unknown => "Statut necunoscut" };
-                            ui.label(format!("{} · {status}", row.date));
+                            let status = match row.status {
+                                Status::Excused => locale.text(Message::AbsStatusExcused),
+                                Status::Unexcused => locale.text(Message::AbsStatusUnexcused),
+                                Status::Unknown => locale.text(Message::AbsStatusUnknown),
+                            };
+                            ui.label(format!("{} · {status}", locale.long_date(row.date)));
                         }
-                    } else if details.absence_counts.is_none() { ui.label("Date indisponibile sau neconfirmate."); }
+                    } else if details.absence_counts.is_none() {
+                        ui.label(locale.text(Message::SubjectUnavailable));
+                    }
                 });
-                section(ui, "Teme", |ui| {
+                section(ui, Message::TabHomework, |ui| {
                     if let Some(tasks) = details.homework.filter(|rows| !rows.is_empty()) {
                         for task in tasks {
                             ui.label(&task.description);
-                            if let Some(due) = task.due { ui.label(due.to_string()); }
+                            if let Some(due) = task.due {
+                                ui.label(locale.long_date(due));
+                            }
                         }
-                    } else { ui.label("Date indisponibile sau neconfirmate."); }
+                    } else {
+                        ui.label(locale.text(Message::SubjectUnavailable));
+                    }
                 });
-                section(ui, "Orar", |ui| {
+                section(ui, Message::TabTimetable, |ui| {
                     if let Some(lessons) = details.lessons.filter(|rows| !rows.is_empty()) {
                         for lesson in lessons {
-                            ui.label(format!("{} · {:02}:{:02}", lesson.day, lesson.start_minute / 60, lesson.start_minute % 60));
-                            if let Some(room) = &lesson.room { ui.label(format!("Sala {room}")); }
+                            ui.label(format!(
+                                "{} · {}",
+                                locale.long_date(lesson.day),
+                                crate::schedule_view::hour(lesson.start_minute)
+                            ));
+                            if let Some(room) = &lesson.room {
+                                ui.label(
+                                    locale.format(Message::RoomPrefix, &[("room", room.clone())]),
+                                );
+                            }
                         }
-                    } else { ui.label("Date indisponibile sau neconfirmate."); }
+                    } else {
+                        ui.label(locale.text(Message::SubjectUnavailable));
+                    }
                 });
             });
             close
@@ -439,11 +500,14 @@ pub fn details(
     close
 }
 
-fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
-    ui.label(appearance::display(title, 16.0));
+fn section(ui: &mut egui::Ui, title: Message, content: impl FnOnce(&mut egui::Ui)) {
+    ui.label(appearance::display(
+        Locale::current(ui.ctx()).text(title),
+        16.0,
+    ));
     ui.add_space(8.0);
     content(ui);
-    if title != "Orar" {
+    if title != Message::TabTimetable {
         ui.add_space(16.0);
         ui.separator();
         ui.add_space(16.0);

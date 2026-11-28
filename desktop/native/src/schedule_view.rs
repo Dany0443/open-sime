@@ -1,5 +1,6 @@
 //! Weekday picker and lesson cards from the web Timetable view.
 
+use crate::locale::{Locale, Message};
 use eframe::egui::{self, RichText};
 
 use open_sime_native::{
@@ -10,51 +11,8 @@ use open_sime_native::{
 
 use crate::appearance::{self, Palette};
 
-const SHORT_DAYS: [&str; 5] = ["Lu", "Ma", "Mi", "Jo", "Vi"];
-const DAYS: [&str; 7] = [
-    "Luni",
-    "Marți",
-    "Miercuri",
-    "Joi",
-    "Vineri",
-    "Sâmbătă",
-    "Duminică",
-];
-const MONTHS: [&str; 12] = [
-    "ianuarie",
-    "februarie",
-    "martie",
-    "aprilie",
-    "mai",
-    "iunie",
-    "iulie",
-    "august",
-    "septembrie",
-    "octombrie",
-    "noiembrie",
-    "decembrie",
-];
-
-pub fn short_date(day: LocalDate) -> String {
-    let (month, number) = day.month_and_day();
-    let names = [
-        "ian.", "feb.", "mar.", "apr.", "mai", "iun.", "iul.", "aug.", "sept.", "oct.", "nov.",
-        "dec.",
-    ];
-    format!("{number} {}", names[usize::from(month - 1)])
-}
-
 pub fn hour(minute: u16) -> String {
     format!("{:02}:{:02}", minute / 60, minute % 60)
-}
-
-pub fn long_date(day: LocalDate) -> String {
-    let (month, number) = day.month_and_day();
-    format!(
-        "{}, {number} {}",
-        DAYS[usize::try_from(day.days_since_monday()).unwrap()],
-        MONTHS[usize::from(month - 1)],
-    )
 }
 
 #[derive(Clone, Copy)]
@@ -97,6 +55,7 @@ impl SchoolWeek {
 }
 
 pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
+    let locale = Locale::current(ui.ctx());
     let Some(week) = SchoolWeek::current(today) else {
         return;
     };
@@ -135,18 +94,22 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
                 });
                 response.clicked().then_some(target).flatten()
             };
-            if let Some(previous) = arrow(ui, previous, "‹", "Ziua anterioară") {
+            if let Some(previous) = arrow(ui, previous, "‹", locale.text(Message::PrevDay)) {
                 *selected = previous;
             }
-            for (index, label) in SHORT_DAYS.into_iter().enumerate() {
+            for (index, label) in locale.weekdays_short().into_iter().enumerate() {
                 let Some(day) = week.first.shift_days(index as i8) else {
                     break;
                 };
                 let active = day == *selected;
                 let full_date = if day == today {
-                    format!("{} · Astăzi", long_date(day))
+                    format!(
+                        "{} · {}",
+                        locale.long_date(day),
+                        locale.text(Message::Today)
+                    )
                 } else {
-                    long_date(day)
+                    locale.long_date(day)
                 };
                 let (fill, foreground, radius) = if active {
                     (p.primary, p.on_primary, 16)
@@ -189,7 +152,7 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
                     *selected = day;
                 }
             }
-            if let Some(next) = arrow(ui, next, "›", "Ziua următoare") {
+            if let Some(next) = arrow(ui, next, "›", locale.text(Message::NextDay)) {
                 *selected = next;
             }
         },
@@ -198,20 +161,22 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
 }
 
 pub fn timetable(ui: &mut egui::Ui, view: View<'_, PortalData>, day: LocalDate, now: SchoolClock) {
+    let locale = Locale::current(ui.ctx());
     let lessons = day_lessons(&view, day);
     let p = Palette::current(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().interact_size.y = 0.0;
-        ui.label(appearance::display(long_date(day), 24.0));
+        ui.label(appearance::display(locale.long_date(day), 24.0));
         if day == now.day {
-            chip(ui, "Astăzi", p.primary_container, p.on_primary_container);
+            chip(
+                ui,
+                locale.text(Message::Today),
+                p.primary_container,
+                p.on_primary_container,
+            );
         }
         if let Some(lessons) = lessons.filter(|lessons| !lessons.is_empty()) {
-            let count = if lessons.len() == 1 {
-                "1 oră".into()
-            } else {
-                format!("{} ore", lessons.len())
-            };
+            let count = locale.lesson_count(lessons.len());
             chip(ui, count, p.highest, p.muted);
         }
     });
@@ -226,11 +191,11 @@ pub fn timetable(ui: &mut egui::Ui, view: View<'_, PortalData>, day: LocalDate, 
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.vertical_centered(|ui| {
-                        ui.label(appearance::display("Nicio oră în orar", 17.0));
-                        ui.label(
-                            RichText::new("Pentru această zi nu există lecții programate.")
-                                .color(p.muted),
-                        );
+                        ui.label(appearance::display(
+                            locale.text(Message::NoLessonsTitle),
+                            17.0,
+                        ));
+                        ui.label(RichText::new(locale.text(Message::NoLessonsSub)).color(p.muted));
                     });
                 });
         }
@@ -252,19 +217,17 @@ pub fn day_lessons<'a>(view: &View<'a, PortalData>, day: LocalDate) -> Option<&'
 }
 
 pub fn notice(ui: &mut egui::Ui, view: &View<'_, PortalData>, verified: bool) {
+    let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
     match (view, verified) {
         (View::Idle | View::Loading { .. }, false) => {
             ui.horizontal(|ui| {
                 appearance::spinner(ui);
-                ui.label("Se încarcă orarul…");
+                ui.label(locale.text(Message::ScheduleLoading));
             });
         }
         (View::Loading { .. } | View::Unavailable { .. }, true) => {
-            ui.label(
-                RichText::new("Orar verificat anterior. Actualizarea nu este încă disponibilă.")
-                    .color(p.muted),
-            );
+            ui.label(RichText::new(locale.text(Message::ScheduleCached)).color(p.muted));
         }
         (view, false) => {
             let notice = if matches!(
@@ -275,9 +238,9 @@ pub fn notice(ui: &mut egui::Ui, view: &View<'_, PortalData>, verified: bool) {
                         ..
                     }
             ) {
-                "Orarul primit este incomplet sau nu poate fi verificat. Încearcă sincronizarea din nou."
+                locale.text(Message::ScheduleIncomplete)
             } else {
-                "Orarul nu a putut fi actualizat. Încearcă sincronizarea din nou."
+                locale.text(Message::ScheduleFailed)
             };
             ui.label(RichText::new(notice).color(p.muted));
         }
@@ -312,6 +275,7 @@ pub fn next_index(lessons: &[Lesson], now: SchoolClock) -> Option<usize> {
 }
 
 fn lesson_list(ui: &mut egui::Ui, lessons: &[Lesson], now: SchoolClock) {
+    let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
     let next = next_index(lessons, now);
     let mut previous_end = 0;
@@ -322,9 +286,11 @@ fn lesson_list(ui: &mut egui::Ui, lessons: &[Lesson], now: SchoolClock) {
                 ui.spacing_mut().interact_size.y = 0.0;
                 ui.add_space(96.0);
                 ui.label(
-                    RichText::new(format!("Pauză {}", minutes(gap)))
-                        .size(13.0)
-                        .color(p.muted),
+                    RichText::new(
+                        locale.format(Message::BreakText, &[("time", locale.minutes(gap))]),
+                    )
+                    .size(13.0)
+                    .color(p.muted),
                 );
             });
         }
@@ -348,21 +314,28 @@ fn lesson_card(
     minute: u16,
     p: Palette,
 ) {
+    let locale = Locale::current(ui.ctx());
     let (fill, text, subdued, radius, status) = match timing {
-        Timing::Past => (p.low, p.muted, p.muted, 24, Some("Încheiată")),
+        Timing::Past => (
+            p.low,
+            p.muted,
+            p.muted,
+            24,
+            Some(locale.text(Message::PastBadge)),
+        ),
         Timing::Next => (
             p.tertiary_container,
             p.on_tertiary_container,
             p.on_tertiary_container,
             24,
-            Some("Urmează"),
+            Some(locale.text(Message::NextBadge)),
         ),
         Timing::Active => (
             p.primary,
             p.on_primary,
             p.on_primary,
             32,
-            Some("În desfășurare"),
+            Some(locale.text(Message::LiveBadge)),
         ),
         Timing::Scheduled => (p.container, p.text, p.muted, 24, None),
     };
@@ -386,9 +359,11 @@ fn lesson_card(
                             .color(subdued),
                     );
                     ui.label(
-                        RichText::new(format!("Ora {period}"))
-                            .size(12.0)
-                            .color(subdued),
+                        RichText::new(
+                            locale.format(Message::LessonPeriod, &[("period", period.to_string())]),
+                        )
+                        .size(12.0)
+                        .color(subdued),
                     );
                 });
                 ui.vertical(|ui| {
@@ -439,9 +414,9 @@ fn lesson_card(
                                 .desired_height(8.0),
                         );
                         ui.label(
-                            RichText::new(format!(
-                                "Mai sunt {}",
-                                minutes(lesson.end_minute - minute)
+                            RichText::new(locale.format(
+                                Message::TimeLeft,
+                                &[("time", locale.minutes(lesson.end_minute - minute))],
                             ))
                             .size(13.0)
                             .color(subdued),
@@ -487,14 +462,6 @@ pub fn meta(ui: &mut egui::Ui, label: &str, room: bool, color: egui::Color32) {
     });
 }
 
-pub fn minutes(total: u16) -> String {
-    match (total / 60, total % 60) {
-        (0, min) => format!("{min} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, min) => format!("{hours} h {min} min"),
-    }
-}
-
 pub fn chip(ui: &mut egui::Ui, label: impl Into<String>, fill: egui::Color32, text: egui::Color32) {
     egui::Frame::new()
         .fill(fill)
@@ -528,7 +495,7 @@ mod tests {
         let next_monday = date("2026-01-05");
         let next_week = SchoolWeek::current(next_monday).unwrap();
         assert_eq!(next_week.selected(friday, next_monday), next_monday);
-        assert_eq!(long_date(monday), "Luni, 29 decembrie");
+        assert_eq!(Locale::Ro.long_date(monday), "Luni, 29 decembrie");
     }
 
     #[test]
@@ -559,9 +526,10 @@ mod tests {
         assert_eq!(timing(&lessons[0], 0, None, clock), Timing::Scheduled);
     }
 
-    fn visible_text(view: View<'_, PortalData>, day: LocalDate) -> String {
+    fn visible_text(locale: Locale, view: View<'_, PortalData>, day: LocalDate) -> String {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
+        locale.apply(&ctx);
         let mut view = Some(view);
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -589,26 +557,35 @@ mod tests {
         let day = date("2026-01-05");
         let range = CalendarRange::school_week(day).unwrap();
         let empty = PortalData::Timetable(Timetable::verify(range, []).unwrap());
-        assert!(visible_text(View::Ready(&empty), day).contains("Nicio oră în orar"));
-        assert!(
-            !visible_text(View::Ready(&empty), date("2026-01-12")).contains("Nicio oră în orar")
-        );
-        let loading = visible_text(View::Loading { previous: None }, day);
-        assert!(loading.contains("Se încarcă orarul"));
-        assert!(!loading.contains("Nicio oră în orar"));
-        let error = View::Unavailable {
-            error: LoadError::Incomplete,
-            previous: None,
-        };
-        let unavailable = visible_text(error, day);
-        assert!(unavailable.contains("Orarul primit este incomplet"));
-        assert!(!unavailable.contains("Nicio oră în orar"));
-        let error = View::Unavailable {
-            error: LoadError::Network,
-            previous: Some(&empty),
-        };
-        let cached = visible_text(error, day);
-        assert!(cached.contains("Orar verificat anterior"));
-        assert!(cached.contains("Nicio oră în orar"));
+        for locale in [Locale::Ro, Locale::Ru, Locale::En] {
+            let empty_label = locale.text(Message::NoLessonsTitle);
+            let visible = |view, day| visible_text(locale, view, day);
+            let confirmed = visible(View::Ready(&empty), day);
+            assert!(confirmed.contains(empty_label));
+            assert!(confirmed.contains(&locale.long_date(day)));
+            assert!(!visible(View::Ready(&empty), date("2026-01-12")).contains(empty_label));
+
+            let loading = visible(View::Loading { previous: None }, day);
+            assert!(loading.contains(locale.text(Message::ScheduleLoading)));
+            assert!(!loading.contains(empty_label));
+            let unavailable = visible(
+                View::Unavailable {
+                    error: LoadError::Incomplete,
+                    previous: None,
+                },
+                day,
+            );
+            assert!(unavailable.contains(locale.text(Message::ScheduleIncomplete)));
+            assert!(!unavailable.contains(empty_label));
+            let cached = visible(
+                View::Unavailable {
+                    error: LoadError::Network,
+                    previous: Some(&empty),
+                },
+                day,
+            );
+            assert!(cached.contains(locale.text(Message::ScheduleCached)));
+            assert!(cached.contains(empty_label));
+        }
     }
 }

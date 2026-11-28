@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::locale::{Locale, Message};
 use eframe::egui::{self, RichText};
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,7 @@ impl TextSize {
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Preferences {
+    locale: Locale,
     dark: Option<bool>,
     text_size: TextSize,
     high_contrast: bool,
@@ -79,6 +81,7 @@ impl Settings {
 
     fn apply(&self, ctx: &egui::Context) {
         let preferences = self.preferences;
+        preferences.locale.apply(ctx);
         ctx.set_theme(match preferences.dark {
             Some(true) => egui::ThemePreference::Dark,
             Some(false) => egui::ThemePreference::Light,
@@ -108,6 +111,7 @@ impl Settings {
     }
 
     pub fn show(&mut self, ctx: &egui::Context) {
+        let locale = Locale::current(ctx);
         if let Some(trigger) = self.restore_focus {
             // The underlying widgets remain blocked until the dialog layer is gone.
             if ctx.memory(|memory| memory.top_modal_layer().is_none()) {
@@ -128,61 +132,143 @@ impl Settings {
         let width = (max.x - 76.0).clamp(180.0, 480.0);
         let content_height = (max.y - 120.0).max(120.0);
         let modal = egui::Modal::new(id)
-            .area(egui::Modal::default_area(id).default_size(egui::vec2(width + 40.0, content_height + 80.0)))
+            .area(
+                egui::Modal::default_area(id)
+                    .default_size(egui::vec2(width + 40.0, content_height + 80.0)),
+            )
             .backdrop_color(egui::Color32::from_black_alpha(115))
             .frame(
-                egui::Frame::new().fill(p.high).corner_radius(32)
-                    .stroke(egui::Stroke::new(if draft.high_contrast { 2.0_f32 } else { 1.0_f32 }, p.divider))
+                egui::Frame::new()
+                    .fill(p.high)
+                    .corner_radius(32)
+                    .stroke(egui::Stroke::new(
+                        if draft.high_contrast {
+                            2.0_f32
+                        } else {
+                            1.0_f32
+                        },
+                        p.divider,
+                    ))
                     .inner_margin(egui::Margin::symmetric(20, 16)),
             )
             .show(ctx, |ui| {
                 ui.set_width(width);
                 ui.set_max_height(content_height + 64.0);
-                let close = ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 48.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.label(appearance::display("Setări", 20.0));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let response = ui.add_sized([48.0, 48.0],
-                                egui::Button::new(RichText::new("×").size(24.0).color(p.muted)).frame(false),
-                            ).on_hover_text("Închide");
-                            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Închide"));
-                            if opening { response.request_focus(); }
-                            response.clicked()
-                        }).inner
-                    },
-                ).inner;
+                let close = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 48.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.label(appearance::display(
+                                locale.text(Message::SettingsTitle),
+                                20.0,
+                            ));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let response = ui
+                                    .add_sized(
+                                        [48.0, 48.0],
+                                        egui::Button::new(
+                                            RichText::new("×").size(24.0).color(p.muted),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text(locale.text(Message::CloseBtn));
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::Button,
+                                        true,
+                                        locale.text(Message::CloseBtn),
+                                    )
+                                });
+                                if opening {
+                                    response.request_focus();
+                                }
+                                response.clicked()
+                            })
+                            .inner
+                        },
+                    )
+                    .inner;
                 ui.separator();
                 let mut body = egui::ScrollArea::vertical().max_height(content_height);
-                if opening { body = body.vertical_scroll_offset(0.0); }
+                if opening {
+                    body = body.vertical_scroll_offset(0.0);
+                }
                 body.show(ui, |ui| {
                     ui.add_space(6.0);
-                    heading(ui, "Mărime text", p);
-                    choices(ui, &mut draft.text_size, [
-                        (TextSize::Small, "Mică (S)"), (TextSize::Medium, "Normală (M)"),
-                        (TextSize::Large, "Mare (L)"), (TextSize::ExtraLarge, "Foarte mare (XL)"),
-                    ], p);
+                    heading(ui, locale.text(Message::SettingsLangTitle), p);
+                    choices(
+                        ui,
+                        &mut draft.locale,
+                        [
+                            (Locale::Ro, "Română"),
+                            (Locale::Ru, "Русский"),
+                            (Locale::En, "English"),
+                        ],
+                        p,
+                    );
                     ui.add_space(12.0);
-                    heading(ui, "Temă", p);
+                    heading(ui, locale.text(Message::SettingsTextSizeTitle), p);
+                    choices(
+                        ui,
+                        &mut draft.text_size,
+                        [
+                            (TextSize::Small, locale.text(Message::TextSizeS)),
+                            (TextSize::Medium, locale.text(Message::TextSizeM)),
+                            (TextSize::Large, locale.text(Message::TextSizeL)),
+                            (TextSize::ExtraLarge, locale.text(Message::TextSizeXl)),
+                        ],
+                        p,
+                    );
+                    ui.add_space(12.0);
+                    heading(ui, locale.text(Message::SettingsThemeTitle), p);
                     let mut dark = draft.dark.unwrap_or(ctx.theme() == egui::Theme::Dark);
                     let current = dark;
-                    choices(ui, &mut dark, [(false, "Luminoasă"), (true, "Întunecată")], p);
+                    choices(
+                        ui,
+                        &mut dark,
+                        [
+                            (false, locale.text(Message::ThemeOptionLight)),
+                            (true, locale.text(Message::ThemeOptionDark)),
+                        ],
+                        p,
+                    );
                     if dark != current {
                         draft.dark = Some(dark);
                     }
                     ui.add_space(12.0);
-                    heading(ui, "Opțiuni accesibilitate", p);
-                    toggle(ui, &mut draft.simple, "Mod simplificat", "Mai puține detalii și butoane mai mari.", p);
+                    heading(ui, locale.text(Message::SettingsA11yTitle), p);
+                    toggle(
+                        ui,
+                        &mut draft.simple,
+                        locale.text(Message::SimpleModeTitle),
+                        locale.text(Message::SimpleModeDescription),
+                        p,
+                    );
                     ui.separator();
-                    toggle(ui, &mut draft.high_contrast, "Contrast sporit", "Borduri accentuate și contrast ridicat", p);
+                    toggle(
+                        ui,
+                        &mut draft.high_contrast,
+                        locale.text(Message::ContrastTitle),
+                        locale.text(Message::ContrastDesc),
+                        p,
+                    );
                     ui.separator();
-                    toggle(ui, &mut draft.reduce_motion, "Reducere animații", "Dezactivează animațiile și efectele de tranziție", p);
+                    toggle(
+                        ui,
+                        &mut draft.reduce_motion,
+                        locale.text(Message::ReduceMotionTitle),
+                        locale.text(Message::ReduceMotionDesc),
+                        p,
+                    );
                     ui.add_space(12.0);
-                    heading(ui, "Dispozitiv", p);
-                    ui.label(RichText::new("Această versiune păstrează sesiunea doar cât timp aplicația este deschisă.").color(p.muted));
+                    heading(ui, locale.text(Message::SettingsDeviceTitle), p);
+                    ui.label(RichText::new(locale.text(Message::DeviceSession)).color(p.muted));
                     if self.save_failed {
-                        ui.label(RichText::new("Setările nu au putut fi salvate pe acest dispozitiv.").color(p.error));
+                        ui.label(
+                            RichText::new(locale.text(Message::PreferencesSaveFailed))
+                                .color(p.error),
+                        );
                     }
                 });
                 close
@@ -209,30 +295,38 @@ fn choices<T: Copy + PartialEq, const N: usize>(
     choices: [(T, &str); N],
     p: Palette,
 ) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let width = ((ui.available_width() - 6.0 * (N - 1) as f32) / N as f32).max(92.0);
-        for (value, label) in choices {
-            let active = value == *selection;
-            let (fill, text, radius) = if active {
-                (p.primary, p.on_primary, 16)
-            } else {
-                (p.highest, p.text, 24)
-            };
-            let response = ui.add(
-                appearance::pill(appearance::display(label, 14.0).color(text), fill, radius)
-                    .stroke(p.control_border())
-                    .min_size(egui::vec2(width, 48.0))
-                    .wrap(),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, label)
-            });
-            if response.clicked() {
-                *selection = value;
+    let columns = if N == 4 && ui.available_width() < 400.0 {
+        2
+    } else {
+        N
+    };
+    let width =
+        ((ui.available_width() - 6.0 * (columns - 1) as f32 - 1.0) / columns as f32).floor();
+    for row in choices.chunks(columns) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for &(value, label) in row {
+                let active = value == *selection;
+                let (fill, text, radius) = if active {
+                    (p.primary, p.on_primary, 16)
+                } else {
+                    (p.highest, p.text, 24)
+                };
+                let response = ui.add_sized(
+                    [width, 48.0],
+                    appearance::pill(appearance::display(label, 14.0).color(text), fill, radius)
+                        .stroke(p.control_border())
+                        .wrap(),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, label)
+                });
+                if response.clicked() {
+                    *selection = value;
+                }
             }
-        }
-    });
+        });
+    }
 }
 
 fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: Palette) {
@@ -324,6 +418,7 @@ mod tests {
             .join("preferences.json");
         assert!(read_preferences(&path) == Preferences::default());
         let preferences = Preferences {
+            locale: Locale::Ru,
             dark: Some(true),
             text_size: TextSize::ExtraLarge,
             high_contrast: true,

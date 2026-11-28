@@ -3,11 +3,13 @@
 mod appearance;
 mod grade_view;
 mod home_view;
+mod locale;
 mod schedule_view;
 mod settings;
 
 use appearance::Palette;
 use eframe::egui::{self, RichText};
+use locale::{Locale, Message};
 use open_sime_native::{
     View,
     app::{AccountState, App},
@@ -37,21 +39,21 @@ enum Section {
 impl Section {
     const ALL: [Self; 6] = [
         Self::Home,
-        Self::Timetable,
         Self::Grades,
+        Self::Timetable,
         Self::Attendance,
         Self::Homework,
         Self::Profile,
     ];
 
-    fn title(self) -> &'static str {
+    fn title(self, locale: Locale) -> &'static str {
         match self {
-            Self::Home => "Acasă",
-            Self::Timetable => "Orar",
-            Self::Grades => "Reușita",
-            Self::Attendance => "Absențe",
-            Self::Homework => "Teme",
-            Self::Profile => "Profil",
+            Self::Home => locale.text(Message::TabHome),
+            Self::Timetable => locale.text(Message::TabTimetable),
+            Self::Grades => locale.text(Message::TabMarks),
+            Self::Attendance => locale.text(Message::TabAbsences),
+            Self::Homework => locale.text(Message::TabHomework),
+            Self::Profile => locale.text(Message::TabProfileShort),
         }
     }
 }
@@ -69,7 +71,7 @@ struct Desktop {
     section: Section,
     day: LocalDate,
     period: Period,
-    error: Option<&'static str>,
+    error: Option<Message>,
 }
 
 impl Desktop {
@@ -144,6 +146,7 @@ impl Desktop {
     }
 
     fn login_card(&mut self, ui: &mut egui::Ui, p: Palette) {
+        let locale = Locale::current(ui.ctx());
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(46.0), egui::Sense::hover());
             appearance::scallop(ui.painter(), rect.center(), 18.0, p.primary);
@@ -155,23 +158,26 @@ impl Desktop {
                         egui::Button::new(RichText::new("⚙").size(23.0).color(p.muted))
                             .frame(false),
                     )
-                    .on_hover_text("Setări");
+                    .on_hover_text(locale.text(Message::SettingsTitle));
                 if settings.clicked() {
                     self.settings.open(settings.id);
                 }
             });
         });
         ui.add_space(20.0);
-        ui.label(appearance::display("Autentificare", 36.0));
+        ui.label(appearance::display(locale.text(Message::AuthTitle), 36.0));
         ui.label(
-            RichText::new("Folosește contul tău de pe agenda.sime.md.")
+            RichText::new(locale.text(Message::AuthLead))
                 .size(16.0)
                 .color(p.muted),
         );
         ui.add_space(20.0);
         ui.horizontal(|ui| {
             let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-            for (parent, title) in [(false, "Elev"), (true, "Părinte")] {
+            for (parent, title) in [
+                (false, locale.text(Message::RoleStudent)),
+                (true, locale.text(Message::RoleParent)),
+            ] {
                 let active = self.parent == parent;
                 let background = if active { p.primary } else { p.high };
                 let text = RichText::new(title).strong().color(if active {
@@ -201,7 +207,7 @@ impl Desktop {
                 [width, 60.0],
                 egui::TextEdit::singleline(&mut self.username)
                     .char_limit(128)
-                    .hint_text("Nume de utilizator")
+                    .hint_text(locale.text(Message::Username))
                     .margin(egui::Margin::same(16)),
             );
             ui.add_space(10.0);
@@ -217,14 +223,14 @@ impl Desktop {
                             egui::TextEdit::singleline(&mut self.password)
                                 .password(!self.password_visible)
                                 .char_limit(256)
-                                .hint_text("Parolă")
+                                .hint_text(locale.text(Message::Password))
                                 .frame(false)
                                 .margin(egui::Margin::same(16)),
                         );
                         let label = if self.password_visible {
-                            "Ascunde parola"
+                            locale.text(Message::HidePassword)
                         } else {
-                            "Arată parola"
+                            locale.text(Message::ShowPassword)
                         };
                         let (rect, toggle) =
                             ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
@@ -279,9 +285,9 @@ impl Desktop {
                         appearance::pill(
                             appearance::display(
                                 if busy {
-                                    "Se verifică…"
+                                    locale.text(Message::LoginChecking)
                                 } else {
-                                    "Intră în cont"
+                                    locale.text(Message::LoginSubmit)
                                 },
                                 15.0,
                             )
@@ -299,7 +305,7 @@ impl Desktop {
                     || (password.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
             {
                 if self.username.trim().is_empty() || self.password.is_empty() {
-                    self.error = Some("Completează numele de utilizator și parola.");
+                    self.error = Some(Message::AuthMissing);
                     return;
                 }
                 self.password_visible = false;
@@ -319,35 +325,34 @@ impl Desktop {
                         move || ctx.request_repaint(),
                     )
                     .err()
-                    .map(|_| "Autentificarea nu a putut porni.");
+                    .map(|_| Message::AuthStartFailed);
             }
         });
         if busy {
             appearance::spinner(ui);
         }
         if !wait.is_zero() {
-            ui.label(format!(
-                "Încearcă din nou peste {} s.",
-                wait.as_secs().saturating_add(1)
+            ui.label(locale.format(
+                Message::RetryIn,
+                &[("count", wait.as_secs().saturating_add(1).to_string())],
             ));
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
         let state_message = match self.agenda.account_state() {
             AccountState::SignInFailed(open_sime_native::portal::login::LoginError::Rejected) => {
-                Some("Nume de utilizator sau parolă incorectă.")
+                Some(Message::ErrInvalidCredentials)
             }
-            AccountState::SignInFailed(_) if wait.is_zero() => {
-                Some("Autentificarea nu a reușit. Încearcă din nou.")
-            }
-            AccountState::SessionExpired => Some("Sesiunea a expirat. Autentifică-te din nou."),
+            AccountState::SignInFailed(_) if wait.is_zero() => Some(Message::AuthFailed),
+            AccountState::SessionExpired => Some(Message::ErrSessionExpired),
             _ => None,
         };
         if let Some(error) = self.error.or(state_message) {
-            ui.label(error);
+            ui.label(locale.text(error));
         }
     }
 
     fn navigation(&mut self, ctx: &egui::Context) {
+        let locale = Locale::current(ctx);
         let p = Palette::current(ctx);
         let width = ctx.content_rect().width();
         if width >= 600.0 {
@@ -381,7 +386,7 @@ impl Desktop {
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                         let settings = ui.add_sized(
                             [ui.available_width(), 56.0],
-                            egui::Button::new("Setări").frame(false),
+                            egui::Button::new(locale.text(Message::SettingsTitle)).frame(false),
                         );
                         if settings.clicked() {
                             self.settings.open(settings.id);
@@ -399,7 +404,7 @@ impl Desktop {
                         .inner_margin(egui::Margin::same(4)),
                 )
                 .show(ctx, |ui| {
-                    ui.columns(Section::ALL.len(), |columns| {
+                    ui.columns(Section::ALL.len() - 1, |columns| {
                         for (column, section) in columns.iter_mut().zip(Section::ALL) {
                             self.nav_button(column, section, false, p);
                         }
@@ -409,6 +414,7 @@ impl Desktop {
     }
 
     fn nav_button(&mut self, ui: &mut egui::Ui, section: Section, wide: bool, p: Palette) {
+        let locale = Locale::current(ui.ctx());
         let active = section == self.section;
         let icon = match section {
             Section::Home => "⌂",
@@ -418,10 +424,16 @@ impl Desktop {
             Section::Homework => "▤",
             Section::Profile => "●",
         };
+        let full_title = section.title(locale);
+        let compact_title = match (locale, section) {
+            (Locale::Ru, Section::Grades) => locale.text(Message::TabGradesCompact),
+            (Locale::Ru, Section::Homework) => locale.text(Message::TabHomeworkCompact),
+            _ => full_title,
+        };
         let title = if wide {
-            format!("{icon}    {}", section.title())
+            format!("{icon}    {full_title}")
         } else {
-            format!("{icon}\n{}", section.title())
+            format!("{icon}\n{compact_title}")
         };
         let fill = if active {
             p.secondary_container
@@ -431,7 +443,12 @@ impl Desktop {
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::click());
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, section.title())
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Button,
+                true,
+                active,
+                section.title(locale),
+            )
         });
         let fill = if response.hovered() && !active {
             p.high
@@ -468,6 +485,7 @@ impl Desktop {
     }
 
     fn signed_in(&mut self, ui: &mut egui::Ui) {
+        let locale = Locale::current(ui.ctx());
         let mut student = self
             .agenda
             .selected_student()
@@ -480,7 +498,7 @@ impl Desktop {
             .find(|item| item.id == student);
         let name = selected
             .and_then(|entry| entry.name.as_deref())
-            .unwrap_or("Elev");
+            .unwrap_or(locale.text(Message::RoleStudent));
         let initials: String = name
             .split_whitespace()
             .take(2)
@@ -491,24 +509,26 @@ impl Desktop {
         let mut logout = false;
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.label(appearance::display(self.section.title(), 26.0));
+                ui.label(appearance::display(self.section.title(locale), 26.0));
                 if let Some(student) = selected.and_then(|entry| entry.name.as_deref()) {
                     ui.label(RichText::new(student).color(p.muted).size(13.0));
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button(appearance::display(initials, 15.0), |ui| {
-                    if ui.button("Profil și profesori").clicked() {
+                    if ui.button(locale.text(Message::TabProfile)).clicked() {
                         self.section = Section::Profile;
                         ui.close();
                     }
                     if self.agenda.students().len() > 1 {
                         ui.separator();
                         for (index, entry) in self.agenda.students().iter().enumerate() {
-                            let name = entry
-                                .name
-                                .clone()
-                                .unwrap_or_else(|| format!("Elev {}", index + 1));
+                            let name = entry.name.clone().unwrap_or_else(|| {
+                                locale.format(
+                                    Message::StudentNumber,
+                                    &[("count", (index + 1).to_string())],
+                                )
+                            });
                             if ui
                                 .selectable_value(&mut student, entry.id.clone(), name)
                                 .clicked()
@@ -518,21 +538,23 @@ impl Desktop {
                         }
                     }
                     ui.separator();
-                    if ui.button("Deconectare").clicked() {
+                    if ui.button(locale.text(Message::Logout)).clicked() {
                         logout = true;
                         ui.close();
                     }
                 })
                 .response
-                .on_hover_text("Cont utilizator");
-                let settings = ui.button("⚙").on_hover_text("Setări");
+                .on_hover_text(locale.text(Message::AccountMenuAria));
+                let settings = ui
+                    .button("⚙")
+                    .on_hover_text(locale.text(Message::SettingsTitle));
                 if settings.clicked() {
                     self.settings.open(settings.id);
                 }
                 let dark = ui.ctx().theme() == egui::Theme::Dark;
                 if ui
                     .button(if dark { "☀" } else { "☾" })
-                    .on_hover_text("Schimbă tema")
+                    .on_hover_text(locale.text(Message::ThemeChange))
                     .clicked()
                 {
                     self.settings.toggle_theme(ui.ctx());
@@ -564,13 +586,28 @@ impl Desktop {
         }
         ui.horizontal_wrapped(|ui| {
             if self.section == Section::Attendance {
-                ui.selectable_value(&mut self.period, Period::First, "Semestrul I");
-                ui.selectable_value(&mut self.period, Period::Second, "Semestrul II");
-                ui.selectable_value(&mut self.period, Period::Unknown, "Perioadă necunoscută");
+                ui.selectable_value(
+                    &mut self.period,
+                    Period::First,
+                    locale.text(Message::Semester1),
+                );
+                ui.selectable_value(
+                    &mut self.period,
+                    Period::Second,
+                    locale.text(Message::Semester2),
+                );
+                ui.selectable_value(
+                    &mut self.period,
+                    Period::Unknown,
+                    locale.text(Message::SubjectUnknownPeriod),
+                );
             }
             let wait = self.agenda.retry_after();
             if ui
-                .add_enabled(wait.is_zero(), egui::Button::new("Actualizează"))
+                .add_enabled(
+                    wait.is_zero(),
+                    egui::Button::new(locale.text(Message::SyncNow)),
+                )
                 .clicked()
             {
                 self.agenda.refresh(self.query());
@@ -579,9 +616,9 @@ impl Desktop {
                 }
             }
             if !wait.is_zero() {
-                ui.label(format!(
-                    "Actualizare peste {} s",
-                    wait.as_secs().saturating_add(1)
+                ui.label(locale.format(
+                    Message::RefreshIn,
+                    &[("count", wait.as_secs().saturating_add(1).to_string())],
                 ));
                 ui.ctx().request_repaint_after(Duration::from_secs(1));
             }
@@ -615,17 +652,15 @@ impl Desktop {
                     let overview = self.agenda.data(&query);
                     match overview {
                         View::Loading { previous: None } => {
-                            ui.label("Se sincronizează datele…");
+                            ui.label(locale.text(Message::SyncSyncing));
                         }
                         View::Unavailable {
                             previous: Some(_), ..
                         } => {
-                            ui.label(
-                                "Sincronizarea a eșuat. Se afișează datele verificate anterior.",
-                            );
+                            ui.label(locale.text(Message::SyncCached));
                         }
                         View::Unavailable { previous: None, .. } => {
-                            ui.label("Sincronizarea datelor de pe pagina Acasă a eșuat.");
+                            ui.label(locale.text(Message::SyncFailed));
                         }
                         _ => {}
                     }
@@ -655,7 +690,7 @@ impl Desktop {
                 }
                 let data = match self.agenda.data(&query) {
                     View::Idle => {
-                        ui.label("Date indisponibile.");
+                        ui.label(locale.text(Message::DataUnavailable));
                         None
                     }
                     View::Loading { previous } => {
@@ -664,9 +699,9 @@ impl Desktop {
                     }
                     View::Unavailable { previous, .. } => {
                         ui.label(if previous.is_some() {
-                            "Actualizare eșuată. Se afișează datele verificate anterior."
+                            locale.text(Message::SyncCached)
                         } else {
-                            "Date indisponibile. Încearcă să actualizezi."
+                            locale.text(Message::FetchFailed)
                         });
                         previous
                     }
@@ -721,14 +756,18 @@ impl Desktop {
     }
 
     fn show_data(&self, ui: &mut egui::Ui, data: &PortalData) {
+        let locale = Locale::current(ui.ctx());
         match data {
             PortalData::Overview(data) => match self.section {
                 Section::Profile => {
                     for (name, value) in [
-                        ("Elev", &data.profile.name),
-                        ("Clasă", &data.profile.class_name),
-                        ("Instituție", &data.profile.school_name),
-                        ("Diriginte", &data.profile.class_master),
+                        (locale.text(Message::RoleStudent), &data.profile.name),
+                        (locale.text(Message::ClassLabel), &data.profile.class_name),
+                        (locale.text(Message::SchoolLabel), &data.profile.school_name),
+                        (
+                            locale.text(Message::ClassMasterLabel),
+                            &data.profile.class_master,
+                        ),
                     ] {
                         if let Some(value) = value {
                             ui.label(format!("{name}: {value}"));
@@ -738,19 +777,26 @@ impl Desktop {
                 Section::Attendance => {
                     let report = data.attendance.for_period(self.period);
                     if let Some(totals) = report.reported() {
-                        ui.label(format!("Total raportat: {}", totals.total));
+                        ui.label(locale.format(
+                            Message::ReportedTotal,
+                            &[("count", totals.total.to_string())],
+                        ));
                     }
                     if report.coverage() != open_sime_native::attendance::Coverage::Complete {
-                        ui.label("Detaliile absențelor sunt incomplete sau indisponibile.");
+                        ui.label(locale.text(Message::AttendanceIncomplete));
                     }
                     for row in report.records() {
                         use open_sime_native::attendance::Status;
                         let status = match row.status {
-                            Status::Excused => "Motivată",
-                            Status::Unexcused => "Nemotivată",
-                            Status::Unknown => "Statut necunoscut",
+                            Status::Excused => locale.text(Message::AbsStatusExcused),
+                            Status::Unexcused => locale.text(Message::AbsStatusUnexcused),
+                            Status::Unknown => locale.text(Message::AbsStatusUnknown),
                         };
-                        ui.label(format!("{} · {} · {status}", row.date, row.subject));
+                        ui.label(format!(
+                            "{} · {} · {status}",
+                            locale.long_date(row.date),
+                            row.subject
+                        ));
                     }
                 }
                 Section::Homework => {
@@ -758,7 +804,7 @@ impl Desktop {
                     let today = today();
                     match data.homework.as_deref() {
                         Some([]) => {
-                            ui.label("Nicio temă.");
+                            ui.label(locale.text(Message::NoHomeworkTitle));
                         }
                         Some(tasks) => {
                             for task in home_view::ordered_homework(tasks, today) {
@@ -766,7 +812,7 @@ impl Desktop {
                             }
                         }
                         None => {
-                            ui.label("Temele sunt indisponibile.");
+                            ui.label(locale.text(Message::HomeworkUnavailable));
                         }
                     }
                 }
