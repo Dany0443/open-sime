@@ -14,6 +14,7 @@ pub enum LoginError {
     UnexpectedResponse,
     UnverifiedDashboard,
     SavedSessionExpired,
+    SavedSessionUnreachable,
     RateLimited { retry_after: Duration },
     Unavailable,
 }
@@ -151,7 +152,10 @@ pub(super) fn restore<T: LoginTransport>(
     redirect: T::Redirect,
     previous_students: &[String],
 ) -> Result<SignedIn<T>, LoginError> {
-    let landing = transport.landing(redirect)?;
+    let landing = transport.landing(redirect).map_err(|error| match error {
+        LoginError::Unavailable => LoginError::SavedSessionUnreachable,
+        error => error,
+    })?;
     finish_sign_in(transport, role, landing, Some(previous_students))
 }
 

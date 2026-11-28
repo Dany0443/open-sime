@@ -99,6 +99,7 @@ struct Desktop {
     remember_session: bool,
     session_file: Option<PathBuf>,
     restoring_session: bool,
+    restore_retry_at: Option<Instant>,
     remember_failed: Arc<AtomicBool>,
     settings: settings::Settings,
     student_labels: HashMap<String, student_switcher::StudentLabels>,
@@ -124,6 +125,7 @@ impl Desktop {
             remember_session: false,
             session_file,
             restoring_session: false,
+            restore_retry_at: None,
             remember_failed: Arc::default(),
             settings,
             student_labels: HashMap::new(),
@@ -139,7 +141,9 @@ impl Desktop {
     }
 
     fn restore_session(&mut self, ctx: &egui::Context) {
+        self.restore_retry_at = None;
         let Some(path) = self.session_file.clone().filter(|path| path.is_file()) else {
+            self.restoring_session = false;
             return;
         };
         let ctx = ctx.clone();
@@ -152,8 +156,29 @@ impl Desktop {
             )
             .is_err()
         {
+            self.restoring_session = false;
             self.error = Some(Message::AuthRestoreFailed);
         }
+    }
+
+    fn saved_session_retry_delay(&mut self, now: Instant, focused: bool) -> Option<Duration> {
+        const RESTORE_INTERVAL: Duration = Duration::from_secs(60);
+        if !self.restoring_session
+            || !matches!(
+                self.agenda.account_state(),
+                AccountState::SignInFailed(
+                    LoginError::SavedSessionUnreachable | LoginError::RateLimited { .. }
+                )
+            )
+        {
+            self.restore_retry_at = None;
+            return None;
+        }
+        let due = *self.restore_retry_at.get_or_insert(now + RESTORE_INTERVAL);
+        (focused && self.username.is_empty() && self.password.is_empty()).then(|| {
+            due.saturating_duration_since(now)
+                .max(self.agenda.retry_after())
+        })
     }
 
     fn forget_session(&mut self) -> bool {
@@ -390,6 +415,9 @@ impl Desktop {
             AccountState::SignInFailed(LoginError::SavedSessionExpired) => {
                 Some(Message::ErrSessionExpired)
             }
+            AccountState::SignInFailed(
+                LoginError::SavedSessionUnreachable | LoginError::RateLimited { .. },
+            ) if self.restoring_session && wait.is_zero() => Some(Message::AuthRestoreWaiting),
             AccountState::SignInFailed(_) if self.restoring_session && wait.is_zero() => {
                 Some(Message::AuthRestoreFailed)
             }
@@ -1117,7 +1145,9 @@ impl eframe::App for Desktop {
             }
         }
         let signed_in = self.agenda.account_state() == AccountState::SignedIn;
-        if !signed_in {
+        if signed_in {
+            self.restoring_session = false;
+        } else {
             self.student_labels.clear();
             self.period = None;
             self.scroll_to_top = false;
@@ -1151,6 +1181,14 @@ impl eframe::App for Desktop {
                     self.login(ui);
                 }
             });
+        if let Some(delay) = self.saved_session_retry_delay(Instant::now(), focused) {
+            if delay.is_zero() {
+                self.restore_session(ctx);
+                ctx.request_repaint();
+            } else {
+                ctx.request_repaint_after(delay);
+            }
+        }
         self.subject_sheet(ctx);
         if self.agenda.account_state() == AccountState::SignedIn {
             self.settings.remember_section(self.section);
@@ -1272,6 +1310,66 @@ fn main() -> eframe::Result {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn saved_session_retry_respects_focus_manual_sign_in_and_portal_cooldown() {
+    let ctx = egui::Context::default();
+    let mut desktop = Desktop::new(settings::Settings::in_memory(&ctx), None);
+    let fail_restore = |desktop: &mut Desktop, error| {
+        let (notified, notification) = std::sync::mpsc::channel();
+        desktop.restoring_session = true;
+        desktop.restore_retry_at = None;
+        desktop
+            .agenda
+            .start_session(
+                move || Err(error),
+                move || {
+                    let _ = notified.send(());
+                },
+            )
+            .unwrap();
+        notification.recv_timeout(Duration::from_secs(2)).unwrap();
+        desktop.agenda.poll();
+    };
+
+    fail_restore(&mut desktop, LoginError::SavedSessionUnreachable);
+    let now = Instant::now();
+    let due = now + Duration::from_secs(60);
+    assert_eq!(
+        desktop.saved_session_retry_delay(now, true),
+        Some(Duration::from_secs(60))
+    );
+    assert_eq!(desktop.saved_session_retry_delay(due, false), None);
+    desktop.username.push_str("synthetic");
+    assert_eq!(desktop.saved_session_retry_delay(due, true), None);
+    desktop.username.clear();
+    assert_eq!(
+        desktop.saved_session_retry_delay(due, true),
+        Some(Duration::ZERO)
+    );
+
+    for error in [
+        LoginError::SavedSessionExpired,
+        LoginError::UnverifiedDashboard,
+        LoginError::UnexpectedResponse,
+        LoginError::Unavailable,
+    ] {
+        fail_restore(&mut desktop, error);
+        assert_eq!(desktop.saved_session_retry_delay(now, true), None);
+    }
+
+    fail_restore(
+        &mut desktop,
+        LoginError::RateLimited {
+            retry_after: Duration::from_secs(120),
+        },
+    );
+    assert!(matches!(
+        desktop.saved_session_retry_delay(now, true),
+        Some(wait) if wait > Duration::from_secs(60)
+    ));
 }
 
 #[cfg(test)]

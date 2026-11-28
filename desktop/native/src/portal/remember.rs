@@ -308,14 +308,14 @@ mod tests {
         ));
     }
 
-    struct LandingOnly(&'static str);
+    struct LandingOnly(Option<&'static str>);
 
     impl PortalHttp for LandingOnly {
         fn get(&mut self, url: &PortalUrl) -> Result<Response, HttpError> {
             assert!(url.as_str() == HOME);
             Ok(Response {
                 destination: PortalUrl::parse(HOME).unwrap(),
-                body: self.0.to_owned(),
+                body: self.0.ok_or(HttpError::Unavailable)?.to_owned(),
             })
         }
 
@@ -343,7 +343,7 @@ mod tests {
         );
         let restore = |html, previous: &[&str]| {
             login::restore(
-                PortalClient::new(LandingOnly(html), Documents),
+                PortalClient::new(LandingOnly(Some(html)), Documents),
                 Role::Parent,
                 dashboard_redirect(HOME).unwrap(),
                 &previous.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
@@ -364,6 +364,19 @@ mod tests {
         assert!(matches!(
             restore(login_page, &["id_101", "id_201"]),
             Err(LoginError::SavedSessionExpired)
+        ));
+    }
+
+    #[test]
+    fn restoration_distinguishes_an_unreachable_portal() {
+        assert!(matches!(
+            login::restore(
+                PortalClient::new(LandingOnly(None), Documents),
+                Role::Student,
+                dashboard_redirect(HOME).unwrap(),
+                &["synthetic-id".to_owned()],
+            ),
+            Err(LoginError::SavedSessionUnreachable)
         ));
     }
 

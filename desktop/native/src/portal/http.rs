@@ -134,7 +134,11 @@ impl Https {
                 return Err(HttpError::Expired);
             }
             if !status.is_success() {
-                return Err(HttpError::Unavailable);
+                return Err(if status.is_server_error() {
+                    HttpError::Unavailable
+                } else {
+                    HttpError::Unexpected
+                });
             }
             let destination =
                 PortalUrl::parse(response.url().as_str()).map_err(|_| HttpError::Unexpected)?;

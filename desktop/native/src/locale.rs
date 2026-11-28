@@ -285,6 +285,7 @@ strings! {
     AuthRemember => ["Păstrează sesiunea pe acest dispozitiv", "Сохранить сеанс на этом устройстве", "Keep me signed in on this device"],
     AuthRememberFailed => ["Te-ai autentificat, dar sesiunea nu a putut fi salvată pe dispozitiv.", "Вход выполнен, но сохранить сеанс на устройстве не удалось.", "You signed in, but the session could not be saved on this device."],
     AuthRestoring => ["Se restabilește sesiunea…", "Восстанавливаем сеанс…", "Restoring session…"],
+    AuthRestoreWaiting => ["Sesiunea salvată nu poate fi restabilită momentan. Vom reîncerca automat.", "Сохранённый сеанс пока недоступен. Мы автоматически повторим попытку.", "The saved session is temporarily unavailable. Open SIME will try again automatically."],
     AuthRestoreFailed => ["Sesiunea salvată nu a putut fi restabilită. Încearcă să te autentifici.", "Не удалось восстановить сеанс. Попробуйте войти.", "Could not restore your saved session. Try signing in."],
     AuthStartFailed => ["Autentificarea nu a putut porni.", "Не удалось начать вход.", "Could not start sign-in."],
     AuthTitle => ["Autentificare", "Вход в аккаунт", "Sign in"],
