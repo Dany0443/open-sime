@@ -146,27 +146,33 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> Response {
 fn control(ui: &mut egui::Ui, label: &str, tonal: bool, p: Palette) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    let color = if response.hovered() {
-        p.highest
-    } else if tonal {
+    let fill = if tonal {
         p.secondary_container
     } else {
         Color32::TRANSPARENT
     };
-    let radius = motion::press_radius(
+    let reduced = appearance::options(ui.ctx()).reduce_motion;
+    let hover = motion::selection(
         ui.ctx(),
-        &response,
-        24.0,
-        8.0,
-        appearance::options(ui.ctx()).reduce_motion,
+        response.id.with("hover"),
+        response.hovered(),
+        motion::EFFECTS,
+        reduced,
     );
+    let radius = motion::press_radius(ui.ctx(), &response, 24.0, 8.0, reduced);
     let border = if response.has_focus() {
         Stroke::new(2.0_f32, p.primary)
     } else {
         p.control_border()
     };
     let painter = ui.painter();
-    painter.rect(rect, radius, color, border, StrokeKind::Inside);
+    painter.rect(
+        rect,
+        radius,
+        fill.lerp_to_gamma(p.highest, hover.clamp(0.0, 1.0)),
+        border,
+        StrokeKind::Inside,
+    );
     response.on_hover_text(label)
 }
 
@@ -188,20 +194,22 @@ fn account(ui: &mut egui::Ui, avatar: &str, locale: Locale, p: Palette) -> Optio
     );
     let popup_id = egui::Popup::default_response_id(&button);
     let opened = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let opening = button.clicked() && !opened;
     let motion_id = popup_id.with("entrance");
-    let now = ui.input(|input| input.time);
-    let gap = if appearance::options(ui.ctx()).reduce_motion {
-        6.0
-    } else if button.clicked() && !opened {
-        ui.ctx().data_mut(|data| data.insert_temp(motion_id, now));
-        0.0
-    } else if opened {
-        let started = ui.ctx().data(|data| data.get_temp::<f64>(motion_id));
-        let gap = account_menu_gap(started.map_or(0.16, |started| now - started));
-        if gap < 6.0 {
-            ui.ctx().request_repaint();
-        }
-        gap
+    if opening {
+        let now = ui.input(|input| input.time);
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(motion_id, motion::Spring::new(now, false)));
+    }
+    let gap = if opening || opened {
+        6.0 * motion::selection(
+            ui.ctx(),
+            motion_id,
+            true,
+            motion::FAST_SPATIAL,
+            appearance::options(ui.ctx()).reduce_motion,
+        )
+        .clamp(0.0, 1.0)
     } else {
         6.0
     };
@@ -213,7 +221,7 @@ fn account(ui: &mut egui::Ui, avatar: &str, locale: Locale, p: Palette) -> Optio
         .frame(
             egui::Frame::new()
                 .fill(p.high)
-                .stroke(Stroke::new(1.0_f32, p.divider))
+                .stroke(Stroke::new(p.control_border().width.max(1.0), p.divider))
                 .corner_radius(16)
                 .shadow(egui::epaint::Shadow {
                     offset: [0, 4],
@@ -224,10 +232,14 @@ fn account(ui: &mut egui::Ui, avatar: &str, locale: Locale, p: Palette) -> Optio
                 .inner_margin(egui::Margin::symmetric(0, 8)),
         )
         .show(|ui| {
+            ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+                node.set_role(egui::accesskit::Role::Menu);
+                node.set_label(locale.text(Message::AccountMenuAria));
+            });
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.set_min_width(220.0);
             let profile = menu_item(ui, locale.text(Message::TabProfile), Icon::Person, p);
-            if button.clicked() {
+            if opening {
                 profile.request_focus();
             }
             ui.add_space(6.0);
@@ -238,6 +250,7 @@ fn account(ui: &mut egui::Ui, avatar: &str, locale: Locale, p: Palette) -> Optio
             );
             ui.add_space(7.0);
             let logout = menu_item(ui, locale.text(Message::Logout), Icon::Logout, p);
+            account_menu_focus(ui, [&profile, &logout]);
             if profile.clicked() {
                 ui.close();
                 Some(AccountAction::Profile)
@@ -253,18 +266,42 @@ fn account(ui: &mut egui::Ui, avatar: &str, locale: Locale, p: Palette) -> Optio
         node.set_has_popup(egui::accesskit::HasPopup::Menu);
         node.set_expanded(opened);
     });
-    if result
+    let dismissed_with_escape = result
         .as_ref()
         .is_some_and(|popup| popup.response.should_close())
-        && ui.input(|input| input.key_pressed(egui::Key::Escape))
-    {
+        && ui.input(|input| input.key_pressed(egui::Key::Escape));
+    let action = result.and_then(|popup| popup.inner);
+    if dismissed_with_escape || matches!(action, Some(AccountAction::Profile)) {
         button.request_focus();
     }
-    result.and_then(|popup| popup.inner)
+    action
 }
 
-fn account_menu_gap(elapsed: f64) -> f32 {
-    6.0 * egui::emath::easing::cubic_out((elapsed / 0.16).clamp(0.0, 1.0) as f32)
+fn account_menu_focus(ui: &egui::Ui, [first, last]: [&Response; 2]) {
+    use egui::{Key, Modifiers};
+
+    let first_focused = first.has_focus();
+    if !first_focused && !last.has_focus() {
+        return;
+    }
+    let target = ui.input_mut(|input| {
+        if input.consume_key(Modifiers::NONE, Key::Home) {
+            Some(first)
+        } else if input.consume_key(Modifiers::NONE, Key::End) {
+            Some(last)
+        } else if input.consume_key(Modifiers::NONE, Key::ArrowUp)
+            || input.consume_key(Modifiers::NONE, Key::ArrowDown)
+        {
+            Some(if first_focused { last } else { first })
+        } else {
+            None
+        }
+    });
+    if let Some(target) = target {
+        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        target.request_focus();
+        ui.ctx().request_repaint();
+    }
 }
 
 fn menu_item(ui: &mut egui::Ui, label: &str, icon: Icon, p: Palette) -> Response {
@@ -274,9 +311,25 @@ fn menu_item(ui: &mut egui::Ui, label: &str, icon: Icon, p: Palette) -> Response
         node.set_role(egui::accesskit::Role::MenuItem)
     });
     let painter = ui.painter().with_clip_rect(rect);
-    if response.hovered() || response.has_focus() {
-        painter.rect_filled(rect, 0, p.highest);
-    }
+    let highlight = motion::selection(
+        ui.ctx(),
+        response.id.with("highlight"),
+        response.hovered() || response.has_focus(),
+        motion::EFFECTS,
+        appearance::options(ui.ctx()).reduce_motion,
+    )
+    .clamp(0.0, 1.0);
+    painter.rect(
+        rect.shrink2(vec2(8.0, 1.0)),
+        12,
+        p.high.lerp_to_gamma(p.highest, highlight),
+        if response.has_focus() {
+            Stroke::new(2.0_f32, p.primary)
+        } else {
+            Stroke::NONE
+        },
+        StrokeKind::Inside,
+    );
     icon.paint(&painter, rect.left_center() + vec2(28.0, 0.0), p.text);
     painter.text(
         rect.left_center() + vec2(52.0, 0.0),
@@ -293,11 +346,102 @@ mod tests {
     use super::*;
 
     #[test]
-    fn account_menu_settles_at_its_anchor_gap() {
-        assert_eq!(account_menu_gap(0.0), 0.0);
-        assert!((3.0..6.0).contains(&account_menu_gap(0.08)));
-        assert_eq!(account_menu_gap(0.16), 6.0);
-        assert_eq!(account_menu_gap(1.0), 6.0);
+    fn account_menu_wraps_arrow_focus_and_returns_it_on_dismissal() {
+        use egui::{Event, Key, Modifiers, accesskit::Role};
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        Locale::En.apply(&ctx);
+        ctx.enable_accesskit();
+        let frame = |key: Option<Key>| {
+            let events = key
+                .map(|key| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                })
+                .into_iter()
+                .collect();
+            let mut action = None;
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        action = account(ui, "A", Locale::En, Palette::current(ctx));
+                        ui.button("Outside the menu").clicked();
+                    });
+                },
+            );
+            (action, output.platform_output.accesskit_update.unwrap())
+        };
+        let (_, initial) = frame(None);
+        let (opener, _) = initial
+            .nodes
+            .iter()
+            .find(|(_, node)| node.has_popup() == Some(egui::accesskit::HasPopup::Menu))
+            .unwrap();
+        assert_eq!(frame(Some(Key::Tab)).1.focus, *opener);
+
+        let (action, opened) = frame(Some(Key::Enter));
+        assert!(action.is_none());
+        assert_eq!(
+            opened
+                .nodes
+                .iter()
+                .find(|(id, _)| id == opener)
+                .unwrap()
+                .1
+                .is_expanded(),
+            Some(true),
+        );
+        let (_, menu) = opened
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Menu)
+            .unwrap();
+        let item = |message| {
+            let (id, _) = opened
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == Role::MenuItem && node.label() == Some(Locale::En.text(message))
+                })
+                .unwrap();
+            assert!(menu.children().contains(id));
+            *id
+        };
+        let first = item(Message::TabProfile);
+        let last = item(Message::Logout);
+        assert_eq!(opened.focus, first);
+        let (action, wrapped) = frame(Some(Key::ArrowUp));
+        assert!(action.is_none());
+        assert_eq!(wrapped.focus, last);
+        assert_eq!(frame(Some(Key::ArrowDown)).1.focus, first);
+        assert_eq!(frame(Some(Key::End)).1.focus, last);
+        assert_eq!(frame(Some(Key::Home)).1.focus, first);
+        let (_, dismissed) = frame(Some(Key::Escape));
+        assert_eq!(dismissed.focus, *opener);
+        assert_eq!(
+            dismissed
+                .nodes
+                .iter()
+                .find(|(id, _)| id == opener)
+                .unwrap()
+                .1
+                .is_expanded(),
+            Some(false),
+        );
+        assert_eq!(frame(Some(Key::Enter)).1.focus, first);
+        assert!(matches!(
+            frame(Some(Key::Space)).0,
+            Some(AccountAction::Profile)
+        ));
+        assert_eq!(frame(None).1.focus, *opener);
     }
 
     #[test]
