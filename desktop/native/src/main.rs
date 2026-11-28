@@ -598,19 +598,21 @@ impl Desktop {
                 if matches!(data, Some(PortalData::Overview(data)) if data.has_cached_sections) {
                     ui.label(locale.text(Message::OverviewCachedSections));
                 }
-                match data {
-                    Some(PortalData::Grades(book)) => grade_view::grades(ui, book, using_preview),
-                    None if self.section == Section::Grades => {
-                        let overview = self.agenda.data(&PortalQuery::Overview);
-                        let cached = using_cached(&overview);
-                        if let Some(PortalData::Overview(overview)) = verified(overview) {
-                            if cached || overview.has_cached_sections {
-                                ui.label(locale.text(Message::OverviewCachedSections));
-                            }
-                            grade_view::dashboard_grades(ui, overview);
-                        }
-                        None
+                if self.section == Section::Grades {
+                    let book = match data {
+                        Some(PortalData::Grades(book)) => Some(book),
+                        _ => None,
+                    };
+                    let selected =
+                        book.and_then(|book| grade_view::grades(ui, book, using_preview));
+                    let overview = self.agenda.data(&PortalQuery::Overview);
+                    let cached = using_cached(&overview);
+                    if let Some(PortalData::Overview(overview)) = verified(overview) {
+                        grade_view::dashboard_grades(ui, overview, book, cached);
                     }
+                    return selected;
+                }
+                match data {
                     Some(PortalData::Overview(data)) => match self.section {
                         Section::Attendance => {
                             let period = self.period.get_or_insert_with(|| {
@@ -695,7 +697,7 @@ impl Desktop {
                         }
                         _ => None,
                     },
-                    Some(PortalData::Timetable(_)) => None,
+                    Some(PortalData::Grades(_) | PortalData::Timetable(_)) => None,
                     None => None,
                 }
             })

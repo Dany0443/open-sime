@@ -295,17 +295,30 @@ pub fn grades(
     selected
 }
 
-pub fn dashboard_grades(ui: &mut egui::Ui, overview: &Overview) {
+/// Supplement unavailable reports with the selected student's dashboard.
+pub fn dashboard_grades(
+    ui: &mut egui::Ui,
+    overview: &Overview,
+    book: Option<&Gradebook>,
+    cached: bool,
+) {
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
-    let inline = overview
-        .inline_grades
-        .iter()
-        .any(|report| report.as_ref().is_some_and(|subjects| !subjects.is_empty()));
-    if inline {
+    let missing = book.map_or([true; 2], |book| {
+        [book.first.is_err(), book.second.is_err()]
+    });
+    let reports = std::array::from_fn::<_, 2, _>(|index| {
+        overview.inline_grades[index]
+            .as_deref()
+            .filter(|subjects| missing[index] && !subjects.is_empty())
+    });
+    if reports.iter().any(Option::is_some) {
         ui.label(locale.text(Message::DashboardGradeReports));
-        for (report, (_, heading)) in overview.inline_grades.iter().zip(PERIODS) {
-            if let Some(subjects) = report.as_ref().filter(|subjects| !subjects.is_empty()) {
+        if cached {
+            ui.label(locale.text(Message::SyncCached));
+        }
+        for (report, (_, heading)) in reports.into_iter().zip(PERIODS) {
+            if let Some(subjects) = report {
                 ui.label(appearance::display(locale.text(heading), 18.0));
                 for subject in subjects {
                     egui::Frame::new()
@@ -324,16 +337,20 @@ pub fn dashboard_grades(ui: &mut egui::Ui, overview: &Overview) {
                 }
             }
         }
-    } else if let Some(recent) = overview
-        .recent_grades
-        .as_ref()
-        .filter(|rows| !rows.is_empty())
+    } else if missing == [true; 2]
+        && let Some(recent) = overview
+            .recent_grades
+            .as_ref()
+            .filter(|rows| !rows.is_empty())
     {
         ui.label(appearance::display(
             locale.text(Message::RecentGrades),
             18.0,
         ));
         ui.label(locale.text(Message::DashboardRecentGrades));
+        if cached || overview.has_cached_sections {
+            ui.label(locale.text(Message::SyncCached));
+        }
         for grade in recent {
             ui.horizontal_wrapped(|ui| {
                 regular_badge(ui, &grade.mark, p, true);
@@ -927,11 +944,12 @@ mod tests {
             ))
             .unwrap()
             .data;
-        let render = |overview: &Overview| {
+        let render = |overview: &Overview, book: Option<&Gradebook>, cached| {
             let ctx = egui::Context::default();
             appearance::apply(&ctx);
             ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| dashboard_grades(ui, overview));
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| dashboard_grades(ui, overview, book, cached));
             })
             .shapes
             .into_iter()
@@ -941,7 +959,7 @@ mod tests {
             })
             .collect::<Vec<_>>()
         };
-        let inline = render(&overview);
+        let inline = render(&overview, None, false);
         for label in [
             Locale::Ro.text(Message::DashboardGradeReports),
             "Matematica",
@@ -951,8 +969,24 @@ mod tests {
             assert!(inline.iter().any(|text| text == label), "missing {label}");
         }
 
+        overview.inline_grades[1] = Some(vec![subject("Sintetic II", "Test", Period::Second)]);
+        let previous = Gradebook::new(
+            Ok(overview.inline_grades[0].clone().unwrap()),
+            Err(open_sime_native::portal::SessionError::IncompleteDashboard),
+        );
+        let supplement = render(&overview, Some(&previous), true);
+        assert!(supplement.iter().any(|text| text == "Sintetic II"));
+        assert!(
+            supplement
+                .iter()
+                .any(|text| text == Locale::Ro.text(Message::SyncCached))
+        );
+        assert!(!supplement.iter().any(|text| text == "Matematica"));
+        let complete = Gradebook::new(Ok(Vec::new()), Ok(Vec::new()));
+        assert!(render(&overview, Some(&complete), false).is_empty());
+
         overview.inline_grades = [None, None];
-        let recent = render(&overview);
+        let recent = render(&overview, None, false);
         for label in [
             Locale::Ro.text(Message::DashboardRecentGrades),
             "Educație fizică",
