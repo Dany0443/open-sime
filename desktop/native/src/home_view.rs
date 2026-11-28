@@ -355,7 +355,13 @@ fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p:
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::TOP),
                                     |ui| {
-                                        ui.label(RichText::new(room).color(text).size(13.0));
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(room).color(text).size(13.0),
+                                            )
+                                            .halign(egui::Align::LEFT)
+                                            .wrap(),
+                                        );
                                     },
                                 );
                             } else {
@@ -379,16 +385,20 @@ fn lesson_header(
     ui.horizontal_wrapped(|ui| {
         chip(ui, title, fill, fg);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                appearance::display(
-                    format!(
-                        "{} - {}",
-                        hour(lesson.start_minute),
-                        hour(lesson.end_minute)
-                    ),
-                    15.0,
+            ui.add(
+                egui::Label::new(
+                    appearance::display(
+                        format!(
+                            "{} - {}",
+                            hour(lesson.start_minute),
+                            hour(lesson.end_minute)
+                        ),
+                        15.0,
+                    )
+                    .color(text),
                 )
-                .color(text),
+                .halign(egui::Align::LEFT)
+                .wrap(),
             );
         });
     });
@@ -1568,6 +1578,60 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    #[test]
+    fn home_keeps_the_active_lesson_time_and_room_inside_the_card() {
+        let day = date("2026-01-05");
+        let data = PortalData::Timetable(
+            Timetable::verify(
+                CalendarRange::school_week(day).unwrap(),
+                [Some(Lesson {
+                    day,
+                    start_minute: 480,
+                    end_minute: 525,
+                    subject: "Matematică".into(),
+                    teacher: None,
+                    room: Some("A203".into()),
+                })],
+            )
+            .unwrap(),
+        );
+        for width in [280.0, 520.0] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        live(
+                            ui,
+                            &View::Ready(&data),
+                            SchoolClock { day, minute: 500 },
+                            Palette::current(ctx),
+                        );
+                    });
+                },
+            );
+            for label in ["08:00 - 08:45", "A203"] {
+                let mut found = false;
+                for shape in &output.shapes {
+                    if let egui::Shape::Text(text) = &shape.shape
+                        && text.galley.job.text == label
+                    {
+                        assert!(text.pos.x + text.galley.size().x <= width - 28.0);
+                        found = true;
+                    }
+                }
+                assert!(found, "missing {label}");
+            }
+        }
     }
 
     #[test]
