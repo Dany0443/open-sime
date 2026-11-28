@@ -4,6 +4,7 @@ use crate::{
     attendance::{Absence, Attendance, ReportedTotals},
     grades::Period,
     subject::{Homework, RecordedMark},
+    timetable::LocalDate,
 };
 
 pub struct Profile {
@@ -11,6 +12,9 @@ pub struct Profile {
     pub class_name: Option<String>,
     pub school_name: Option<String>,
     pub class_master: Option<String>,
+    pub study_year: Option<String>,
+    pub birth_date: Option<LocalDate>,
+    pub enrollment_status: Option<String>,
 }
 
 pub struct RecentGrade {

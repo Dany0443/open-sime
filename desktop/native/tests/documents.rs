@@ -82,7 +82,25 @@ fn dashboard_parsing_preserves_student_ownership_and_missing_reports() {
     );
     assert_eq!(docs.calendar_fields(second).unwrap().raw_student, "ID_201");
     let first = docs.overview(first).unwrap();
+    let second = docs.overview(second).unwrap();
     assert_eq!(first.data.profile.class_name.as_deref(), Some("10A"));
+    assert_eq!(
+        first.data.profile.enrollment_status.as_deref(),
+        Some("Activ")
+    );
+    assert_eq!(
+        first.data.profile.birth_date,
+        Some("2010-01-01".parse().unwrap())
+    );
+    assert_eq!(
+        second.data.profile.birth_date,
+        Some("2013-01-01".parse().unwrap())
+    );
+    assert_ne!(
+        first.data.profile.class_master,
+        second.data.profile.class_master
+    );
+    assert!(first.data.profile.study_year.is_none());
     assert_eq!(
         first.data.homework.unwrap()[0].description,
         "Ex. 12 pag. 44"
@@ -92,14 +110,7 @@ fn dashboard_parsing_preserves_student_ownership_and_missing_reports() {
     assert_eq!(attendance[0].lesson_number, Some(2));
     assert_eq!(attendance[0].period, Period::Unknown);
     assert_eq!(attendance[1].lesson_number, Some(3));
-    assert!(
-        docs.overview(second)
-            .unwrap()
-            .data
-            .attendance
-            .rows
-            .is_none()
-    );
+    assert!(second.data.attendance.rows.is_none());
 }
 
 #[test]

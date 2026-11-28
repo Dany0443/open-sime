@@ -5,6 +5,7 @@ mod attendance_view;
 mod grade_view;
 mod home_view;
 mod locale;
+mod profile_view;
 mod schedule_view;
 mod settings;
 
@@ -69,6 +70,7 @@ struct Desktop {
     subject_details: Option<(String, String, egui::Id)>,
     restore_subject_focus: Option<egui::Id>,
     home_schedule_refresh: bool,
+    profile_refresh: [bool; 2],
     section: Section,
     day: LocalDate,
     period: Option<Period>,
@@ -87,6 +89,7 @@ impl Desktop {
             subject_details: None,
             restore_subject_focus: None,
             home_schedule_refresh: false,
+            profile_refresh: [false; 2],
             section: Section::Home,
             day: today(),
             period: None,
@@ -564,6 +567,7 @@ impl Desktop {
         });
         if logout {
             self.home_schedule_refresh = false;
+            self.profile_refresh = [false; 2];
             self.period = None;
             self.agenda.logout();
             self.username.clear();
@@ -574,6 +578,7 @@ impl Desktop {
         }
         if self.agenda.selected_student() != Some(student.as_str()) {
             self.home_schedule_refresh = false;
+            self.profile_refresh = [false; 2];
             self.period = None;
         }
         self.agenda.select_student(&student);
@@ -597,6 +602,9 @@ impl Desktop {
                 .clicked()
             {
                 self.agenda.refresh(self.query());
+                if self.section == Section::Profile {
+                    self.profile_refresh = [true; 2];
+                }
                 if self.section == Section::Home {
                     self.home_schedule_refresh = true;
                 }
@@ -624,6 +632,11 @@ impl Desktop {
                 || matches!(self.agenda.data(&schedule), View::Idle))
         {
             self.agenda.refresh(schedule);
+        }
+        if self.section == Section::Profile {
+            self.load_teacher_sources(today_schedule);
+        } else {
+            self.profile_refresh = [false; 2];
         }
         ui.separator();
         let selected = egui::ScrollArea::vertical()
@@ -753,7 +766,21 @@ impl Desktop {
                             None
                         }
                         Section::Profile => {
-                            self.show_profile(ui, &data.profile);
+                            let index = self
+                                .agenda
+                                .students()
+                                .iter()
+                                .position(|entry| entry.id == student);
+                            let name = index
+                                .and_then(|index| self.agenda.students()[index].name.as_deref());
+                            profile_view::profile(
+                                ui,
+                                &data.profile,
+                                name,
+                                index.unwrap_or_default(),
+                                self.agenda.data(&PortalQuery::Grades),
+                                today_schedule.map_or(View::Idle, |query| self.agenda.data(&query)),
+                            );
                             None
                         }
                         _ => None,
@@ -801,17 +828,30 @@ impl Desktop {
         }
     }
 
-    fn show_profile(&self, ui: &mut egui::Ui, profile: &open_sime_native::overview::Profile) {
-        let locale = Locale::current(ui.ctx());
-        for (label, value) in [
-            (Message::RoleStudent, &profile.name),
-            (Message::ClassLabel, &profile.class_name),
-            (Message::SchoolLabel, &profile.school_name),
-            (Message::ClassMasterLabel, &profile.class_master),
-        ] {
-            if let Some(value) = value {
-                let name = locale.text(label);
-                ui.label(format!("{name}: {value}"));
+    fn load_teacher_sources(&mut self, timetable: Option<PortalQuery>) {
+        let overview = self.agenda.data(&PortalQuery::Overview);
+        if matches!(overview, View::Loading { .. })
+            || verified(overview).is_none()
+            || !self.agenda.retry_after().is_zero()
+        {
+            return;
+        }
+        let queries = [Some(PortalQuery::Grades), timetable];
+        if queries
+            .iter()
+            .flatten()
+            .any(|query| matches!(self.agenda.data(query), View::Loading { .. }))
+        {
+            return;
+        }
+        // The existing worker verifies ownership and serializes portal reads.
+        // Request each missing or explicitly refreshed source only once.
+        for (query, force) in queries.into_iter().zip(&mut self.profile_refresh) {
+            if let Some(query) = query
+                && (std::mem::take(force) || matches!(self.agenda.data(&query), View::Idle))
+            {
+                self.agenda.refresh(query);
+                break;
             }
         }
     }
@@ -840,6 +880,7 @@ impl eframe::App for Desktop {
         let signed_in = self.agenda.account_state() == AccountState::SignedIn;
         if !signed_in {
             self.home_schedule_refresh = false;
+            self.profile_refresh = [false; 2];
             self.period = None;
         }
         if signed_in {

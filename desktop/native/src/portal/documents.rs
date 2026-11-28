@@ -426,6 +426,13 @@ impl OverviewDocuments for Documents {
                     class_name: field("P1_CLASS_NAME"),
                     school_name: field("P1_INSTITUTION_NAME"),
                     class_master: field("P1_DIRIGINTE"),
+                    // UNVERIFIED in the sanitized fixtures. The web and Android
+                    // parsers already recognize this optional dashboard item.
+                    study_year: field("P1_STUDY_YEAR"),
+                    birth_date: input(&doc, "P1_BIRTH_DATE")
+                        .and_then(|value| portal_date(value.trim())),
+                    // UNVERIFIED alternate item retained from the web parser.
+                    enrollment_status: field("P1_STATUS").or_else(|| field("P1_ELEVE_STATUS")),
                 },
                 current_period: period,
                 recent_grades: input(&doc, "P1_LAST_3_EVAL_LIST").and_then(recent),

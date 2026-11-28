@@ -265,7 +265,6 @@ strings! {
     BandTop => ["Excelent", "Отлично", "Excellent"],
     BreakBadge => ["Pauză", "Перемена", "Break"],
     BreakText => ["Pauză {time}", "Перемена {time}", "Break {time}"],
-    ClassLabel => ["Clasă", "Класс", "Class"],
     ClassMasterLabel => ["Diriginte", "Классный руководитель", "Class master"],
     CloseBtn => ["Închide", "Закрыть", "Close"],
     ContrastDesc => ["Borduri accentuate și contrast ridicat", "Чёткие границы и повышенная контрастность текста", "Stronger borders and increased text contrast"],
@@ -329,7 +328,7 @@ strings! {
     ScheduleFailed => ["Orarul nu a putut fi actualizat. Încearcă sincronizarea din nou.", "Не удалось обновить расписание. Повторите синхронизацию.", "Timetable could not be refreshed. Try syncing again."],
     ScheduleIncomplete => ["Orarul primit este incomplet sau nu poate fi verificat. Încearcă sincronizarea din nou.", "Расписание неполное или не может быть проверено. Повторите синхронизацию.", "The timetable is incomplete or cannot be verified. Try syncing again."],
     ScheduleLoading => ["Se încarcă orarul…", "Загрузка расписания…", "Loading timetable…"],
-    SchoolLabel => ["Instituție", "Учебное заведение", "School"],
+    SchoolLabel => ["Școala", "Школа", "School"],
     Sem1Short => ["Sem. 1: {avg}", "Сем. 1: {avg}", "Sem. 1: {avg}"],
     Sem2Short => ["Sem. 2: {avg}", "Сем. 2: {avg}", "Sem. 2: {avg}"],
     Semester1 => ["Semestrul 1", "Семестр 1", "Semester 1"],
@@ -408,6 +407,13 @@ strings! {
     DaysAgoMany => ["Acum {count} zile", "{count} дней назад", "{count} days ago"],
     AttendanceUnassigned => ["Portalul nu precizează semestrul pentru aceste înregistrări.", "Портал не указывает семестр для этих записей.", "The portal does not identify the semester for these records."],
     AttendanceKnownDetails => ["Înregistrări disponibile: {details} din {total} raportate.", "Доступно записей: {details} из {total} по отчёту.", "Available records: {details} of {total} reported."],
+    StudyYearLabel => ["Anul de studiu", "Учебный год", "Study year"],
+    BirthDateLabel => ["Data nașterii", "Дата рождения", "Date of birth"],
+    TeachersSection => ["Profesori", "Учителя", "Teachers"],
+    NoTeachersTitle => ["Lista profesorilor nu este disponibilă", "Список учителей недоступен", "Teacher list unavailable"],
+    NoTeachersSub => ["Profesorii apar după ce orarul și notele sunt încărcate.", "Учителя появятся после загрузки расписания и оценок.", "Teachers will appear after schedule and grades are loaded."],
+    ClassPrefix => ["Clasa ", "Класс ", "Class "],
+    TeacherListPartial => ["Lista profesorilor poate fi incompletă.", "Список учителей может быть неполным.", "The teacher list may be incomplete."],
 }
 
 #[cfg(test)]

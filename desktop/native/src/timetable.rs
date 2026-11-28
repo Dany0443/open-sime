@@ -69,6 +69,10 @@ impl LocalDate {
         before_year + before_month + i32::from(self.day) - 1
     }
 
+    pub fn year(self) -> u16 {
+        self.year
+    }
+
     pub fn month_and_day(self) -> (u8, u8) {
         (self.month, self.day)
     }
