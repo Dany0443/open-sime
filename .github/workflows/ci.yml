@@ -137,10 +137,56 @@ jobs:
         working-directory: desktop/src-tauri
         run: cargo check
 
+  native-desktop:
+    name: Native Desktop (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, windows-2022, macos-15, macos-15-intel]
+    defaults:
+      run:
+        working-directory: desktop/native
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up minimum supported Rust toolchain
+        uses: dtolnay/rust-toolchain@1.90.0
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache native Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/native
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Check native desktop with Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test native desktop
+        run: cargo test --locked
+
+      - name: Build and check the native executable
+        run: cargo run --locked --release -- --version
+
+      - name: Package and check macOS app
+        if: runner.os == 'macOS'
+        run: |
+          bundle="$RUNNER_TEMP/Open SIME Native.app"
+          ./package-macos.sh target/release/open-sime-native "$bundle"
+          "$bundle/Contents/MacOS/open-sime-native" --version
+
   ci-status:
     name: CI Completed
     runs-on: ubuntu-22.04
-    needs: [web-checks, desktop-checks, rust-checks]
+    needs: [web-checks, desktop-checks, rust-checks, native-desktop]
     if: always()
     steps:
       - name: Verify all checks succeeded
