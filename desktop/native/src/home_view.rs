@@ -48,7 +48,7 @@ pub fn home(
             let destination = heading(
                 ui,
                 locale.text(Message::RecentGrades),
-                Some(locale.text(Message::AllMarks)),
+                locale.text(Message::AllMarks),
                 p,
             );
             match overview.and_then(|data| data.recent_grades.as_deref()) {
@@ -78,7 +78,7 @@ pub fn home(
             let destination = heading(
                 ui,
                 locale.text(Message::HomeworkPreview),
-                Some(locale.text(Message::AllHomework)),
+                locale.text(Message::AllHomework),
                 p,
             );
             match overview.and_then(|data| data.homework.as_deref()) {
@@ -395,11 +395,11 @@ fn metrics(
     p: Palette,
 ) {
     let locale = Locale::current(ui.ctx());
-    let wide = ui.ctx().content_rect().width() >= 600.0;
-    let height = if wide { 188.0 } else { 120.0 };
+    let viewport_width = ui.ctx().content_rect().width();
+    let wide = viewport_width >= 600.0;
     let metric = |ui: &mut egui::Ui| {
         let values = grade_averages(reports);
-        panel(
+        metric_card(
             ui,
             p.primary_container,
             egui::CornerRadius {
@@ -408,9 +408,7 @@ fn metrics(
                 sw: 12,
                 se: 44,
             },
-            20,
             |ui| {
-                ui.set_min_height(height);
                 if !appearance::options(ui.ctx()).simple {
                     // Static decoration keeps the dashboard at rest when idle.
                     let at = ui.max_rect().right_top() + egui::vec2(-55.0, 47.0);
@@ -424,8 +422,15 @@ fn metrics(
                     .and_then(|avg| avg[0])
                     .map_or("—".into(), |value| format_average(locale, value));
                 ui.label(
-                    appearance::display(number, if wide { 72.0 } else { 64.0 })
-                        .color(p.on_primary_container),
+                    appearance::display(
+                        number,
+                        if wide {
+                            72.0
+                        } else {
+                            (viewport_width * 0.15).clamp(64.0, 88.0)
+                        },
+                    )
+                    .color(p.on_primary_container),
                 );
                 if let Some([general, sem1, sem2]) = values {
                     ui.horizontal_wrapped(|ui| {
@@ -489,16 +494,15 @@ fn metrics(
                     }
                 }
             },
-        );
+        )
     };
     let absences = |ui: &mut egui::Ui| {
-        panel(ui, p.high, 32, 20, |ui| {
-            ui.set_min_height(height);
+        metric_card(ui, p.high, 32, |ui| {
             ui.label(appearance::display(locale.text(Message::TabAbsences), 14.0));
             let count = overview.and_then(yearly_attendance);
             ui.label(appearance::display(
                 count.map_or("—".into(), |c| c.total.to_string()),
-                48.0,
+                if wide { 56.0 } else { 52.0 },
             ));
             let label = match count.map(|c| c.total) {
                 Some(0) => locale.text(Message::NoAbsencesThisYear),
@@ -548,10 +552,10 @@ fn metrics(
                     });
                 }
             }
-        });
+        })
     };
     let last_grade = |ui: &mut egui::Ui| {
-        panel(
+        metric_card(
             ui,
             p.tertiary_container,
             egui::CornerRadius {
@@ -560,19 +564,12 @@ fn metrics(
                 sw: 32,
                 se: 12,
             },
-            20,
             |ui| {
-                ui.set_min_height(height);
                 ui.label(
                     appearance::display(locale.text(Message::LastGrade), 14.0)
                         .color(p.on_tertiary_container),
                 );
                 if let Some((subject, mark)) = last {
-                    ui.add_space(if wide && ui.available_width() >= 150.0 {
-                        height - 96.0
-                    } else {
-                        8.0
-                    });
                     ui.horizontal_wrapped(|ui| {
                         grade_view::large_badge(ui, mark, p);
                         mark_text(
@@ -598,21 +595,79 @@ fn metrics(
                     );
                 }
             },
-        );
+        )
     };
     if wide {
         let width = (ui.available_width() - 24.0) / 3.3;
         ui.horizontal_top(|ui| {
-            column(ui, width * 1.3, metric);
-            column(ui, width, absences);
-            column(ui, width, last_grade);
+            let row = [
+                column(ui, width * 1.3, metric),
+                column(ui, width, absences),
+                column(ui, width, last_grade),
+            ];
+            paint_metric_row(ui, &row);
         });
     } else {
-        metric(ui);
-        ui.columns(2, |areas| {
-            absences(&mut areas[0]);
-            last_grade(&mut areas[1]);
+        let average = metric(ui);
+        paint_metric_row(ui, &[average]);
+        let width = (ui.available_width() - 12.0) / 2.0;
+        ui.horizontal_top(|ui| {
+            let row = [column(ui, width, absences), column(ui, width, last_grade)];
+            paint_metric_row(ui, &row);
         });
+    }
+}
+
+struct MetricCard {
+    shape: egui::layers::ShapeIdx,
+    rect: egui::Rect,
+    fill: Color32,
+    radius: egui::CornerRadius,
+}
+
+fn metric_card(
+    ui: &mut egui::Ui,
+    fill: Color32,
+    radius: impl Into<egui::CornerRadius>,
+    render: impl FnOnce(&mut egui::Ui),
+) -> MetricCard {
+    let shape = ui.painter().add(egui::Shape::Noop);
+    let rect = egui::Frame::new()
+        .inner_margin(20)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(120.0);
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            render(ui);
+        })
+        .response
+        .rect;
+    MetricCard {
+        shape,
+        rect,
+        fill,
+        radius: radius.into(),
+    }
+}
+
+fn paint_metric_row(ui: &egui::Ui, cards: &[MetricCard]) {
+    let bottom = cards
+        .iter()
+        .map(|card| card.rect.bottom())
+        .fold(f32::NEG_INFINITY, f32::max);
+    let border = Palette::current(ui.ctx()).control_border();
+    for card in cards {
+        ui.painter().set(
+            card.shape,
+            egui::epaint::RectShape::new(
+                card.rect.with_max_y(bottom),
+                card.radius,
+                card.fill,
+                border,
+                egui::StrokeKind::Inside,
+            ),
+        );
     }
 }
 
@@ -648,26 +703,63 @@ fn column<R>(ui: &mut egui::Ui, width: f32, render: impl FnOnce(&mut egui::Ui) -
     .inner
 }
 
-fn heading(ui: &mut egui::Ui, title: &str, link: Option<&str>, p: Palette) -> bool {
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 48.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.label(appearance::display(title, 20.0));
-            link.is_some_and(|label| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(
-                        egui::Button::new(appearance::display(label, 14.0).color(p.primary))
-                            .frame(false)
-                            .min_size(egui::vec2(48.0, 48.0)),
-                    )
-                    .clicked()
-                })
-                .inner
-            })
-        },
-    )
-    .inner
+fn heading(ui: &mut egui::Ui, title: &str, link: &str, p: Palette) -> bool {
+    let width = ui.available_width();
+    let action_width = ui
+        .painter()
+        .layout_no_wrap(
+            link.to_owned(),
+            egui::FontId::new(14.0, egui::FontFamily::Name("display".into())),
+            p.primary,
+        )
+        .size()
+        .x
+        + 16.0;
+    let action_width = action_width.clamp(48.0, width.max(48.0));
+    let button = |ui: &mut egui::Ui, height| {
+        ui.add_sized(
+            [action_width, height],
+            egui::Button::new(appearance::display(link, 14.0).color(p.primary))
+                .frame(false)
+                .wrap(),
+        )
+        .clicked()
+    };
+    let title_width = width - action_width - 12.0;
+    if title_width < 80.0 {
+        ui.add(egui::Label::new(appearance::display(title, 20.0)).wrap());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            button(ui, 48.0)
+        })
+        .inner
+    } else {
+        let text = ui.painter().layout(
+            title.to_owned(),
+            egui::FontId::new(20.0, egui::FontFamily::Name("display".into())),
+            p.text,
+            title_width,
+        );
+        let height = text.size().y.max(48.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                let (rect, label) =
+                    ui.allocate_exact_size(egui::vec2(title_width, height), egui::Sense::hover());
+                label.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title)
+                });
+                ui.painter().galley(
+                    rect.left_center() - egui::vec2(0.0, text.size().y * 0.5),
+                    text,
+                    p.text,
+                );
+                button(ui, height)
+            },
+        )
+        .inner
+    }
 }
 
 fn empty(ui: &mut egui::Ui, title: &str, body: &str, p: Palette) {
@@ -918,6 +1010,88 @@ mod tests {
 
     fn date(value: &str) -> LocalDate {
         value.parse().unwrap()
+    }
+
+    #[test]
+    fn home_metric_cards_share_row_height_at_both_breakpoints() {
+        for width in [400.0, 760.0] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            let p = Palette::current(&ctx);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
+                        metrics(ui, None, [None, None], None, p);
+                    });
+                },
+            );
+            let card = |color| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|item| match &item.shape {
+                        egui::Shape::Rect(rect) if rect.fill == color => Some(rect.rect),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let [average, absences, last] =
+                [p.primary_container, p.high, p.tertiary_container].map(card);
+            assert_eq!(absences.top(), last.top());
+            assert_eq!(absences.bottom(), last.bottom());
+            assert!((160.0..200.0).contains(&absences.height()));
+            assert!(absences.right() < last.left());
+            assert!(last.right() <= width);
+            if width < 600.0 {
+                assert!(average.bottom() < absences.top());
+            } else {
+                assert!(average.right() < absences.left());
+                assert_eq!(average.bottom(), last.bottom());
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_home_heading_keeps_title_and_action_apart() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let title = "Teme și termene";
+        let action = "Toate temele";
+        for width in [145.0, 230.0, 360.0] {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    column(ui, width, |ui| {
+                        heading(ui, title, action, Palette::current(ctx))
+                    });
+                });
+            });
+            let bounds = |label| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|item| match &item.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == label => {
+                            Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let (title_area, action_area) = (bounds(title), bounds(action));
+            assert!(!title_area.intersects(action_area));
+            assert!(action_area.right() <= width + 8.0);
+            if width >= 230.0 {
+                assert!((title_area.center().y - action_area.center().y).abs() <= 1.0);
+            }
+        }
     }
 
     #[test]
