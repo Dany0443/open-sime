@@ -303,6 +303,22 @@ where
         self.data.get(query).map_or(View::Idle, StudentData::view)
     }
 
+    /// Asks for no data and leaves an unstarted load eligible once the
+    /// portal allows requests again.
+    pub fn visible_data(&self, query: &T::Query) -> View<'_, T::Data> {
+        let view = self.data(query);
+        if matches!(view, View::Idle) {
+            let retry_after = self.retry_after();
+            if !retry_after.is_zero() {
+                return View::Unavailable {
+                    error: LoadError::RateLimited { retry_after },
+                    previous: None,
+                };
+            }
+        }
+        view
+    }
+
     pub fn verified_at(&self, query: &T::Query) -> Option<Instant> {
         self.data.get(query).and_then(StudentData::verified_at)
     }

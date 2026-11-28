@@ -519,6 +519,16 @@ fn portal_cooldown_blocks_queued_reads_and_survives_logout() {
     ));
     assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
     assert!(app.retry_after() > Duration::ZERO);
+    assert!(matches!(app.data(&9), View::Idle));
+    assert!(matches!(
+        app.visible_data(&9),
+        View::Unavailable {
+            error: LoadError::RateLimited { retry_after },
+            previous: None,
+        } if !retry_after.is_zero()
+    ));
+    assert!(!app.load_if_idle(9));
+    assert!(matches!(app.data(&9), View::Idle));
 
     app.logout();
     assert!(app.retry_after() > Duration::ZERO);

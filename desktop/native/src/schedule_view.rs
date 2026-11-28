@@ -287,17 +287,17 @@ pub fn notice(ui: &mut egui::Ui, view: &View<'_, PortalData>, verified: bool) {
             ui.label(RichText::new(locale.text(Message::ScheduleCached)).color(p.muted));
         }
         (view, false) => {
-            let notice = if matches!(
-                view,
+            let notice = match view {
+                View::Unavailable {
+                    error: LoadError::RateLimited { .. },
+                    ..
+                } => locale.text(Message::PortalBusy),
                 View::Ready(_)
-                    | View::Unavailable {
-                        error: LoadError::Incomplete | LoadError::StudentMismatch,
-                        ..
-                    }
-            ) {
-                locale.text(Message::ScheduleIncomplete)
-            } else {
-                locale.text(Message::ScheduleFailed)
+                | View::Unavailable {
+                    error: LoadError::Incomplete | LoadError::StudentMismatch,
+                    ..
+                } => locale.text(Message::ScheduleIncomplete),
+                _ => locale.text(Message::ScheduleFailed),
             };
             ui.label(RichText::new(notice).color(p.muted));
         }
@@ -724,6 +724,18 @@ mod tests {
             );
             assert!(unavailable.contains(locale.text(Message::ScheduleIncomplete)));
             assert!(!unavailable.contains(empty_label));
+            let rate_limited = visible(
+                View::Unavailable {
+                    error: LoadError::RateLimited {
+                        retry_after: std::time::Duration::from_secs(30),
+                    },
+                    previous: None,
+                },
+                day,
+            );
+            assert!(rate_limited.contains(locale.text(Message::PortalBusy)));
+            assert!(!rate_limited.contains(locale.text(Message::ScheduleLoading)));
+            assert!(!rate_limited.contains(empty_label));
             let cached = visible(
                 View::Unavailable {
                     error: LoadError::Network,

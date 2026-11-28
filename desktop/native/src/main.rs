@@ -17,7 +17,7 @@ use appearance::Palette;
 use eframe::egui::{self, RichText};
 use locale::{Locale, Message};
 use open_sime_native::{
-    View,
+    LoadError, View,
     app::{AccountState, App, SyncState},
     grades::Period,
     portal::{
@@ -405,7 +405,7 @@ impl Desktop {
             &self.student_labels,
             &student,
             matches!(
-                self.agenda.data(&self.query()),
+                self.agenda.visible_data(&self.query()),
                 View::Idle | View::Loading { .. }
             ),
         ) {
@@ -514,7 +514,7 @@ impl Desktop {
                     ui.add_space(6.0 * (1.0 - entrance));
                 }
                 if self.section == Section::Home {
-                    let overview = self.agenda.data(&query);
+                    let overview = self.agenda.visible_data(&query);
                     match overview {
                         View::Idle
                         | View::Loading {
@@ -528,6 +528,12 @@ impl Desktop {
                         } => {
                             ui.label(locale.text(Message::SyncCached));
                         }
+                        View::Unavailable {
+                            error: LoadError::RateLimited { .. },
+                            previous: None,
+                        } => {
+                            ui.label(locale.text(Message::PortalBusy));
+                        }
                         View::Unavailable { previous: None, .. } => {
                             ui.label(locale.text(Message::SyncFailed));
                         }
@@ -538,7 +544,7 @@ impl Desktop {
                         _ => None,
                     };
                     let schedule =
-                        today_schedule.map_or(View::Idle, |query| self.agenda.data(&query));
+                        today_schedule.map_or(View::Idle, |query| self.agenda.visible_data(&query));
                     if let Some(destination) = home_view::home(ui, overview, schedule, grades, now)
                     {
                         self.section = match destination {
@@ -550,10 +556,10 @@ impl Desktop {
                     return None;
                 }
                 if self.section == Section::Timetable {
-                    schedule_view::timetable(ui, self.agenda.data(&query), self.day, now);
+                    schedule_view::timetable(ui, self.agenda.visible_data(&query), self.day, now);
                     return None;
                 }
-                let view = self.agenda.data(&query);
+                let view = self.agenda.visible_data(&query);
                 let details_loading = matches!(
                     view,
                     View::Loading {
@@ -570,11 +576,7 @@ impl Desktop {
                 );
                 let data = match view {
                     View::Idle => {
-                        if self.agenda.retry_after().is_zero() {
-                            ui.label(locale.text(Message::SyncSyncing));
-                        } else {
-                            ui.label(locale.text(Message::DataUnavailable));
-                        }
+                        ui.label(locale.text(Message::SyncSyncing));
                         None
                     }
                     View::Loading { previous, preview } => {
@@ -583,12 +585,12 @@ impl Desktop {
                         }
                         previous.or(preview)
                     }
-                    View::Unavailable { previous, .. } => {
-                        ui.label(if previous.is_some() {
-                            locale.text(Message::SyncCached)
-                        } else {
-                            locale.text(Message::FetchFailed)
-                        });
+                    View::Unavailable { previous, error } => {
+                        ui.label(locale.text(match (previous, error) {
+                            (Some(_), _) => Message::SyncCached,
+                            (None, LoadError::RateLimited { .. }) => Message::PortalBusy,
+                            _ => Message::FetchFailed,
+                        }));
                         previous
                     }
                     View::Ready(data) => Some(data),
@@ -674,9 +676,9 @@ impl Desktop {
                                 &data.profile,
                                 name,
                                 index.unwrap_or_default(),
-                                self.agenda.data(&PortalQuery::Grades),
+                                self.agenda.visible_data(&PortalQuery::Grades),
                                 teacher_calendar
-                                    .map_or(View::Idle, |query| self.agenda.data(&query)),
+                                    .map_or(View::Idle, |query| self.agenda.visible_data(&query)),
                             );
                             None
                         }
@@ -730,10 +732,8 @@ impl Desktop {
                 self.agenda.load_if_idle(PortalQuery::Timetable(range));
             }
         }
-        let can_load = self.agenda.retry_after().is_zero();
-        let pending = |view: &View<'_, PortalData>| {
-            matches!(view, View::Loading { .. }) || (can_load && matches!(view, View::Idle))
-        };
+        let pending =
+            |view: &View<'_, PortalData>| matches!(view, View::Idle | View::Loading { .. });
 
         let grades = self.agenda.data(&PortalQuery::Grades);
         let mut cached = using_cached(&grades);
@@ -742,7 +742,7 @@ impl Desktop {
             return;
         };
         cached |= book.semester_cached(Period::Unknown);
-        let overview = self.agenda.data(&PortalQuery::Overview);
+        let overview = self.agenda.visible_data(&PortalQuery::Overview);
         let overview_pending = pending(&overview);
         cached |= using_cached(&overview);
         let overview = match verified(overview) {
@@ -752,7 +752,7 @@ impl Desktop {
         cached |= overview.is_some_and(|data| data.has_cached_sections);
         let mut timetable_pending = false;
         let timetable = week.and_then(|range| {
-            let view = self.agenda.data(&PortalQuery::Timetable(range));
+            let view = self.agenda.visible_data(&PortalQuery::Timetable(range));
             timetable_pending = pending(&view);
             cached |= using_cached(&view);
             match verified(view) {

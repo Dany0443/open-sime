@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, Color32, RichText};
 use open_sime_native::{
-    View,
+    LoadError, View,
     overview::Profile,
     portal::client::{Gradebook, PortalData},
     timetable::Timetable,
@@ -175,6 +175,15 @@ pub fn profile(
     let schedule_fresh = matches!(&schedule_view, View::Ready(PortalData::Timetable(_)));
     let loading = matches!(&grade_view, View::Idle | View::Loading { .. })
         || matches!(&schedule_view, View::Idle | View::Loading { .. });
+    let portal_busy = [&grade_view, &schedule_view].into_iter().any(|view| {
+        matches!(
+            view,
+            View::Unavailable {
+                error: LoadError::RateLimited { .. },
+                ..
+            }
+        )
+    });
     let grades = match verified(grade_view) {
         Some(PortalData::Grades(grades)) => Some(grades),
         _ => None,
@@ -189,6 +198,8 @@ pub fn profile(
             appearance::spinner(ui);
             ui.label(RichText::new(locale.text(Message::SyncSyncing)).color(p.muted));
         });
+    } else if portal_busy {
+        ui.label(RichText::new(locale.text(Message::PortalBusy)).color(p.muted));
     } else if teachers.is_empty() {
         card(ui, p.low, 32, 24, p, |ui| {
             ui.vertical_centered(|ui| {
