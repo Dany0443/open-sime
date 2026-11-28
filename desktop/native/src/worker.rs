@@ -80,7 +80,8 @@ impl Cooldown {
 /// The UI owns one worker per account. Dropping it discards all replies and
 /// skips queued requests. An in-flight HTTP call ends at its transport timeout.
 pub struct Worker<T: AgendaTransport> {
-    loads: SyncSender<Load<T::Query>>,
+    wake: SyncSender<()>,
+    queued: Arc<Mutex<Option<Load<T::Query>>>>,
     events: Receiver<Event<T::Query, T::Data>>,
     cancelled: Arc<AtomicBool>,
 }
@@ -111,7 +112,9 @@ impl<T: AgendaTransport + 'static> Worker<T> {
         notify: impl Fn() + Send + 'static,
         cooldown: Cooldown,
     ) -> io::Result<Self> {
-        let (loads, pending) = mpsc::sync_channel::<Load<T::Query>>(1);
+        let (wake, pending) = mpsc::sync_channel::<()>(1);
+        let queued = Arc::new(Mutex::new(None::<Load<T::Query>>));
+        let worker_queue = Arc::clone(&queued);
         let (replies, events) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&cancelled);
@@ -158,15 +161,19 @@ impl<T: AgendaTransport + 'static> Worker<T> {
                 }) {
                     return;
                 }
-                while let Ok(Load {
-                    request,
-                    student,
-                    query,
-                }) = pending.recv()
-                {
+                while pending.recv().is_ok() {
                     if stopped.load(Ordering::Acquire) {
                         break;
                     }
+                    let next = worker_queue.lock().expect("queue lock").take();
+                    let Some(Load {
+                        request,
+                        student,
+                        query,
+                    }) = next
+                    else {
+                        continue;
+                    };
                     let retry_after = cooldown.remaining();
                     let result = if retry_after.is_zero() {
                         login
@@ -196,7 +203,8 @@ impl<T: AgendaTransport + 'static> Worker<T> {
                 }
             })?;
         Ok(Self {
-            loads,
+            wake,
+            queued,
             events,
             cancelled,
         })
@@ -210,15 +218,27 @@ impl<T: AgendaTransport + 'static> Worker<T> {
         student: String,
         query: T::Query,
     ) -> Result<(), (Request, LoadError)> {
-        match self.loads.try_send(Load {
+        let mut slot = self.queued.lock().expect("queue lock");
+        if slot.is_some() {
+            return Err((request, LoadError::Busy));
+        }
+        *slot = Some(Load {
             request,
             student,
             query,
-        }) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(load)) => Err((load.request, LoadError::Busy)),
-            Err(TrySendError::Disconnected(load)) => Err((load.request, LoadError::Network)),
+        });
+        if let Err(TrySendError::Disconnected(())) = self.wake.try_send(()) {
+            let load = slot.take().expect("queued load");
+            return Err((load.request, LoadError::Network));
         }
+        // A full wake channel already has a signal for the worker.
+        Ok(())
+    }
+
+    /// Selection changes invalidate the queued ticket. The current transport
+    /// operation can complete and is still checked against the UI's ticket.
+    pub(crate) fn discard_pending(&self) {
+        self.queued.lock().expect("queue lock").take();
     }
 
     pub fn try_event(&self) -> Result<Event<T::Query, T::Data>, TryRecvError> {

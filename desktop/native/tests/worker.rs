@@ -366,3 +366,50 @@ fn a_rate_limited_login_leaves_the_app_signed_out_and_sets_cooldown() {
     assert!(app.retry_after() > Duration::ZERO);
     assert!(!app.refresh(0));
 }
+
+#[test]
+fn student_switch_replaces_a_queued_request_without_blocking() {
+    use open_sime_native::app::App;
+
+    let (entered_tx, entered) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel();
+    let (notify_tx, notify) = mpsc::channel();
+    let mut app = App::<Fake>::default();
+    app.sign_in(
+        || {
+            Ok(Fake {
+                entered: entered_tx,
+                release,
+            })
+        },
+        Role::Parent,
+        "synthetic-user".into(),
+        "synthetic-password".into(),
+        move || {
+            let _ = notify_tx.send(());
+        },
+    )
+    .unwrap();
+    notify.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+
+    assert!(app.refresh(0));
+    assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "a");
+    assert!(app.refresh(1)); // Queued behind the running request.
+    assert!(app.select_student("b"));
+    assert!(app.refresh(1)); // Reuses the vacated slot without waiting on A.
+    assert!(matches!(app.data(&0), View::Idle));
+    assert!(matches!(app.data(&1), View::Loading { previous: None }));
+
+    release_tx.send(()).unwrap();
+    notify.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&1), View::Loading { previous: None }));
+    assert_eq!(entered.recv_timeout(Duration::from_secs(2)).unwrap(), "b");
+
+    release_tx.send(()).unwrap();
+    notify.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&1), View::Ready(value) if value == "b"));
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+}

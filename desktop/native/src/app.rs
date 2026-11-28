@@ -144,6 +144,9 @@ where
             return false;
         }
         if self.selected_student() != Some(student) {
+            if let Some(worker) = &self.worker {
+                worker.discard_pending();
+            }
             self.data.clear();
             self.selected = Some(student.to_owned());
         }

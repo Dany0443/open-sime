@@ -220,12 +220,7 @@ fn avatar(ui: &mut egui::Ui, name: &str, index: usize, size: f32, p: Palette) {
     ][index % 4];
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
     appearance::scallop(ui.painter(), rect.center(), size * 0.46, fill);
-    let initials: String = name
-        .split_whitespace()
-        .take(2)
-        .filter_map(|word| word.chars().next())
-        .flat_map(char::to_uppercase)
-        .collect();
+    let initials = appearance::initials(name);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,

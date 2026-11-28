@@ -273,6 +273,14 @@ pub fn pill(
         .corner_radius(radius)
 }
 
+pub fn initials(name: &str) -> String {
+    name.split_whitespace()
+        .take(2)
+        .filter_map(|word| word.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
 pub fn display(text: impl Into<String>, size: f32) -> egui::RichText {
     egui::RichText::new(text).font(egui::FontId::new(
         size,

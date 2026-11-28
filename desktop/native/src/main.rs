@@ -8,6 +8,7 @@ mod locale;
 mod profile_view;
 mod schedule_view;
 mod settings;
+mod student_switcher;
 
 use appearance::Palette;
 use eframe::egui::{self, RichText};
@@ -24,7 +25,10 @@ use open_sime_native::{
     },
     timetable::{CalendarRange, LocalDate},
 };
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 type Agenda = App<PortalClient<Https, Documents>>;
 
@@ -67,6 +71,7 @@ struct Desktop {
     parent: bool,
     password_visible: bool,
     settings: settings::Settings,
+    student_labels: HashMap<String, student_switcher::StudentLabels>,
     subject_details: Option<(String, String, egui::Id)>,
     restore_subject_focus: Option<egui::Id>,
     home_schedule_refresh: bool,
@@ -86,6 +91,7 @@ impl Desktop {
             parent: false,
             password_visible: false,
             settings: settings::Settings::load(ctx),
+            student_labels: HashMap::new(),
             subject_details: None,
             restore_subject_focus: None,
             home_schedule_refresh: false,
@@ -490,56 +496,65 @@ impl Desktop {
 
     fn signed_in(&mut self, ui: &mut egui::Ui) {
         let locale = Locale::current(ui.ctx());
-        let mut student = self
-            .agenda
-            .selected_student()
-            .unwrap_or_default()
-            .to_owned();
-        let selected = self
+        let Some(current) = self.agenda.selected_student() else {
+            return;
+        };
+        let mut student = current.to_owned();
+        if let View::Ready(PortalData::Overview(data)) = self.agenda.data(&PortalQuery::Overview) {
+            let labels = match self.student_labels.get_mut(&student) {
+                Some(labels) => labels,
+                None => self.student_labels.entry(student.clone()).or_default(),
+            };
+            labels.update(
+                data.profile.name.as_deref(),
+                data.profile.class_name.as_deref(),
+            );
+        }
+        let details = self.student_labels.get(&student);
+        let roster_name = self
             .agenda
             .students()
             .iter()
-            .find(|item| item.id == student);
-        let name = selected
-            .and_then(|entry| entry.name.as_deref())
-            .unwrap_or(locale.text(Message::RoleStudent));
-        let initials: String = name
-            .split_whitespace()
-            .take(2)
-            .filter_map(|part| part.chars().next())
-            .flat_map(char::to_uppercase)
-            .collect();
+            .find(|item| item.id == student)
+            .and_then(|entry| entry.name.as_deref());
+        let name = details
+            .and_then(student_switcher::StudentLabels::name)
+            .or(roster_name);
+        let initials = appearance::initials(if self.parent {
+            locale.text(Message::RoleParent)
+        } else {
+            name.unwrap_or_else(|| locale.text(Message::RoleStudent))
+        });
         let p = Palette::current(ui.ctx());
         let mut logout = false;
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(appearance::display(self.section.title(locale), 26.0));
-                if let Some(student) = selected.and_then(|entry| entry.name.as_deref()) {
-                    ui.label(RichText::new(student).color(p.muted).size(13.0));
-                }
-            });
+            let heading_width = (ui.available_width() - 128.0).max(92.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(heading_width, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(heading_width);
+                    ui.label(appearance::display(self.section.title(locale), 26.0));
+                    if self.parent {
+                        let class = details
+                            .and_then(student_switcher::StudentLabels::class_name)
+                            .map(|class| format!("{}{class}", locale.text(Message::ClassPrefix)));
+                        let subtitle = match (name, class) {
+                            (Some(name), Some(class)) => Some(format!("{name} · {class}")),
+                            (Some(name), None) => Some(name.to_owned()),
+                            (None, class) => class,
+                        };
+                        if let Some(subtitle) = subtitle {
+                            ui.label(RichText::new(subtitle).color(p.muted).size(13.0));
+                        }
+                    }
+                },
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button(appearance::display(initials, 15.0), |ui| {
                     if ui.button(locale.text(Message::TabProfile)).clicked() {
                         self.section = Section::Profile;
                         ui.close();
-                    }
-                    if self.agenda.students().len() > 1 {
-                        ui.separator();
-                        for (index, entry) in self.agenda.students().iter().enumerate() {
-                            let name = entry.name.clone().unwrap_or_else(|| {
-                                locale.format(
-                                    Message::StudentNumber,
-                                    &[("count", (index + 1).to_string())],
-                                )
-                            });
-                            if ui
-                                .selectable_value(&mut student, entry.id.clone(), name)
-                                .clicked()
-                            {
-                                ui.close();
-                            }
-                        }
                     }
                     ui.separator();
                     if ui.button(locale.text(Message::Logout)).clicked() {
@@ -566,6 +581,7 @@ impl Desktop {
             });
         });
         if logout {
+            self.student_labels.clear();
             self.home_schedule_refresh = false;
             self.profile_refresh = [false; 2];
             self.period = None;
@@ -576,10 +592,23 @@ impl Desktop {
         if self.agenda.account_state() != AccountState::SignedIn {
             return;
         }
+        if let Some(next) = student_switcher::strip(
+            ui,
+            self.agenda.students(),
+            &self.student_labels,
+            &student,
+            matches!(
+                self.agenda.data(&self.query()),
+                View::Idle | View::Loading { .. }
+            ),
+        ) {
+            student = next;
+        }
         if self.agenda.selected_student() != Some(student.as_str()) {
             self.home_schedule_refresh = false;
             self.profile_refresh = [false; 2];
             self.period = None;
+            ui.ctx().request_repaint();
         }
         self.agenda.select_student(&student);
         ui.separator();
@@ -879,6 +908,7 @@ impl eframe::App for Desktop {
         }
         let signed_in = self.agenda.account_state() == AccountState::SignedIn;
         if !signed_in {
+            self.student_labels.clear();
             self.home_schedule_refresh = false;
             self.profile_refresh = [false; 2];
             self.period = None;
