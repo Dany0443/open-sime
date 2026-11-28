@@ -463,53 +463,61 @@ fn marks(cell: ElementRef<'_>, period: Period, thesis: bool, offset: usize) -> V
         .select(&span_selector)
         .filter(|span| span.select(&span_selector).next().is_none())
         .collect::<Vec<_>>();
-    let tokens = if spans.is_empty() {
-        let raw = text(cell);
-        if raw.contains(", ") {
-            raw.split(", ")
-                .map(|part| (part.to_owned(), None, thesis))
-                .collect()
-        } else {
-            vec![(raw, None, thesis)]
-        }
+    let sources = if spans.is_empty() {
+        vec![(text(cell), None, thesis)]
     } else {
-        spans
-            .into_iter()
-            .map(|span| {
-                let wrapper = span
-                    .parent()
-                    .and_then(ElementRef::wrap)
-                    .filter(|parent| parent.value().name() == "span");
-                let title = span
-                    .value()
-                    .attr("title")
-                    .or_else(|| wrapper.and_then(|parent| parent.value().attr("title")));
-                let has_thesis_class = |element: ElementRef<'_>| {
-                    element.value().classes().any(|class| class == "nota-teza")
-                };
-                (
-                    text(span),
-                    title,
-                    thesis || has_thesis_class(span) || wrapper.is_some_and(has_thesis_class),
-                )
-            })
-            .collect()
+        let mut sources: Vec<_> = cell
+            .children()
+            .filter_map(|node| node.value().as_text())
+            .map(|raw| (raw.to_string(), None, thesis))
+            .collect();
+        sources.extend(spans.into_iter().map(|span| {
+            let wrapper = span
+                .parent()
+                .and_then(ElementRef::wrap)
+                .filter(|parent| parent.value().name() == "span");
+            let title = span
+                .value()
+                .attr("title")
+                .or_else(|| wrapper.and_then(|parent| parent.value().attr("title")));
+            let has_thesis_class = |element: ElementRef<'_>| {
+                element.value().classes().any(|class| class == "nota-teza")
+            };
+            (
+                text(span),
+                title,
+                thesis || has_thesis_class(span) || wrapper.is_some_and(has_thesis_class),
+            )
+        }));
+        sources
     };
     let mut parsed = Vec::new();
-    for (raw, title, thesis) in tokens {
-        let Some(token) = parse_token(&raw) else {
-            continue;
-        };
+    for (raw, title, thesis) in sources {
+        // A comma followed by a space separates marks. A decimal comma
+        // within a mark, such as 7,50, is part of its value.
+        let raw = raw.trim().trim_matches(',');
+        let mut tokens: Vec<_> = raw.split(", ").filter_map(parse_token).collect();
+        if tokens.len() > 1
+            && tokens
+                .iter()
+                .any(|token| matches!(token.value, Grade::Other))
+        {
+            // Free-text evaluations can contain commas of their own.
+            tokens.clear();
+            tokens.extend(parse_token(raw));
+        }
         let date = title.and_then(portal_date);
-        parsed.push(RecordedMark {
-            id: (offset + parsed.len()).to_string(),
-            value: token.value,
-            label: token.label.to_owned(),
-            date,
-            period,
-            thesis,
-            assessment: title.filter(|_| date.is_none()).and_then(label),
-        });
+        for token in tokens {
+            parsed.push(RecordedMark {
+                id: (offset + parsed.len()).to_string(),
+                value: token.value,
+                label: token.label.to_owned(),
+                date,
+                period,
+                thesis,
+                assessment: title.filter(|_| date.is_none()).and_then(label),
+            });
+        }
     }
     parsed
 }

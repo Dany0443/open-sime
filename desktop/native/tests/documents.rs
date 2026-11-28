@@ -252,6 +252,30 @@ fn grade_wrappers_do_not_duplicate_marks_and_full_dates_order_the_report() {
 }
 
 #[test]
+fn a_grade_cell_keeps_grouped_marks_and_unwrapped_decimal_marks() {
+    let original = r#"<span title="12.10.2026">8</span>, <span title="19.10.2026">10</span>"#;
+    let grouped = r#"7,50, <span title="19.10.2026">8, 10</span>"#;
+    let fixture = fixture!("report_sem1_marks_theses_qualifiers.html");
+    assert!(fixture.contains(original));
+    let report = Documents
+        .report_rows(&fixture.replace(original, grouped), Period::First)
+        .unwrap();
+    let marks = &report[0].marks;
+    assert_eq!(
+        marks
+            .iter()
+            .map(|mark| mark.label.as_str())
+            .collect::<Vec<_>>(),
+        ["7,50", "8", "10", "9"]
+    );
+    assert!(matches!(marks[0].value, Grade::Numeric(750)));
+    assert_eq!(marks[0].date, None);
+    assert_eq!(marks[1].date, Some("2026-10-19".parse().unwrap()));
+    assert_eq!(marks[2].date, marks[1].date);
+    assert!(marks[3].thesis);
+}
+
+#[test]
 fn grade_placeholders_do_not_reuse_another_marks_identity() {
     let fixture = fixture!("report_sem1_marks_theses_qualifiers.html").replace(
         r#"<span title="12.10.2026">8</span>"#,
