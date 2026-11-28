@@ -17,15 +17,26 @@ The national school agenda portal is an Oracle APEX application. Open SIME acts 
 
 - **Direct Authentication**: Users sign in directly using their existing `agenda.sime.md` credentials. The app does not maintain a central account database or custom cloud backend.
 - **Native Android Client**: The Android application is written in Kotlin and Jetpack Compose. It connects directly to the school portal from the device, handling session management, HTTP handshakes, and page parsing locally.
-- **Desktop and Web Clients**: The desktop applications (Windows, macOS, Linux) are built with Tauri and run an embedded, loopback-only local engine that communicates with the portal, manages session security, and serves the user interface.
+- **Native Rust Desktop Client**: The new desktop client connects directly to the portal from a native window. It uses neither a WebView nor a local server. The published Tauri desktop builds use the web client and its bundled local engine.
 - **Student Data Isolation**: For parents with multiple children, every request, cache entry, and data snapshot is strictly keyed by student identifier to ensure records from different children never cross.
 - **Privacy by Design**: All student records, grades, and credentials stay entirely on the user's device. There is no telemetry, no analytics, no third-party network requests, and no intermediate proxy server.
 
 ## Platforms
 
 - **Android**: Native application for phones and tablets.
-- **Desktop**: Installable desktop applications for Windows (x64), macOS (Universal for Intel and Apple Silicon), and Linux (x64 AppImage).
+- **Desktop**: Published desktop builds are available for Windows (x64), macOS (Universal for Intel and Apple Silicon), and Linux (x64 AppImage). The native Rust client is available for local development and testing.
 - **Web**: Lightweight client that can be run locally or self-hosted on a private network.
+
+## Run the native desktop client
+
+From the repository root, with Rust 1.90 or newer:
+
+```sh
+cargo run --locked --manifest-path desktop/native/Cargo.toml
+cargo test --locked --manifest-path desktop/native/Cargo.toml
+```
+
+The Linux client supports Wayland and X11. The desktop CI configuration builds the Rust client on Linux, Windows, and both macOS architectures. Local Linux and macOS packaging scripts live in [desktop/native](desktop/native). The [Tauri build instructions](docs/desktop-builds.md) apply to the existing published desktop client.
 
 ## Disclaimer
 
