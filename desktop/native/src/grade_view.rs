@@ -47,6 +47,20 @@ fn subject_rows(book: &Gradebook) -> Vec<SubjectRow<'_>> {
 }
 
 impl SubjectRow<'_> {
+    fn uses_qualifiers(&self) -> bool {
+        if self.ambiguous {
+            return false;
+        }
+        let reports = self.reports.into_iter().flatten();
+        reports
+            .clone()
+            .any(|report| matches!(report.scale, Scale::Qualitative))
+            && reports.into_iter().all(|report| {
+                matches!(report.scale, Scale::Qualitative)
+                    || (report.marks.is_empty() && report.reported_average.is_none())
+            })
+    }
+
     fn teacher(&self) -> Option<&str> {
         let mut names = self
             .reports
@@ -128,7 +142,23 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
     }
     let rows = subject_rows(book);
     if rows.is_empty() {
-        ui.label(locale.text(Message::NoDisciplinesTitle));
+        if book.first.is_ok() && book.second.is_ok() {
+            egui::Frame::new()
+                .fill(p.low)
+                .corner_radius(32)
+                .inner_margin(egui::Margin::symmetric(20, 40))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(appearance::display(
+                            locale.text(Message::NoDisciplinesTitle),
+                            17.0,
+                        ));
+                        ui.label(
+                            RichText::new(locale.text(Message::NoDisciplinesSub)).color(p.muted),
+                        );
+                    });
+                });
+        }
         return None;
     }
     let wide = ui.ctx().content_rect().width() >= 840.0;
@@ -182,11 +212,18 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
                         .inner_margin(egui::Margin::symmetric(16, 12))
                         .show(ui, |ui| {
                             ui.columns(4, |cols| {
-                                if let Some(id) = subject_link(&mut cols[0], row, p) {
+                                if let Some(id) = subject_link(&mut cols[0], row, false, p) {
                                     selected = Some((row.label.to_owned(), id));
                                 }
                                 for (col, (period, _)) in cols[1..].iter_mut().zip(PERIODS) {
-                                    grade_pills(col, row, period, p);
+                                    grade_pills(
+                                        col,
+                                        row,
+                                        period,
+                                        missing_marks(book, period, row),
+                                        false,
+                                        p,
+                                    );
                                 }
                             });
                         });
@@ -196,19 +233,29 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
         for row in &rows {
             egui::Frame::new()
                 .fill(p.low)
-                .corner_radius(24)
-                .stroke(Stroke::new(1.0_f32, p.divider))
-                .inner_margin(16)
+                .corner_radius(32)
+                .stroke(p.control_border())
+                .inner_margin(20)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    if let Some(id) = subject_link(ui, row, p) {
+                    if let Some(id) = subject_link(ui, row, true, p) {
                         selected = Some((row.label.to_owned(), id));
                     }
+                    let mut has_marks = false;
                     for (period, title) in PERIODS {
                         if row.marks(period).next().is_some() {
+                            has_marks = true;
                             ui.label(appearance::display(locale.text(title), 13.0).color(p.muted));
-                            grade_pills(ui, row, period, p);
+                            grade_pills(ui, row, period, missing_marks(book, period, row), true, p);
                         }
+                    }
+                    if !has_marks && !row.ambiguous {
+                        let message = if book.first.is_ok() && book.second.is_ok() {
+                            empty_mark_text(row)
+                        } else {
+                            Message::DataUnavailable
+                        };
+                        ui.label(RichText::new(locale.text(message)).color(p.muted));
                     }
                 });
         }
@@ -216,22 +263,53 @@ pub fn grades(ui: &mut egui::Ui, book: &Gradebook) -> Option<(String, egui::Id)>
     selected
 }
 
-fn subject_link(ui: &mut egui::Ui, row: &SubjectRow<'_>, p: Palette) -> Option<egui::Id> {
+fn subject_link(
+    ui: &mut egui::Ui,
+    row: &SubjectRow<'_>,
+    compact: bool,
+    p: Palette,
+) -> Option<egui::Id> {
     let locale = Locale::current(ui.ctx());
     let mut opened = None;
     if row.ambiguous {
         ui.label(appearance::display(row.label, 16.0));
         ui.label(RichText::new(locale.text(Message::UnverifiedData)).color(p.muted));
     } else {
-        let response = ui.add(
-            egui::Button::new(appearance::display(row.label, 16.0).color(p.primary))
+        ui.horizontal_wrapped(|ui| {
+            let response = ui.add(
+                egui::Button::new(
+                    appearance::display(row.label, if compact { 20.0 } else { 16.0 })
+                        .color(p.primary),
+                )
                 .frame(false)
                 .wrap()
                 .min_size(egui::vec2(0.0, 48.0)),
-        );
-        if response.clicked() {
-            opened = Some(response.id);
-        }
+            );
+            if response.clicked() {
+                opened = Some(response.id);
+            }
+            if row.uses_qualifiers() {
+                let text = ui.painter().layout_no_wrap(
+                    locale.text(Message::ScaleQualifiers).to_owned(),
+                    egui::FontId::new(11.0, egui::FontFamily::Name("display".into())),
+                    p.muted,
+                );
+                let (rect, chip) = ui
+                    .allocate_exact_size(text.size() + egui::vec2(16.0, 4.0), egui::Sense::hover());
+                ui.painter().rect(
+                    rect,
+                    12,
+                    p.high,
+                    Stroke::new(1.0_f32, p.divider),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter()
+                    .galley(rect.center() - text.size() * 0.5, text, p.muted);
+                let hint = locale.text(Message::ScaleQualifiersAria);
+                chip.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, hint));
+                chip.on_hover_text(hint);
+            }
+        });
     }
     if !row.ambiguous
         && let Some(teacher) = row.teacher()
@@ -241,32 +319,84 @@ fn subject_link(ui: &mut egui::Ui, row: &SubjectRow<'_>, p: Palette) -> Option<e
     opened
 }
 
-fn grade_pills(ui: &mut egui::Ui, row: &SubjectRow<'_>, period: Period, p: Palette) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-        let mut marks = row.marks(period).peekable();
-        if marks.peek().is_none() {
-            ui.label(RichText::new("—").color(p.muted));
-        }
-        for mark in marks {
-            badge(ui, mark, p);
-        }
-    });
-}
-
-pub fn badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
-    if appearance::options(ui.ctx()).simple {
-        grade_badge(ui, mark, p, [32.0, 40.0], 20.0);
+fn empty_mark_text(row: &SubjectRow<'_>) -> Message {
+    if row.uses_qualifiers() {
+        Message::NoQualifiersYet
     } else {
-        grade_badge(ui, mark, p, [24.0, 32.0], 15.0);
+        Message::NoMarksYet
     }
 }
 
-pub fn large_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
-    grade_badge(ui, mark, p, [40.0, 42.0], 25.0);
+fn missing_marks(book: &Gradebook, period: Period, row: &SubjectRow<'_>) -> Message {
+    match period {
+        _ if row.ambiguous => Message::UnverifiedData,
+        Period::First if book.first.is_err() => Message::ReportFirstUnavailable,
+        Period::Second if book.second.is_err() => Message::ReportSecondUnavailable,
+        Period::Unknown if book.first.is_err() || book.second.is_err() => Message::DataUnavailable,
+        _ => empty_mark_text(row),
+    }
 }
 
-fn grade_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, size: [f32; 2], font_size: f32) {
+fn grade_pills(
+    ui: &mut egui::Ui,
+    row: &SubjectRow<'_>,
+    period: Period,
+    missing: Message,
+    dates: bool,
+    p: Palette,
+) {
+    let locale = Locale::current(ui.ctx());
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 0.0),
+        egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+        |ui| {
+            ui.spacing_mut().item_spacing = if dates {
+                egui::Vec2::splat(10.0)
+            } else {
+                egui::Vec2::splat(6.0)
+            };
+            let mut marks = row.marks(period).peekable();
+            if marks.peek().is_none() {
+                let message = locale.text(missing);
+                let dash = ui
+                    .label(RichText::new("—").color(p.muted))
+                    .on_hover_text(message);
+                dash.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Label, true, message)
+                });
+            }
+            for mark in marks {
+                regular_badge(ui, mark, p, dates);
+            }
+        },
+    );
+}
+
+pub fn badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
+    regular_badge(ui, mark, p, false);
+}
+
+fn regular_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, with_date: bool) {
+    let (side, font) = if appearance::options(ui.ctx()).simple {
+        (48.0, 20.0)
+    } else {
+        (40.0, 18.0)
+    };
+    grade_badge(ui, mark, p, egui::Vec2::splat(side), font, with_date);
+}
+
+pub fn large_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
+    grade_badge(ui, mark, p, egui::vec2(56.0, 48.0), 24.0, false);
+}
+
+fn grade_badge(
+    ui: &mut egui::Ui,
+    mark: &RecordedMark,
+    p: Palette,
+    min_size: egui::Vec2,
+    font_size: f32,
+    with_date: bool,
+) {
     let locale = Locale::current(ui.ctx());
     let dark = ui.ctx().theme() == egui::Theme::Dark;
     let color = |light: u32, night: u32| {
@@ -300,21 +430,49 @@ fn grade_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, size: [f32; 2
     } else {
         mark.label.clone()
     };
-    let response = egui::Frame::new()
-        .fill(background)
-        .corner_radius(radius)
-        .stroke(outline)
-        .inner_margin(egui::Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.add_sized(
-                size,
-                egui::Label::new(appearance::display(rendered, font_size).color(foreground))
-                    .extend(),
-            );
-        })
-        .response;
-    if let Some(date) = mark.date {
-        response.on_hover_text(locale.long_date(date));
+    let text = ui.painter().layout(
+        rendered.clone(),
+        egui::FontId::new(font_size, egui::FontFamily::Name("display".into())),
+        foreground,
+        (ui.available_width() - 16.0).max(1.0),
+    );
+    let badge_size = (text.size() + egui::vec2(16.0, 8.0)).max(min_size);
+    let date = mark.date.filter(|_| with_date).map(|day| {
+        ui.painter().layout_no_wrap(
+            locale.short_date(day),
+            egui::FontId::proportional(11.0),
+            p.muted,
+        )
+    });
+    let item_size = date.as_ref().map_or(badge_size, |date| {
+        egui::vec2(
+            badge_size.x.max(date.size().x),
+            badge_size.y + 3.0 + date.size().y,
+        )
+    });
+    let (rect, response) = ui.allocate_exact_size(item_size, egui::Sense::hover());
+    let badge = egui::Rect::from_center_size(
+        rect.center_top() + egui::vec2(0.0, badge_size.y * 0.5),
+        badge_size,
+    );
+    let painter = ui.painter();
+    painter.rect(badge, radius, background, outline, egui::StrokeKind::Inside);
+    painter.galley(badge.center() - text.size() * 0.5, text, foreground);
+    if let Some(date) = date {
+        let pos = badge.center_bottom() + egui::vec2(-date.size().x * 0.5, 3.0);
+        painter.galley(pos, date, p.muted);
+    }
+    response.widget_info(|| {
+        let spoken = mark.date.map_or_else(
+            || rendered.clone(),
+            |day| format!("{rendered}, {}", locale.long_date(day)),
+        );
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, spoken)
+    });
+    if let Some(day) = mark.date {
+        response.on_hover_ui(|ui| {
+            ui.label(locale.long_date(day));
+        });
     }
 }
 
@@ -547,6 +705,127 @@ mod tests {
                 assessment: None,
             }],
         }
+    }
+
+    fn grade_text(book: &Gradebook, width: f32) -> Vec<String> {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 720.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| grades(ui, book));
+            },
+        )
+        .shapes
+        .into_iter()
+        .filter_map(|item| match item.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect()
+    }
+
+    #[test]
+    fn compact_grades_show_verified_qualifier_scale_and_dates() {
+        let day = "2026-10-12".parse().unwrap();
+        let mut music = subject("Muzică", "Profesor de test", Period::First);
+        music.scale = Scale::Qualitative;
+        music.marks[0].label = "FB".into();
+        music.marks[0].value = Grade::Qualitative(Qualifier::VeryGood);
+        music.marks[0].date = Some(day);
+        let mut music_second = subject("Muzică", "Profesor de test", Period::Second);
+        music_second.marks.clear();
+        let book = Gradebook {
+            first: Ok(vec![music]),
+            second: Ok(vec![music_second]),
+        };
+        let date = Locale::Ro.short_date(day);
+        for width in [400.0, 1000.0] {
+            let text = grade_text(&book, width);
+            assert!(text.iter().any(|label| label == "Calificative"));
+            assert_eq!(text.contains(&date), width < 840.0);
+        }
+    }
+
+    #[test]
+    fn failed_report_does_not_confirm_an_empty_gradebook() {
+        use open_sime_native::portal::SessionError;
+        let partial = Gradebook {
+            first: Ok(Vec::new()),
+            second: Err(SessionError::Unavailable),
+        };
+        let complete = Gradebook {
+            first: Ok(Vec::new()),
+            second: Ok(Vec::new()),
+        };
+        let title = Locale::Ro.text(Message::NoDisciplinesTitle);
+        assert!(
+            !grade_text(&partial, 400.0)
+                .iter()
+                .any(|label| label == title)
+        );
+        assert!(
+            grade_text(&complete, 400.0)
+                .iter()
+                .any(|label| label == title)
+        );
+    }
+
+    #[test]
+    fn long_grade_rows_wrap_inside_their_semester_column() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let mut first = subject("Matematică", "Profesor de test", Period::First);
+        first.marks = vec![first.marks[0].clone(); 12];
+        let mut second = subject("Matematică", "Profesor de test", Period::Second);
+        second.marks[0].label = "7".into();
+        second.marks[0].value = Grade::Numeric(700);
+        let book = Gradebook {
+            first: Ok(vec![first]),
+            second: Ok(vec![second]),
+        };
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(640.0, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(640.0);
+                        grades(ui, &book)
+                    },
+                );
+            });
+        });
+        let positions = |label| {
+            output
+                .shapes
+                .iter()
+                .filter_map(move |item| match &item.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == label => {
+                        Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                    }
+                    _ => None,
+                })
+        };
+        let second_column = positions("7").next().unwrap();
+        let first_column = positions("9").collect::<Vec<_>>();
+        assert_eq!(first_column.len(), 12);
+        assert!(
+            first_column
+                .iter()
+                .any(|mark| mark.top() > first_column[0].top())
+        );
+        assert!(
+            first_column
+                .iter()
+                .all(|mark| mark.right() < second_column.left())
+        );
     }
 
     #[test]
