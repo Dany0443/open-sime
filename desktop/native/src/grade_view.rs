@@ -429,18 +429,38 @@ fn grade_badge(
     } else {
         Stroke::NONE
     };
-    let rendered = if mark.thesis {
-        locale.format(Message::ThesisBadge, &[("mark", mark.label.clone())])
-    } else {
-        mark.label.clone()
+    let qualifier = match mark.value {
+        Grade::Qualitative(qualifier) => Some(locale.text(match qualifier {
+            Qualifier::VeryGood => Message::QualifierVeryGood,
+            Qualifier::Good => Message::QualifierGood,
+            Qualifier::Sufficient => Message::QualifierSufficient,
+            Qualifier::Insufficient => Message::QualifierInsufficient,
+        })),
+        _ => None,
     };
+    let label = qualifier.unwrap_or(&mark.label);
+    let (padding, font_size) = match (qualifier.is_some(), font_size) {
+        (true, 24.0) => (16.0, 18.0),
+        (true, size) => (12.0, size - 4.0),
+        (false, size) => (8.0, size),
+    };
+    let font = |size| egui::FontId::new(size, egui::FontFamily::Name("display".into()));
+    let tag = mark.thesis.then(|| {
+        ui.painter().layout_no_wrap(
+            locale.text(Message::ThesisBadge).to_uppercase(),
+            font(10.4),
+            foreground,
+        )
+    });
+    let tag_width = tag.as_ref().map_or(0.0, |tag| tag.size().x + 5.0);
     let text = ui.painter().layout(
-        rendered.clone(),
-        egui::FontId::new(font_size, egui::FontFamily::Name("display".into())),
+        label.to_owned(),
+        font(font_size),
         foreground,
-        (ui.available_width() - 16.0).max(1.0),
+        (ui.max_rect().width() - 2.0 * padding - tag_width).max(1.0),
     );
-    let badge_size = (text.size() + egui::vec2(16.0, 8.0)).max(min_size);
+    let content_width = text.size().x + tag_width;
+    let badge_size = egui::vec2(content_width + 2.0 * padding, text.size().y + 8.0).max(min_size);
     let date = mark.date.filter(|_| with_date).map(|day| {
         ui.painter().layout_no_wrap(
             locale.short_date(day),
@@ -461,23 +481,39 @@ fn grade_badge(
     );
     let painter = ui.painter();
     painter.rect(badge, radius, background, outline, egui::StrokeKind::Inside);
-    painter.galley(badge.center() - text.size() * 0.5, text, foreground);
+    let text_left = badge.center() - egui::vec2(content_width * 0.5, 0.0);
+    if let Some(tag) = tag {
+        painter.galley(
+            text_left - egui::vec2(0.0, tag.size().y * 0.5),
+            tag,
+            foreground,
+        );
+    }
+    painter.galley(
+        text_left + egui::vec2(tag_width, -text.size().y * 0.5),
+        text,
+        foreground,
+    );
     if let Some(date) = date {
         let pos = badge.center_bottom() + egui::vec2(-date.size().x * 0.5, 3.0);
         painter.galley(pos, date, p.muted);
     }
-    response.widget_info(|| {
-        let spoken = mark.date.map_or_else(
-            || rendered.clone(),
-            |day| format!("{rendered}, {}", locale.long_date(day)),
-        );
-        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, spoken)
-    });
+    let mut spoken = if mark.thesis || matches!(mark.value, Grade::Numeric(_)) {
+        let message = if mark.thesis {
+            Message::ThesisMark
+        } else {
+            Message::NumericMark
+        };
+        locale.format(message, &[("mark", label.to_owned())])
+    } else {
+        label.to_owned()
+    };
     if let Some(day) = mark.date {
-        response.on_hover_ui(|ui| {
-            ui.label(locale.long_date(day));
-        });
+        spoken.push_str(", ");
+        spoken.push_str(&locale.long_date(day));
     }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &spoken));
+    response.on_hover_text(spoken);
 }
 
 /// Returns true when the sheet should close, including when its subject
@@ -930,8 +966,21 @@ mod tests {
         for width in [400.0, 1000.0] {
             let text = grade_text(&book, width);
             assert!(text.iter().any(|label| label == "Calificative"));
+            assert!(text.iter().any(|label| label == "Foarte bine"));
+            assert!(!text.iter().any(|label| label == "FB"));
             assert_eq!(text.contains(&date), width < 840.0);
         }
+    }
+
+    #[test]
+    fn thesis_badge_keeps_its_label_separate_from_the_grade() {
+        let mut physics = subject("Fizică", "Profesor de test", Period::First);
+        physics.marks[0].thesis = true;
+        let value = physics.marks[0].label.clone();
+        let book = Gradebook::new(Ok(vec![physics]), Ok(Vec::new()));
+        let text = grade_text(&book, 400.0);
+        assert!(text.contains(&value));
+        assert!(text.iter().any(|label| label == "TEZĂ"));
     }
 
     #[test]
