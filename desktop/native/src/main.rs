@@ -75,6 +75,7 @@ struct Desktop {
     subject_details: Option<(String, String, egui::Id)>,
     restore_subject_focus: Option<egui::Id>,
     section: Section,
+    section_entered: Option<(Section, f64)>,
     day: LocalDate,
     period: Option<Period>,
     error: Option<Message>,
@@ -93,6 +94,7 @@ impl Desktop {
             subject_details: None,
             restore_subject_focus: None,
             section: Section::Home,
+            section_entered: None,
             day: today(),
             period: None,
             error: None,
@@ -608,6 +610,7 @@ impl Desktop {
             }
         }
         ui.separator();
+        let entrance = view_entrance(ui.ctx(), self.section, &mut self.section_entered);
         let selected = egui::ScrollArea::vertical()
             .id_salt((
                 self.section,
@@ -616,6 +619,10 @@ impl Desktop {
                 (self.section == Section::Timetable).then_some(self.day),
             ))
             .show(ui, |ui| {
+                if entrance < 1.0 {
+                    ui.multiply_opacity(entrance);
+                    ui.add_space(6.0 * (1.0 - entrance));
+                }
                 if self.section == Section::Home {
                     let overview = self.agenda.data(&query);
                     match overview {
@@ -824,6 +831,47 @@ impl Desktop {
     }
 }
 
+fn view_entrance(
+    ctx: &egui::Context,
+    section: Section,
+    entered: &mut Option<(Section, f64)>,
+) -> f32 {
+    let now = ctx.input(|input| input.time);
+    if !entered.is_some_and(|(previous, _)| previous == section) {
+        *entered = Some((section, now));
+    }
+    if appearance::options(ctx).reduce_motion {
+        return 1.0;
+    }
+    let elapsed = now - entered.expect("active section").1;
+    let progress = (elapsed / 0.22).clamp(0.0, 1.0) as f32;
+    if progress < 1.0 {
+        ctx.request_repaint();
+    }
+    web_view_ease(progress)
+}
+
+fn web_view_ease(progress: f32) -> f32 {
+    if progress == 0.0 || progress == 1.0 {
+        return progress;
+    }
+    // CSS cubic-bezier(0.22, 1, 0.36, 1): solve x(t), then evaluate y(t).
+    let mut lower = 0.0;
+    let mut upper = 1.0;
+    for _ in 0..12 {
+        let t = (lower + upper) * 0.5;
+        let s = 1.0 - t;
+        let x = 3.0 * (0.22 * s * s * t + 0.36 * s * t * t) + t * t * t;
+        if x < progress {
+            lower = t;
+        } else {
+            upper = t;
+        }
+    }
+    let s = 1.0 - (lower + upper) * 0.5;
+    1.0 - s * s * s
+}
+
 fn login_field(
     ui: &mut egui::Ui,
     label: &str,
@@ -973,6 +1021,7 @@ impl eframe::App for Desktop {
         if !signed_in {
             self.student_labels.clear();
             self.period = None;
+            self.section_entered = None;
         }
         if signed_in {
             self.navigation(ctx);
@@ -1070,6 +1119,39 @@ fn main() -> eframe::Result {
             Ok(Box::new(Desktop::new(&cc.egui_ctx)))
         }),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn view_entrance_runs_once_per_section_and_respects_reduced_motion() {
+    let ctx = egui::Context::default();
+    let mut entered = None;
+    let mut frame = |time, section| {
+        let mut opacity = -1.0;
+        let _ = ctx.run(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| opacity = view_entrance(ctx, section, &mut entered),
+        );
+        opacity
+    };
+    assert_eq!(frame(1.0, Section::Home), 0.0);
+    let halfway = frame(1.11, Section::Home);
+    assert!((0.95..0.98).contains(&halfway));
+    assert_eq!(frame(1.22, Section::Home), 1.0);
+    assert_eq!(frame(1.35, Section::Home), 1.0);
+    assert_eq!(frame(1.36, Section::Grades), 0.0);
+
+    appearance::configure(
+        &ctx,
+        appearance::AppearanceOptions {
+            reduce_motion: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(frame(1.37, Section::Timetable), 1.0);
 }
 
 #[cfg(test)]
