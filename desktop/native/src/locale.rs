@@ -76,6 +76,28 @@ impl Locale {
         )
     }
 
+    pub fn sync_age(self, seconds: u64) -> String {
+        if seconds < 45 {
+            return self.text(Message::SyncJustNow).to_owned();
+        }
+        let minutes = seconds / 60 + u64::from(seconds % 60 >= 30);
+        match minutes {
+            0..=59 => self.format(Message::SyncAgoMinutes, &[("count", minutes.to_string())]),
+            60..=1439 => self.format(
+                Message::SyncAgoHours,
+                &[("count", (minutes / 60).to_string())],
+            ),
+            _ => self.plural(
+                (minutes / 1440) as usize,
+                [
+                    Message::SyncAgoDaysOne,
+                    Message::SyncAgoDaysFew,
+                    Message::SyncAgoDaysMany,
+                ],
+            ),
+        }
+    }
+
     pub fn weekdays_short(self) -> [&'static str; 5] {
         SHORT_DAYS[self.index()]
     }
@@ -368,6 +390,14 @@ strings! {
     SyncNow => ["Sincronizează acum", "Синхронизировать сейчас", "Sync now"],
     SyncSyncing => ["Se sincronizează", "Синхронизация...", "Syncing..."],
     SyncIncomplete => ["Nu toate datele au putut fi actualizate.", "Не все данные удалось обновить.", "Some data could not be refreshed."],
+    SyncLastSynced => ["Ultima sincronizare: {time}", "Последняя синхронизация: {time}", "Last synced: {time}"],
+    SyncUnsynced => ["Nesincronizat", "Не синхронизировано", "Not synced"],
+    SyncJustNow => ["chiar acum", "только что", "just now"],
+    SyncAgoMinutes => ["acum {count} min", "{count} мин назад", "{count} min ago"],
+    SyncAgoHours => ["acum {count} h", "{count} ч назад", "{count} h ago"],
+    SyncAgoDaysOne => ["acum {count} zi", "{count} день назад", "{count} day ago"],
+    SyncAgoDaysFew => ["acum {count} zile", "{count} дня назад", "{count} days ago"],
+    SyncAgoDaysMany => ["acum {count} zile", "{count} дней назад", "{count} days ago"],
     SimpleTabTimetable => ["Orarul meu", "Моё расписание", "My Schedule"],
     SimpleTabGrades => ["Notele mele", "Мои оценки", "My Grades"],
     SimpleTabAttendance => ["Cât am lipsit", "Мои пропуски", "My Attendance"],

@@ -24,6 +24,7 @@ fn a_mismatched_response_cannot_replace_verified_data() {
     state.select("student-a");
     let request = state.begin().unwrap();
     assert!(state.finish(request, "student-a", Ok(vec![9])));
+    let verified_at = state.verified_at().expect("successful read has a time");
 
     let refresh = state.begin().unwrap();
     assert!(matches!(state.view(), View::Loading { previous: Some(grades) } if grades == &[9]));
@@ -31,6 +32,14 @@ fn a_mismatched_response_cannot_replace_verified_data() {
     assert!(matches!(state.view(), View::Unavailable {
         error: LoadError::StudentMismatch, previous: Some(grades)
     } if grades == &[9]));
+    assert_eq!(state.verified_at(), Some(verified_at));
+    let failed = state.begin().unwrap();
+    assert!(state.finish(failed, "student-a", Err(LoadError::Network)));
+    assert_eq!(state.verified_at(), Some(verified_at));
+    let late = state.begin().unwrap();
+    state.select("student-b");
+    assert!(!state.finish(late, "student-a", Ok(vec![10])));
+    assert_eq!(state.verified_at(), None);
 }
 
 #[test]

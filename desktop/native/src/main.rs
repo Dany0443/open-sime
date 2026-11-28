@@ -915,7 +915,8 @@ impl eframe::App for Desktop {
                 }
             });
         self.subject_sheet(ctx);
-        self.settings.show(ctx);
+        self.settings
+            .show(ctx, self.agenda.verified_at(&PortalQuery::Overview));
     }
 }
 

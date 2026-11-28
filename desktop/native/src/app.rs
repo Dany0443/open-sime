@@ -5,7 +5,7 @@ use std::{
     hash::Hash,
     io,
     sync::mpsc::TryRecvError,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -274,5 +274,9 @@ where
 
     pub fn data(&self, query: &T::Query) -> View<'_, T::Data> {
         self.data.get(query).map_or(View::Idle, StudentData::view)
+    }
+
+    pub fn verified_at(&self, query: &T::Query) -> Option<Instant> {
+        self.data.get(query).and_then(StudentData::verified_at)
     }
 }

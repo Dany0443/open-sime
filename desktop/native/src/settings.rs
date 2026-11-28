@@ -4,6 +4,7 @@ use std::{
     env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use crate::locale::{Locale, Message};
@@ -110,7 +111,7 @@ impl Settings {
             .is_none_or(|file| write_preferences(file, &self.preferences).is_err());
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) {
+    pub fn show(&mut self, ctx: &egui::Context, verified_at: Option<Instant>) {
         let locale = Locale::current(ctx);
         if let Some(trigger) = self.restore_focus {
             // The underlying widgets remain blocked until the dialog layer is gone.
@@ -264,6 +265,26 @@ impl Settings {
                     ui.add_space(12.0);
                     heading(ui, locale.text(Message::SettingsDeviceTitle), p);
                     ui.label(RichText::new(locale.text(Message::DeviceSession)).color(p.muted));
+                    ui.add_space(8.0);
+                    let age = verified_at.map(|timestamp| timestamp.elapsed());
+                    ui.label(
+                        RichText::new(sync_caption(locale, age))
+                            .size(13.0)
+                            .color(p.muted),
+                    );
+                    if let Some(age) = age {
+                        let seconds = age.as_secs();
+                        let next = if seconds < 45 {
+                            45 - seconds
+                        } else {
+                            60 - (seconds % 60 + 30) % 60
+                        };
+                        ctx.request_repaint_after(
+                            Duration::from_secs(next).saturating_sub(Duration::from_nanos(
+                                u64::from(age.subsec_nanos()),
+                            )),
+                        );
+                    }
                     if self.save_failed {
                         ui.label(
                             RichText::new(locale.text(Message::PreferencesSaveFailed))
@@ -283,6 +304,14 @@ impl Settings {
             self.update(ctx);
         }
     }
+}
+
+fn sync_caption(locale: Locale, age: Option<Duration>) -> String {
+    let Some(age) = age else {
+        return locale.text(Message::SyncUnsynced).to_owned();
+    };
+    let elapsed = locale.sync_age(age.as_secs());
+    locale.format(Message::SyncLastSynced, &[("time", elapsed)])
 }
 
 fn heading(ui: &mut egui::Ui, title: &str, p: Palette) {
@@ -406,6 +435,19 @@ fn write_preferences(path: &Path, preferences: &Preferences) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_sync_caption_uses_web_time_thresholds_and_locale() {
+        let caption = |locale, seconds| sync_caption(locale, Some(Duration::from_secs(seconds)));
+        assert_eq!(sync_caption(Locale::Ro, None), "Nesincronizat");
+        assert_eq!(caption(Locale::Ro, 44), "Ultima sincronizare: chiar acum");
+        assert_eq!(caption(Locale::Ro, 45), "Ultima sincronizare: acum 1 min");
+        assert_eq!(caption(Locale::En, 3570), "Last synced: 1 h ago");
+        assert_eq!(
+            caption(Locale::Ru, 22 * 86400),
+            "Последняя синхронизация: 22 дня назад"
+        );
+    }
 
     #[test]
     fn preferences_round_trip_and_recover_from_corrupt_data() {

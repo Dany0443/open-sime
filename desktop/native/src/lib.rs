@@ -1,6 +1,6 @@
 //! State for verified, student-scoped data in the native desktop client.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 pub mod app;
 pub mod attendance;
@@ -40,7 +40,7 @@ pub struct Request(Arc<()>);
 /// verify the owner and completeness before returning a successful payload.
 pub struct StudentData<T> {
     student: Option<String>,
-    verified: Option<T>,
+    verified: Option<(T, Instant)>,
     error: Option<LoadError>,
     pending: Option<Arc<()>>,
 }
@@ -100,7 +100,7 @@ impl<T> StudentData<T> {
             self.error = Some(LoadError::StudentMismatch);
         } else {
             match result {
-                Ok(data) => self.verified = Some(data),
+                Ok(data) => self.verified = Some((data, Instant::now())),
                 Err(error) => self.error = Some(error),
             }
         }
@@ -108,7 +108,7 @@ impl<T> StudentData<T> {
     }
 
     pub fn view(&self) -> View<'_, T> {
-        let previous = self.verified.as_ref();
+        let previous = self.verified.as_ref().map(|(data, _)| data);
         if self.pending.is_some() {
             View::Loading { previous }
         } else if let Some(error) = self.error {
@@ -116,5 +116,9 @@ impl<T> StudentData<T> {
         } else {
             previous.map_or(View::Idle, View::Ready)
         }
+    }
+
+    pub fn verified_at(&self) -> Option<Instant> {
+        self.verified.as_ref().map(|(_, timestamp)| *timestamp)
     }
 }
