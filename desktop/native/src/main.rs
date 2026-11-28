@@ -222,6 +222,7 @@ impl Desktop {
         }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
+            .animated(!appearance::options(ui.ctx()).reduce_motion)
             .show(ui, |ui| {
                 ui.add_space(((bounds.height() - 514.0) * 0.5).max(20.0));
                 ui.vertical_centered(|ui| {
@@ -294,14 +295,36 @@ impl Desktop {
         let simple = appearance::options(ui.ctx()).simple;
         ui.add_enabled_ui(!busy, |ui| {
             let width = ui.available_width();
-            login_field(ui, locale.text(Message::Username), &mut self.username, None);
+            let missing = self.error == Some(Message::AuthMissing);
+            let username = login_field(
+                ui,
+                locale.text(Message::Username),
+                missing && self.username.trim().is_empty(),
+                &mut self.username,
+                None,
+            );
             ui.add_space(8.0);
             let password = login_field(
                 ui,
                 locale.text(Message::Password),
+                missing && self.password.is_empty(),
                 &mut self.password,
                 Some(&mut self.password_visible),
             );
+            if missing && (username.changed() || password.changed()) {
+                self.error = None;
+                ui.ctx().request_repaint();
+            }
+            if self.error == Some(Message::AuthMissing) {
+                let text = locale.text(Message::AuthMissing);
+                let notice = ui.label(RichText::new(text).color(p.error));
+                ui.ctx().accesskit_node_builder(notice.id, |node| {
+                    node.set_role(egui::accesskit::Role::Alert);
+                    node.clear_value();
+                    node.set_label(text);
+                    node.set_live(egui::accesskit::Live::Assertive);
+                });
+            }
             ui.add_space(8.0);
             if self.session_file.is_some() {
                 ui.scope(|ui| {
@@ -336,12 +359,25 @@ impl Desktop {
                     )
                 })
                 .inner;
-            if wait.is_zero()
-                && (submit.clicked()
-                    || (password.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
-            {
+            if submit.gained_focus() && !ui.clip_rect().contains_rect(submit.rect) {
+                submit.scroll_to_me(None);
+            }
+            if busy || !ui.memory(|memory| memory.allows_interaction(ui.layer_id())) {
+                return;
+            }
+            let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if enter && username.lost_focus() {
+                focus_login_field(&password);
+                return;
+            }
+            if wait.is_zero() && (submit.clicked() || (enter && password.lost_focus())) {
                 if self.username.trim().is_empty() || self.password.is_empty() {
                     self.error = Some(Message::AuthMissing);
+                    focus_login_field(if self.username.trim().is_empty() {
+                        &username
+                    } else {
+                        &password
+                    });
                     return;
                 }
                 if !self.forget_session() {
@@ -411,7 +447,9 @@ impl Desktop {
             AccountState::SessionExpired => Some(Message::ErrSessionExpired),
             _ => None,
         };
-        if let Some(error) = self.error.or(state_message) {
+        if let Some(error) = self.error.or(state_message)
+            && error != Message::AuthMissing
+        {
             ui.label(locale.text(error));
         }
     }
@@ -935,9 +973,16 @@ fn cubic_bezier(progress: f32, [x1, y1]: [f32; 2], [x2, y2]: [f32; 2]) -> f32 {
     3.0 * (y1 * s * s * t + y2 * s * t * t) + t * t * t
 }
 
+fn focus_login_field(field: &egui::Response) {
+    field.request_focus();
+    field.scroll_to_me(None);
+    field.ctx.request_repaint();
+}
+
 fn login_field(
     ui: &mut egui::Ui,
     label: &str,
+    invalid: bool,
     value: &mut String,
     visible: Option<&mut bool>,
 ) -> egui::Response {
@@ -963,8 +1008,13 @@ fn login_field(
                     bottom: 6,
                 }),
         );
-        ui.ctx()
-            .accesskit_node_builder(input.id, |node| node.set_label(label));
+        ui.ctx().accesskit_node_builder(input.id, |node| {
+            node.set_label(label);
+            node.set_required();
+            if invalid {
+                node.set_invalid(egui::accesskit::Invalid::True);
+            }
+        });
         let toggle_focused = visible.is_some_and(|visible| password_toggle(ui, locale, p, visible));
         if has_toggle {
             ui.add_space(6.0);
@@ -975,13 +1025,15 @@ fn login_field(
     let focused = input.has_focus() || toggle_focused;
     let border = if focused {
         egui::Stroke::new(2.0_f32, p.primary)
+    } else if invalid {
+        egui::Stroke::new(2.0_f32, p.error)
     } else {
         let color = if row.response.contains_pointer() {
             p.text
         } else {
             p.outline
         };
-        egui::Stroke::new(1.0_f32, color)
+        egui::Stroke::new(p.control_border().width.max(1.0), color)
     };
     ui.painter().set(
         background,
@@ -993,21 +1045,29 @@ fn login_field(
             egui::StrokeKind::Inside,
         ),
     );
-    let floating = input.has_focus() || !value.is_empty();
-    let duration = if appearance::options(ui.ctx()).reduce_motion {
-        0.0
+    // Move the label clear of entered text even if typing starts mid-animation.
+    let filled = !value.is_empty();
+    let lift = motion::selection(
+        ui.ctx(),
+        input.id.with("label"),
+        input.has_focus() || filled,
+        motion::FAST_SPATIAL,
+        filled || appearance::options(ui.ctx()).reduce_motion,
+    )
+    .clamp(0.0, 1.0);
+    let label_color = if invalid {
+        p.error
+    } else if focused {
+        p.primary
     } else {
-        0.15
+        p.muted
     };
-    let lift = ui
-        .ctx()
-        .animate_bool_with_time(input.id.with("label"), floating, duration);
     ui.painter().text(
         input.rect.min + egui::vec2(16.0, egui::lerp(17.0..=6.0, lift)),
         egui::Align2::LEFT_TOP,
         label,
         egui::FontId::proportional(egui::lerp(16.0..=12.0, lift)),
-        if focused { p.primary } else { p.muted },
+        label_color,
     );
     input
 }
@@ -1269,6 +1329,149 @@ const VERSION_LABEL: &str = concat!("Open SIME Native ", env!("CARGO_PKG_VERSION
 
 #[cfg(test)]
 #[test]
+fn sign_in_keyboard_and_missing_fields_keep_focus_in_the_form() {
+    use egui::accesskit::{Action, ActionRequest, Invalid, Role};
+
+    let ctx = egui::Context::default();
+    appearance::apply(&ctx);
+    ctx.enable_accesskit();
+    let mut desktop = Desktop::new(settings::Settings::in_memory(&ctx), None);
+    let mut frame = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(420.0, 620.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| desktop.login(ui));
+            },
+        )
+        .platform_output
+        .accesskit_update
+        .unwrap()
+    };
+    let initial = frame(vec![]);
+    let node_id = |message| {
+        initial
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(Locale::Ro.text(message)))
+            .unwrap()
+            .0
+    };
+    let username = node_id(Message::Username);
+    let password = node_id(Message::Password);
+    let enter = || egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let blank = frame(vec![egui::Event::AccessKitActionRequest(ActionRequest {
+        action: Action::Click,
+        target: node_id(Message::LoginSubmit),
+        data: None,
+    })]);
+    assert_eq!(blank.focus, username);
+    let shows_error = |update: &egui::accesskit::TreeUpdate| {
+        update.nodes.iter().any(|(_, node)| {
+            node.role() == Role::Alert
+                && node.label() == Some(Locale::Ro.text(Message::AuthMissing))
+        })
+    };
+    let invalid = |update: &egui::accesskit::TreeUpdate, id| {
+        update
+            .nodes
+            .iter()
+            .find(|(node_id, _)| *node_id == id)
+            .unwrap()
+            .1
+            .invalid()
+    };
+    let marked = frame(vec![]);
+    assert!(shows_error(&marked));
+    assert_eq!(invalid(&marked, username), Some(Invalid::True));
+    assert_eq!(invalid(&marked, password), Some(Invalid::True));
+
+    let entry = frame(vec![egui::Event::Text("synthetic-user".into())]);
+    assert!(!shows_error(&entry));
+    let next = frame(vec![enter()]);
+    assert_eq!(next.focus, password);
+    assert!(!shows_error(&next));
+
+    let missing_password = frame(vec![enter()]);
+    assert_eq!(missing_password.focus, password);
+    let marked = frame(vec![]);
+    assert!(shows_error(&marked));
+    assert_eq!(invalid(&marked, username), None);
+    assert_eq!(invalid(&marked, password), Some(Invalid::True));
+}
+
+#[cfg(test)]
+#[test]
+fn compact_sign_in_scrolls_a_focused_submit_button_into_view() {
+    use egui::accesskit::{Action, ActionRequest, Node, TreeUpdate};
+
+    let ctx = egui::Context::default();
+    appearance::apply(&ctx);
+    let mut desktop = Desktop::new(
+        settings::Settings::in_memory(&ctx),
+        Some(PathBuf::from("synthetic-session.enc")),
+    );
+    appearance::configure(
+        &ctx,
+        appearance::AppearanceOptions {
+            reduce_motion: true,
+            ..Default::default()
+        },
+    );
+    ctx.enable_accesskit();
+    let mut frame = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(380.0, 540.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| desktop.login(ui));
+            },
+        )
+        .platform_output
+        .accesskit_update
+        .unwrap()
+    };
+    let is_submit = |node: &Node| node.label() == Some(Locale::Ro.text(Message::LoginSubmit));
+    let submit = |tree: &TreeUpdate| {
+        let (id, node) = tree.nodes.iter().find(|(_, node)| is_submit(node)).unwrap();
+        (*id, node.bounds().unwrap())
+    };
+    let (id, initial) = submit(&frame(vec![]));
+    assert!(initial.y1 > 540.0);
+    frame(vec![egui::Event::AccessKitActionRequest(ActionRequest {
+        action: Action::Focus,
+        target: id,
+        data: None,
+    })]);
+    let scrolled = frame(vec![]);
+    assert_eq!(scrolled.focus, id);
+    let bounds = submit(&scrolled).1;
+    assert!(
+        bounds.y0 >= 0.0 && bounds.y1 <= 540.0,
+        "{initial:?} -> {bounds:?}"
+    );
+}
+
+#[cfg(test)]
+#[test]
 fn login_account_roles_expose_and_change_the_radio_selection() {
     use egui::accesskit::{Action, ActionRequest, Role, Toggled};
 
@@ -1490,7 +1693,7 @@ fn sign_in_labels_remain_visible_above_entered_text() {
         let mut top = 0.0;
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let response = login_field(ui, label, value, None);
+                let response = login_field(ui, label, false, value, None);
                 field = response.id;
                 top = response.rect.top();
                 if request_focus {
