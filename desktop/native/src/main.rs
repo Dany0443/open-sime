@@ -430,7 +430,12 @@ impl Desktop {
                 .request_repaint_after(Duration::from_secs(60 - seconds % 60));
         }
         let query = self.query();
-        if self.startup_refresh_pending && self.agenda.sync(startup_queries(query, now.day)) {
+        let viewed_day = (self.section == Section::Timetable).then_some(self.day);
+        if self.startup_refresh_pending
+            && self
+                .agenda
+                .sync(refresh_queries(query, now.day, viewed_day))
+        {
             self.startup_refresh_pending = false;
             ui.ctx().request_repaint();
         }
@@ -456,10 +461,8 @@ impl Desktop {
                 )
                 .clicked()
             {
-                self.agenda.sync(PortalQuery::for_sync(
-                    now.day,
-                    (self.section == Section::Timetable).then_some(self.day),
-                ));
+                self.agenda
+                    .sync(refresh_queries(query, now.day, viewed_day));
                 ui.ctx().request_repaint();
             }
             if sync == SyncState::Incomplete {
@@ -815,9 +818,13 @@ fn visible_queries(
     [Some(page), follow_up].into_iter().flatten()
 }
 
-fn startup_queries(page: PortalQuery, today: LocalDate) -> impl Iterator<Item = PortalQuery> {
-    // App::sync deduplicates the current page and the standard refresh list.
-    std::iter::once(page).chain(PortalQuery::for_sync(today, None))
+fn refresh_queries(
+    page: PortalQuery,
+    today: LocalDate,
+    viewed_day: Option<LocalDate>,
+) -> impl Iterator<Item = PortalQuery> {
+    std::iter::once(page)
+        .chain(PortalQuery::for_sync(today, viewed_day).filter(move |query| *query != page))
 }
 
 fn using_cached(view: &View<'_, PortalData>) -> bool {
@@ -1121,14 +1128,18 @@ fn startup_prioritizes_the_open_page_and_includes_both_grade_reports() {
     let day = "2026-11-24".parse().unwrap();
     let calendar = PortalQuery::Timetable(CalendarRange::school_week(day).unwrap());
     for page in [PortalQuery::Overview, PortalQuery::Grades, calendar] {
-        let mut queries = startup_queries(page, day);
+        let mut queries = refresh_queries(page, day, None);
         assert!(queries.next() == Some(page));
-        assert!(queries.eq([
-            PortalQuery::Overview,
-            PortalQuery::Grades,
-            calendar,
-            PortalQuery::teacher_calendar(day).unwrap(),
-        ]));
+        assert!(
+            queries.eq([
+                PortalQuery::Overview,
+                calendar,
+                PortalQuery::Grades,
+                PortalQuery::teacher_calendar(day).unwrap(),
+            ]
+            .into_iter()
+            .filter(|query| *query != page))
+        );
     }
 }
 

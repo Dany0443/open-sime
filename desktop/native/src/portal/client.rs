@@ -179,16 +179,16 @@ impl PortalQuery {
         Some(Self::TeacherCalendar(range))
     }
 
-    /// Refresh the student dashboard, both grade periods, the displayed weeks
-    /// and the bounded calendar window used in Profile.
+    /// Refresh the dashboard and timetable before the background grade and
+    /// teacher reports.
     pub fn for_sync(today: LocalDate, viewed_day: Option<LocalDate>) -> impl Iterator<Item = Self> {
         let current = CalendarRange::school_week(today).ok();
         let viewed = viewed_day
             .and_then(|day| CalendarRange::school_week(day).ok())
             .filter(|week| Some(*week) != current);
-        [Self::Overview, Self::Grades]
-            .into_iter()
+        std::iter::once(Self::Overview)
             .chain(current.into_iter().chain(viewed).map(Self::Timetable))
+            .chain(std::iter::once(Self::Grades))
             .chain(Self::teacher_calendar(today))
     }
 }
@@ -204,17 +204,17 @@ fn sync_queries_include_only_distinct_relevant_weeks() {
     let teachers = PortalQuery::teacher_calendar(today).unwrap();
     let base = [
         PortalQuery::Overview,
-        PortalQuery::Grades,
         current,
+        PortalQuery::Grades,
         teachers,
     ];
     assert!(PortalQuery::for_sync(today, None).eq(base));
     assert!(PortalQuery::for_sync(today, Some(date("2026-11-27"))).eq(base));
     assert!(PortalQuery::for_sync(today, Some(historical_day)).eq([
         PortalQuery::Overview,
-        PortalQuery::Grades,
         current,
         historical,
+        PortalQuery::Grades,
         teachers
     ]));
 }
