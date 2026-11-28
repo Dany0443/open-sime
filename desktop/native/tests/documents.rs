@@ -8,6 +8,7 @@ use open_sime_native::{
         documents::Documents,
         login::{LoginError, parse_redirect},
     },
+    timetable::CalendarRange,
 };
 
 macro_rules! fixture {
@@ -227,4 +228,85 @@ fn concrete_documents_drive_sign_in_and_timetable_through_a_scripted_http_sessio
         })
         .unwrap();
     assert_eq!(timetable.day(day).unwrap().len(), 3);
+}
+
+#[test]
+fn timetable_normalizes_offset_timestamps_before_checking_the_school_week() {
+    let body = serde_json::json!([{
+        "start": "2026-11-22T22:05:30.200Z",
+        "end": "2026-11-22T23:15:30+00:00",
+        "title": "<span class=\"lesson-text-wrap\">Synthetic lesson</span>"
+    }, {
+        "start": "2026-11-23 08:40",
+        "end": "2026-11-23T10:25+0300",
+        "title": "<span class=\"lesson-text-wrap\">Second synthetic lesson</span>"
+    }]);
+    let monday = "2026-11-23".parse().unwrap();
+    let rows = Documents.calendar_rows(&body.to_string()).unwrap();
+    let timetable = open_sime_native::timetable::Timetable::verify(
+        CalendarRange::school_week(monday).unwrap(),
+        rows,
+    )
+    .unwrap();
+    let lessons = timetable.day(monday).unwrap();
+    assert_eq!(lessons.len(), 2);
+    assert_eq!((lessons[0].start_minute, lessons[0].end_minute), (5, 75));
+    assert_eq!((lessons[1].start_minute, lessons[1].end_minute), (520, 565));
+}
+
+#[test]
+fn malformed_calendar_offsets_are_unavailable_instead_of_empty() {
+    let monday = "2026-11-23".parse().unwrap();
+    let range = CalendarRange::school_week(monday).unwrap();
+    for start in [
+        "2026-11-23T08:30:00+01:60",
+        "2026-11-23T08:30:00+24:00",
+        "2026-11-23T08:30:00.00unknown",
+        "2026-11-23",
+    ] {
+        let body = serde_json::json!([{
+            "start": start,
+            "end": "2026-11-23T09:15:00",
+            "title": "<span class=\"lesson-text-wrap\">Synthetic lesson</span>"
+        }]);
+        let rows = Documents.calendar_rows(&body.to_string()).unwrap();
+        assert!(open_sime_native::timetable::Timetable::verify(range, rows).is_err());
+    }
+}
+
+#[test]
+fn timetable_rejects_ambiguous_wall_times_and_reversed_instants() {
+    for (start, end) in [
+        // The local clock shows 03:15, then 03:40. In UTC the end still precedes the start.
+        ("2026-10-25T01:15:00Z", "2026-10-25T00:40:00Z"),
+        ("2026-10-25T03:15:00", "2026-10-25T04:00:00"),
+        ("2026-03-29T03:15:00", "2026-03-29T04:00:00"),
+    ] {
+        let body = serde_json::json!([{
+            "start": start,
+            "end": end,
+            "title": "<span class=\"lesson-text-wrap\">Synthetic lesson</span>"
+        }]);
+        let rows = Documents.calendar_rows(&body.to_string()).unwrap();
+        assert!(rows[0].is_none());
+    }
+}
+
+#[test]
+fn a_lesson_ending_at_midnight_keeps_its_start_day() {
+    let body = serde_json::json!([{
+        "start": "2026-11-22T21:20:00Z",
+        "end": "2026-11-22T22:00:00Z",
+        "title": "<span class=\"lesson-text-wrap\">Synthetic lesson</span>"
+    }]);
+    let sunday = "2026-11-22".parse().unwrap();
+    let rows = Documents.calendar_rows(&body.to_string()).unwrap();
+    let timetable = open_sime_native::timetable::Timetable::verify(
+        CalendarRange::school_week(sunday).unwrap(),
+        rows,
+    )
+    .unwrap();
+    let lesson = &timetable.day(sunday).unwrap()[0];
+    assert_eq!(lesson.start_minute, 23 * 60 + 20);
+    assert_eq!(lesson.end_minute, 24 * 60);
 }

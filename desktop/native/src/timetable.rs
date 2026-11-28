@@ -128,6 +128,37 @@ fn month_length(year: u16, month: u8) -> u8 {
     }
 }
 
+/// Returns the school date and minute for UTC instants under modern
+/// Europe/Chisinau rules. The clock changes at 01:00 UTC on the last Sundays
+/// of March and October.
+pub fn school_time_at_utc(day: LocalDate, minute: u16) -> Option<(LocalDate, u16)> {
+    if minute >= 24 * 60 {
+        return None;
+    }
+    let summer = match day.month {
+        4..=9 => true,
+        3 | 10 => {
+            let last = LocalDate { day: 31, ..day };
+            let last_sunday = 31 - (last.days_since_monday() as u8 + 1) % 7;
+            let after_switch = day.day > last_sunday || (day.day == last_sunday && minute >= 60);
+            if day.month == 3 {
+                after_switch
+            } else {
+                !after_switch
+            }
+        }
+        _ => false,
+    };
+    let offset = if summer { 180 } else { 120 };
+    shift_minutes(day, i32::from(minute) + offset)
+}
+
+pub(crate) fn shift_minutes(day: LocalDate, minute: i32) -> Option<(LocalDate, u16)> {
+    const DAY: i32 = 24 * 60;
+    let shifted = day.shift_days(i8::try_from(minute.div_euclid(DAY)).ok()?)?;
+    Some((shifted, minute.rem_euclid(DAY) as u16))
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct CalendarRange {
     first: LocalDate,

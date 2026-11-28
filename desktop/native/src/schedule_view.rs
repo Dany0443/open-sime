@@ -12,7 +12,7 @@ use open_sime_native::{
 use crate::appearance::{self, Palette};
 
 pub fn hour(minute: u16) -> String {
-    format!("{:02}:{:02}", minute / 60, minute % 60)
+    format!("{:02}:{:02}", (minute / 60) % 24, minute % 60)
 }
 
 #[derive(Clone, Copy)]

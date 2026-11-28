@@ -23,7 +23,7 @@ use open_sime_native::{
         documents::Documents,
         http::Https,
     },
-    timetable::{CalendarRange, LocalDate},
+    timetable::{CalendarRange, LocalDate, school_time_at_utc},
 };
 use std::{
     collections::HashMap,
@@ -958,33 +958,10 @@ fn unix_seconds() -> u64 {
 }
 
 fn school_clock(seconds: u64) -> schedule_view::SchoolClock {
-    let utc = unix_day(seconds / 86400);
-    let year = utc[..4].parse::<u64>().unwrap_or(1970);
-    let last_sunday = |month: u8| {
-        let end = format!("{year:04}-{month:02}-31")
-            .parse::<LocalDate>()
-            .expect("month with 31 days");
-        let week = CalendarRange::school_week(end).expect("supported year");
-        if end == week.bounds().1 {
-            end.to_string()
-        } else {
-            week.bounds()
-                .1
-                .shift_days(-7)
-                .expect("valid date")
-                .to_string()
-        }
-    };
-    let start = last_sunday(3);
-    let end = last_sunday(10);
-    let hour = (seconds % 86400) / 3600;
-    let summer =
-        (utc > start || (utc == start && hour >= 1)) && (utc < end || (utc == end && hour < 1));
-    let local = seconds + if summer { 10800 } else { 7200 };
-    schedule_view::SchoolClock {
-        day: unix_day(local / 86400).parse().expect("supported date"),
-        minute: ((local % 86400) / 60) as u16,
-    }
+    let utc = unix_day(seconds / 86400).parse().expect("supported date");
+    let minute = ((seconds % 86400) / 60) as u16;
+    let (day, minute) = school_time_at_utc(utc, minute).expect("supported school date");
+    schedule_view::SchoolClock { day, minute }
 }
 
 // Gregorian civil date from days since the Unix epoch.
@@ -1044,6 +1021,13 @@ fn school_clock_uses_chisinau_at_dst_and_local_midnight() {
     assert_eq!(before.minute, 179);
     assert_eq!(after.day, before.day);
     assert_eq!(after.minute, 240);
+
+    let before_fall = school_clock(1_792_889_940);
+    let after_fall = school_clock(1_792_890_000);
+    assert_eq!(before_fall.day.to_string(), "2026-10-25");
+    assert_eq!(before_fall.minute, 239);
+    assert_eq!(after_fall.day, before_fall.day);
+    assert_eq!(after_fall.minute, 180);
 
     let midnight = school_clock(1_774_818_000);
     assert_eq!(midnight.day.to_string(), "2026-03-30");

@@ -8,7 +8,7 @@ use crate::{
     grades::{Grade, Period, Scale, parse_token},
     overview::{AttendanceReport, Overview, Profile, RecentGrade},
     subject::{Homework, RecordedMark, Subject},
-    timetable::{Lesson, LocalDate},
+    timetable::{Lesson, LocalDate, school_time_at_utc, shift_minutes},
 };
 
 use super::{
@@ -250,11 +250,20 @@ impl CalendarDocuments for Documents {
             .into_iter()
             .map(|value| {
                 let event = serde_json::from_value::<Event>(value).ok()?;
-                let (day, start_minute) = local_timestamp(&event.start)?;
-                let (end_day, end_minute) = local_timestamp(&event.end)?;
-                if day != end_day {
+                let start = calendar_timestamp(&event.start)?;
+                let end = calendar_timestamp(&event.end)?;
+                if start.utc >= end.utc {
                     return None;
                 }
+                let (day, start_minute) = start.school;
+                let (end_day, end_minute) = end.school;
+                let end_minute = if end_day == day {
+                    end_minute
+                } else if end_minute == 0 && day.shift_days(1) == Some(end_day) {
+                    24 * 60
+                } else {
+                    return None;
+                };
                 let doc = Html::parse_fragment(&event.title);
                 let field = |query| {
                     doc.select(&selector(query))
@@ -274,16 +283,89 @@ impl CalendarDocuments for Documents {
     }
 }
 
-fn local_timestamp(value: &str) -> Option<(LocalDate, u16)> {
-    let (day, time) = value.split_once('T')?;
-    let [hour, minute, second] = time.split(':').collect::<Vec<_>>().try_into().ok()?;
-    let parse = |part: &str| {
-        (part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| part.parse::<u16>().ok())
-            .flatten()
+struct CalendarTimestamp {
+    school: (LocalDate, u16),
+    utc: (LocalDate, u16),
+}
+
+fn calendar_timestamp(value: &str) -> Option<CalendarTimestamp> {
+    let (day, time) = value.trim().split_once(['T', ' '])?;
+    let day = day.parse().ok()?;
+    let (clock, zone) = match time.find(['Z', '+', '-']) {
+        Some(index) => {
+            let (clock, zone) = time.split_at(index);
+            (clock, Some(zone))
+        }
+        None => (time, None),
     };
-    let (hour, minute, second) = (parse(hour)?, parse(minute)?, parse(second)?);
-    (hour < 24 && minute < 60 && second == 0).then_some((day.parse().ok()?, hour * 60 + minute))
+    let (hour, rest) = clock.split_once(':')?;
+    let (minute, seconds) = match rest.split_once(':') {
+        Some((minute, seconds)) => (minute, Some(seconds)),
+        None => (rest, None),
+    };
+    let (hour, minute) = (two_digits(hour)?, two_digits(minute)?);
+    if hour >= 24 || minute >= 60 {
+        return None;
+    }
+    if let Some(seconds) = seconds {
+        let seconds = match seconds.split_once('.') {
+            Some((seconds, fraction))
+                if !fraction.is_empty() && fraction.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                seconds
+            }
+            Some(_) => return None,
+            None => seconds,
+        };
+        if two_digits(seconds)? >= 60 {
+            return None;
+        }
+    }
+    let clock = hour * 60 + minute;
+    if let Some(zone) = zone {
+        let utc = shift_minutes(day, i32::from(clock) - utc_offset(zone)?)?;
+        let school = school_time_at_utc(utc.0, utc.1)?;
+        return Some(CalendarTimestamp { school, utc });
+    }
+
+    // Offsetless calendar values are school-local wall times. Neither a
+    // skipped minute nor a repeated hour uniquely identifies an instant.
+    let school = (day, clock);
+    let mut utc = [120, 180].into_iter().filter_map(|offset| {
+        let utc = shift_minutes(day, i32::from(clock) - offset)?;
+        (school_time_at_utc(utc.0, utc.1) == Some(school)).then_some(utc)
+    });
+    let first = utc.next()?;
+    utc.next()
+        .is_none()
+        .then_some(CalendarTimestamp { school, utc: first })
+}
+
+fn two_digits(value: &str) -> Option<u16> {
+    if value.len() != 2 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+fn utc_offset(zone: &str) -> Option<i32> {
+    if zone == "Z" {
+        return Some(0);
+    }
+    let (sign, digits) = zone.split_at_checked(1)?;
+    let sign = match sign {
+        "+" => 1,
+        "-" => -1,
+        _ => return None,
+    };
+    let (hours, tail) = digits.split_at_checked(2)?;
+    let hours = two_digits(hours)?;
+    let minutes = if tail.is_empty() {
+        0
+    } else {
+        two_digits(tail.strip_prefix(':').unwrap_or(tail))?
+    };
+    (hours < 24 && minutes < 60).then_some(sign * i32::from(hours * 60 + minutes))
 }
 
 fn portal_date(value: &str) -> Option<LocalDate> {
