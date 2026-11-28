@@ -247,6 +247,17 @@ where
         self.sync_state
     }
 
+    /// Move a visible resource already in this batch ahead of background reads.
+    pub fn prioritize_sync(&mut self, query: &T::Query) {
+        if let Some(sync) = &mut self.sync
+            && let Some(index) = sync.pending.iter().position(|pending| pending == query)
+            && index > 0
+            && let Some(query) = sync.pending.remove(index)
+        {
+            sync.pending.push_front(query);
+        }
+    }
+
     fn clear_sync(&mut self) {
         self.sync = None;
         self.sync_state = SyncState::Idle;

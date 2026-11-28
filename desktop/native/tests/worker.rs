@@ -205,6 +205,34 @@ fn sync_app() -> (
 }
 
 #[test]
+fn a_newly_visible_resource_moves_ahead_of_queued_background_reads() {
+    use open_sime_native::app::SyncState;
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    assert!(app.sync([0, 1, 5]));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    app.prioritize_sync(&5);
+    app.prioritize_sync(&5);
+    app.prioritize_sync(&7);
+    assert!(matches!(app.data(&0), View::Loading { .. }));
+    assert!(matches!(app.data(&5), View::Idle));
+
+    for query in [5, 1] {
+        release.send(()).unwrap();
+        notify.recv_timeout(timeout).unwrap();
+        app.poll();
+        assert!(matches!(app.data(&query), View::Loading { .. }));
+        assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    }
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert_eq!(app.sync_state(), SyncState::Complete);
+    assert!(matches!(app.data(&7), View::Idle));
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+}
+
+#[test]
 fn sync_waits_for_startup_and_refreshes_every_resource_once() {
     use open_sime_native::app::SyncState;
     let (mut app, entered, release, notify) = sync_app();

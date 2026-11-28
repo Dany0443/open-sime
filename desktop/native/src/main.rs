@@ -430,6 +430,7 @@ impl Desktop {
                 .request_repaint_after(Duration::from_secs(60 - seconds % 60));
         }
         let query = self.query();
+        self.agenda.prioritize_sync(&query);
         let viewed_day = (self.section == Section::Timetable).then_some(self.day);
         if self.startup_refresh_pending
             && self
