@@ -470,6 +470,11 @@ fn lesson_card(
                             }
                         });
                     }
+                    if let Some(topic) = &lesson.topic {
+                        ui.add(
+                            egui::Label::new(RichText::new(topic).size(14.0).color(subdued)).wrap(),
+                        );
+                    }
                     if timing == Timing::Active {
                         let elapsed = f32::from(minute - lesson.start_minute);
                         let duration = f32::from(lesson.end_minute - lesson.start_minute);
@@ -623,6 +628,7 @@ mod tests {
             subject: "Matematică".into(),
             teacher: None,
             room: None,
+            topic: None,
         });
         let clock = SchoolClock { day, minute: 480 };
         let next = next_index(&lessons, clock);
@@ -668,6 +674,26 @@ mod tests {
     }
 
     #[test]
+    fn portal_lesson_notes_appear_on_the_corresponding_timetable_cards() {
+        use open_sime_native::portal::{client::CalendarDocuments, documents::Documents};
+
+        let day = date("2026-10-23");
+        let body = include_str!("../tests/fixtures/calendar_lesson_notes.json");
+        let rows = Documents.calendar_rows(body).unwrap();
+        let range = CalendarRange::school_week(day).unwrap();
+        let timetable = Timetable::verify(range, rows).unwrap();
+        let schedule = PortalData::Timetable(timetable);
+        let text = visible_text(Locale::Ro, View::Ready(&schedule), day);
+        assert!(text.contains("Fișă sintetică Exercițiul 2."));
+        assert!(text.contains("Recapitulare sintetică."));
+        assert!(!text.contains("Duplicat sintetic."));
+        assert!(
+            !visible_text(Locale::Ro, View::Ready(&schedule), date("2026-10-22"))
+                .contains("Fișă sintetică")
+        );
+    }
+
+    #[test]
     fn timetable_shows_breaks_only_after_all_overlapping_lessons_end() {
         let day = date("2026-01-05");
         let rows =
@@ -679,6 +705,7 @@ mod tests {
                     subject: "Lecție sintetică".into(),
                     teacher: None,
                     room: None,
+                    topic: None,
                 })
             });
         let schedule = PortalData::Timetable(

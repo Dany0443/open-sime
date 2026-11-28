@@ -70,6 +70,7 @@ fn verified_sources_keep_known_rows_separate_from_complete_counts() {
             end_minute: 525,
             teacher: None,
             room: Some("Synthetic room".into()),
+            topic: None,
         })],
     )
     .unwrap();

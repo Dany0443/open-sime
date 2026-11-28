@@ -303,6 +303,7 @@ impl CalendarDocuments for Documents {
                 subject: "Synthetic mathematics".into(),
                 teacher: None,
                 room: None,
+                topic: None,
             })]),
             "partial calendar" => Ok(vec![None]),
             "[]" => Ok(vec![]),

@@ -348,6 +348,7 @@ mod tests {
                 subject: "Matematică".into(),
                 teacher: Some("alex test".into()),
                 room: None,
+                topic: None,
             })],
         )
         .unwrap();

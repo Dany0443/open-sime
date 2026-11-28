@@ -261,6 +261,9 @@ impl CalendarDocuments for Documents {
         }
         let events =
             serde_json::from_str::<Vec<serde_json::Value>>(body).map_err(|_| INCOMPLETE)?;
+        // UNVERIFIED in the live capture. Use the same topic classes and
+        // preference order as the web and Android calendar parsers.
+        let topic_selectors = [selector(".lesson-homework"), selector(".lesson-line3")];
         Ok(events
             .into_iter()
             .map(|value| {
@@ -278,6 +281,15 @@ impl CalendarDocuments for Documents {
                         .next()
                         .and_then(|node| label(&text(node)))
                 };
+                let topic = topic_selectors.iter().find_map(|selector| {
+                    let node = doc.select(selector).next()?;
+                    let text = node
+                        .text()
+                        .flat_map(str::split_whitespace)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    (!text.is_empty()).then_some(text)
+                });
                 Some(Lesson {
                     day,
                     start_minute,
@@ -285,6 +297,7 @@ impl CalendarDocuments for Documents {
                     subject: field(".lesson-text-wrap")?,
                     room: field(".lesson-room"),
                     teacher: field(".lesson-teacher"),
+                    topic,
                 })
             })
             .collect())

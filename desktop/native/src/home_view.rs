@@ -1727,6 +1727,7 @@ mod tests {
                     subject: "Matematică".into(),
                     teacher: None,
                     room: Some("A203".into()),
+                    topic: None,
                 })],
             )
             .unwrap(),
@@ -1780,6 +1781,7 @@ mod tests {
                     subject: subject.into(),
                     teacher: None,
                     room: None,
+                    topic: None,
                 })
             },
         );

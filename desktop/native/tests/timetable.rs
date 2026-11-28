@@ -17,6 +17,7 @@ fn lesson(day: &str, start: u16, end: u16) -> Lesson {
         subject: "Synthetic mathematics".into(),
         teacher: None,
         room: None,
+        topic: None,
     }
 }
 

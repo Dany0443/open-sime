@@ -259,6 +259,7 @@ pub struct Lesson {
     pub subject: String,
     pub teacher: Option<String>,
     pub room: Option<String>,
+    pub topic: Option<String>,
 }
 
 pub struct Timetable {
