@@ -102,6 +102,13 @@ fn dashboard_parsing_preserves_student_ownership_and_missing_reports() {
         second.data.profile.class_master
     );
     assert!(first.data.profile.study_year.is_none());
+    let a_grades = first.data.inline_grades[0].as_deref().unwrap();
+    let b_grades = second.data.inline_grades[0].as_deref().unwrap();
+    assert_eq!(a_grades[0].label, "Matematica");
+    assert_eq!(a_grades[0].reported_average, Some(900));
+    assert_eq!(b_grades[0].label, "Istoria");
+    assert!(first.data.inline_grades[1].is_none());
+    assert!(second.data.inline_grades[1].is_none());
     assert_eq!(
         first.data.homework.unwrap()[0].description,
         "Ex. 12 pag. 44"

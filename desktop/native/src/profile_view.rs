@@ -270,6 +270,7 @@ mod tests {
             label: name.into(),
             teacher: Some(teacher.into()),
             scale: Scale::Numeric,
+            reported_average: None,
             marks: Vec::new(),
         }
     }

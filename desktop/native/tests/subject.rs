@@ -10,6 +10,7 @@ fn subject(label: &str) -> Subject {
         label: label.into(),
         teacher: None,
         scale: Scale::Numeric,
+        reported_average: None,
         marks: vec![RecordedMark {
             id: "synthetic-1".into(),
             value: Grade::Numeric(800),

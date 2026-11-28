@@ -310,6 +310,7 @@ impl open_sime_native::portal::client::GradeDocuments for Documents {
                 label: "Synthetic mathematics".into(),
                 teacher: None,
                 scale: Scale::Numeric,
+                reported_average: None,
                 marks: vec![],
             }]),
             ("a", Period::Second) => {
@@ -414,6 +415,7 @@ impl open_sime_native::portal::client::OverviewDocuments for Documents {
                     enrollment_status: None,
                 },
                 current_period: Period::Unknown,
+                inline_grades: [None, None],
                 recent_grades: None,
                 homework,
                 attendance: AttendanceReport {

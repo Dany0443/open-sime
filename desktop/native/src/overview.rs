@@ -3,7 +3,7 @@
 use crate::{
     attendance::{Absence, Attendance, ReportedTotals},
     grades::Period,
-    subject::{Homework, RecordedMark},
+    subject::{Homework, RecordedMark, Subject},
     timetable::LocalDate,
 };
 
@@ -42,6 +42,7 @@ impl AttendanceReport {
 pub struct Overview {
     pub profile: Profile,
     pub current_period: Period,
+    pub inline_grades: [Option<Vec<Subject>>; 2],
     pub recent_grades: Option<Vec<RecentGrade>>,
     pub homework: Option<Vec<Homework>>,
     pub attendance: AttendanceReport,

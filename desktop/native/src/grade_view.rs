@@ -90,6 +90,7 @@ impl SubjectRow<'_> {
             label: self.label.into(),
             teacher: self.teacher().map(str::to_owned),
             scale,
+            reported_average: None,
             marks,
         }
     }
@@ -535,6 +536,7 @@ mod tests {
             label: label.into(),
             teacher: Some(teacher.into()),
             scale: Scale::Numeric,
+            reported_average: None,
             marks: vec![RecordedMark {
                 id: "1".into(),
                 value: Grade::Numeric(900),

@@ -23,6 +23,8 @@ pub struct Subject {
     pub label: String,
     pub teacher: Option<String>,
     pub scale: Scale,
+    /// The semester average reported by the portal, in hundredths.
+    pub reported_average: Option<u16>,
     pub marks: Vec<RecordedMark>,
 }
 

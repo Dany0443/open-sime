@@ -414,6 +414,7 @@ strings! {
     NoTeachersSub => ["Profesorii apar după ce orarul și notele sunt încărcate.", "Учителя появятся после загрузки расписания и оценок.", "Teachers will appear after schedule and grades are loaded."],
     ClassPrefix => ["Clasa ", "Класс ", "Class "],
     TeacherListPartial => ["Lista profesorilor poate fi incompletă.", "Список учителей может быть неполным.", "The teacher list may be incomplete."],
+    AveragePartial => ["Estimare din rapoartele disponibile.", "Расчёт по доступным отчётам.", "Estimated from available reports."],
 }
 
 #[cfg(test)]

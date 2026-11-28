@@ -447,6 +447,13 @@ fn report(scope: ElementRef<'_>, period: Period) -> Result<Vec<Subject>, Session
             label: subject,
             teacher: cell("PROFESOR").and_then(|cell| label(&text(cell))),
             scale,
+            reported_average: cell("MED_SEM").and_then(|cell| {
+                let value = text(cell);
+                match parse_token(&value)?.value {
+                    Grade::Numeric(average) => Some(average),
+                    _ => None,
+                }
+            }),
             marks: grades,
         });
     }
@@ -457,6 +464,16 @@ fn report(scope: ElementRef<'_>, period: Period) -> Result<Vec<Subject>, Session
     }
 }
 
+fn inline_report(doc: &Html, period: Period, number: u8) -> Option<Vec<Subject>> {
+    let region = selector(&format!("#SEMESTER_REG_{number}"));
+    let mut regions = doc.select(&region);
+    let scope = regions.next()?;
+    if regions.next().is_some() {
+        return None;
+    }
+    report(scope, period).ok()
+}
+
 impl GradeDocuments for Documents {
     fn report_source(&self, body: &str, period: Period) -> Result<ReportSource, SessionError> {
         let number = match period {
@@ -465,11 +482,7 @@ impl GradeDocuments for Documents {
             Period::Unknown => return Err(INCOMPLETE),
         };
         let doc = Html::parse_document(body);
-        if let Some(scope) = doc
-            .select(&selector(&format!("#SEMESTER_REG_{number}")))
-            .next()
-            && let Ok(rows) = report(scope, period)
-        {
+        if let Some(rows) = inline_report(&doc, period, number) {
             return Ok(ReportSource::Inline(rows));
         }
         match script_value(&doc, &format!("apex.widget.report.init(\"sem{number}\",\"")) {
@@ -517,6 +530,10 @@ impl OverviewDocuments for Documents {
                     enrollment_status: field("P1_STATUS").or_else(|| field("P1_ELEVE_STATUS")),
                 },
                 current_period: period,
+                inline_grades: [
+                    inline_report(&doc, Period::First, 1),
+                    inline_report(&doc, Period::Second, 2),
+                ],
                 recent_grades: input(&doc, "P1_LAST_3_EVAL_LIST").and_then(recent),
                 homework: input(&doc, "P1_HOMEWORK").and_then(homework),
                 attendance: AttendanceReport {
