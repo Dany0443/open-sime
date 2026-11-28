@@ -600,6 +600,17 @@ impl Desktop {
                 }
                 match data {
                     Some(PortalData::Grades(book)) => grade_view::grades(ui, book, using_preview),
+                    None if self.section == Section::Grades => {
+                        let overview = self.agenda.data(&PortalQuery::Overview);
+                        let cached = using_cached(&overview);
+                        if let Some(PortalData::Overview(overview)) = verified(overview) {
+                            if cached || overview.has_cached_sections {
+                                ui.label(locale.text(Message::OverviewCachedSections));
+                            }
+                            grade_view::dashboard_grades(ui, overview);
+                        }
+                        None
+                    }
                     Some(PortalData::Overview(data)) => match self.section {
                         Section::Attendance => {
                             let period = self.period.get_or_insert_with(|| {

@@ -571,6 +571,29 @@ fn inline_report(doc: &Html, period: Period, number: u8) -> Option<Vec<Subject>>
     report(scope, period).ok()
 }
 
+fn report_plugin(doc: &Html, number: u8) -> Option<String> {
+    let region = format!("\"sem{number}\"");
+    let mut found = None;
+    for script in doc.select(&selector("script")) {
+        let body = script.text().collect::<String>();
+        for arguments in body.split("apex.widget.report.init(").skip(1) {
+            let Some(plugin_arg) = arguments
+                .trim_start()
+                .strip_prefix(&region)
+                .and_then(|rest| rest.trim_start().strip_prefix(','))
+            else {
+                continue;
+            };
+            let (plugin, _) = plugin_arg.trim_start().strip_prefix('"')?.split_once('"')?;
+            if plugin.trim().is_empty() || found.is_some() {
+                return None;
+            }
+            found = Some(unescape_apex(plugin)?);
+        }
+    }
+    found
+}
+
 impl GradeDocuments for Documents {
     fn report_source(&self, body: &str, period: Period) -> Result<ReportSource, SessionError> {
         let number = match period {
@@ -582,7 +605,7 @@ impl GradeDocuments for Documents {
         if let Some(rows) = inline_report(&doc, period, number) {
             return Ok(ReportSource::Inline(rows));
         }
-        match script_value(&doc, &format!("apex.widget.report.init(\"sem{number}\",\"")) {
+        match report_plugin(&doc, number) {
             Some(plugin) => ajax_fields(&doc, &plugin).map(ReportSource::Ajax),
             None => Ok(ReportSource::Unavailable),
         }

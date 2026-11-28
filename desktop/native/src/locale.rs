@@ -345,6 +345,8 @@ strings! {
     PreferencesSaveFailed => ["Setările nu au putut fi salvate pe acest dispozitiv.", "Не удалось сохранить настройки на этом устройстве.", "Could not save settings on this device."],
     PrevDay => ["Ziua anterioară", "Предыдущий день", "Previous day"],
     RecentGrades => ["Note recente", "Последние оценки", "Recent grades"],
+    DashboardGradeReports => ["Sunt afișate rapoartele incluse în pagina Acasă.", "Показаны отчёты с главной страницы.", "Showing the reports included in the Home dashboard."],
+    DashboardRecentGrades => ["Sunt afișate doar notele recente de pe pagina Acasă.", "Показаны только последние оценки с главной страницы.", "Showing only recent grades from the Home dashboard."],
     RecentUnavailable => ["Notele recente sunt indisponibile.", "Последние оценки недоступны.", "Recent grades are unavailable."],
     ReduceMotionDesc => ["Dezactivează animațiile și efectele de tranziție", "Отключить плавные переходы и декоративную анимацию", "Disable decorative animations and transition effects"],
     ReduceMotionTitle => ["Reducere animații", "Уменьшить анимацию", "Reduce motion"],

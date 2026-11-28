@@ -66,6 +66,20 @@ fn login_documents_match_the_sanitized_portal_flow() {
 }
 
 #[test]
+fn report_plugin_accepts_whitespace_between_apex_arguments() {
+    let html = fixture!("dashboard_student_a_sanitized.html").replace(
+        r#"apex.widget.report.init("sem2","AJAX_SEM2_SANITIZED_1",{});"#,
+        "apex.widget.report.init(\n \"sem2\",\n \"AJAX_SEM2_SANITIZED_1\", {});",
+    );
+    let source = Documents.report_source(&html, Period::Second).unwrap();
+    let ReportSource::Ajax(fields) = source else {
+        panic!("expected the second-semester report plugin");
+    };
+    assert_eq!(fields.raw_student, "ID_101");
+    assert_eq!(fields.plugin, "AJAX_SEM2_SANITIZED_1");
+}
+
+#[test]
 fn dashboard_parsing_preserves_student_ownership_and_missing_reports() {
     let docs = Documents;
     let first = fixture!("dashboard_student_a_sanitized.html");

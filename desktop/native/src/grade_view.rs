@@ -295,6 +295,54 @@ pub fn grades(
     selected
 }
 
+pub fn dashboard_grades(ui: &mut egui::Ui, overview: &Overview) {
+    let locale = Locale::current(ui.ctx());
+    let p = Palette::current(ui.ctx());
+    let inline = overview
+        .inline_grades
+        .iter()
+        .any(|report| report.as_ref().is_some_and(|subjects| !subjects.is_empty()));
+    if inline {
+        ui.label(locale.text(Message::DashboardGradeReports));
+        for (report, (_, heading)) in overview.inline_grades.iter().zip(PERIODS) {
+            if let Some(subjects) = report.as_ref().filter(|subjects| !subjects.is_empty()) {
+                ui.label(appearance::display(locale.text(heading), 18.0));
+                for subject in subjects {
+                    egui::Frame::new()
+                        .fill(p.low)
+                        .corner_radius(20)
+                        .inner_margin(12)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(appearance::display(&subject.label, 16.0));
+                            ui.horizontal_wrapped(|ui| {
+                                for mark in &subject.marks {
+                                    regular_badge(ui, mark, p, true);
+                                }
+                            });
+                        });
+                }
+            }
+        }
+    } else if let Some(recent) = overview
+        .recent_grades
+        .as_ref()
+        .filter(|rows| !rows.is_empty())
+    {
+        ui.label(appearance::display(
+            locale.text(Message::RecentGrades),
+            18.0,
+        ));
+        ui.label(locale.text(Message::DashboardRecentGrades));
+        for grade in recent {
+            ui.horizontal_wrapped(|ui| {
+                regular_badge(ui, &grade.mark, p, true);
+                ui.add(egui::Label::new(appearance::display(&grade.subject, 16.0)).wrap());
+            });
+        }
+    }
+}
+
 fn subject_link(
     ui: &mut egui::Ui,
     row: &SubjectRow<'_>,
@@ -869,6 +917,50 @@ fn section(ui: &mut egui::Ui, title: Message, content: impl FnOnce(&mut egui::Ui
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_keeps_available_marks_visible_when_reports_cannot_load() {
+        use open_sime_native::portal::{client::OverviewDocuments, documents::Documents};
+        let mut overview = Documents
+            .overview(include_str!(
+                "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+            ))
+            .unwrap()
+            .data;
+        let render = |overview: &Overview| {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| dashboard_grades(ui, overview));
+            })
+            .shapes
+            .into_iter()
+            .filter_map(|item| match item.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        let inline = render(&overview);
+        for label in [
+            Locale::Ro.text(Message::DashboardGradeReports),
+            "Matematica",
+            "8",
+            "10",
+        ] {
+            assert!(inline.iter().any(|text| text == label), "missing {label}");
+        }
+
+        overview.inline_grades = [None, None];
+        let recent = render(&overview);
+        for label in [
+            Locale::Ro.text(Message::DashboardRecentGrades),
+            "Educație fizică",
+            Locale::Ro.text(Message::QualifierVeryGood),
+        ] {
+            assert!(recent.iter().any(|text| text == label), "missing {label}");
+        }
+    }
 
     #[test]
     fn wide_grade_rows_highlight_under_the_pointer_with_reduced_motion() {
