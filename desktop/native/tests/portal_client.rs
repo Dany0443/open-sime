@@ -140,7 +140,7 @@ impl PortalDocuments for Documents {
 
     fn dashboard(&self, body: &str) -> Result<ParsedDashboard, SessionError> {
         let (raw, current) = match body {
-            "a" => ("ID_101", "ID_501"),
+            "a" | "a with inline semester two" => ("ID_101", "ID_501"),
             "b" => ("ID_201", "ID_601"),
             _ => return Err(SessionError::IncompleteDashboard),
         };
@@ -313,15 +313,17 @@ impl open_sime_native::portal::client::GradeDocuments for Documents {
             subject::Subject,
         };
         Ok(match (dashboard, period) {
-            ("a", Period::First) => ReportSource::Inline(vec![Subject {
-                label: "Synthetic mathematics".into(),
-                teacher: None,
-                scale: Scale::Numeric,
-                reported_average: None,
-                marks: vec![],
-            }]),
-            ("a", Period::Second) => {
-                let mut fields = self.calendar_fields(dashboard)?;
+            ("a", Period::First) | ("a with inline semester two", Period::Second) => {
+                ReportSource::Inline(vec![Subject {
+                    label: "Synthetic mathematics".into(),
+                    teacher: None,
+                    scale: Scale::Numeric,
+                    reported_average: None,
+                    marks: vec![],
+                }])
+            }
+            ("a", Period::Second) | ("a with inline semester two", Period::First) => {
+                let mut fields = self.calendar_fields("a")?;
                 fields.plugin = "SYNTHETIC_REPORT_2".into();
                 ReportSource::Ajax(fields)
             }
@@ -341,6 +343,12 @@ impl open_sime_native::portal::client::GradeDocuments for Documents {
 
 #[test]
 fn an_inline_semester_is_visible_before_and_survives_a_failed_secondary_report() {
+    for (dashboard, inline_second) in [("a", false), ("a with inline semester two", true)] {
+        check_inline_preview(dashboard, inline_second);
+    }
+}
+
+fn check_inline_preview(dashboard: &'static str, inline_second: bool) {
     use open_sime_native::{
         portal::client::{PortalData, PortalQuery},
         worker::AgendaTransport,
@@ -350,7 +358,7 @@ fn an_inline_semester_is_visible_before_and_survives_a_failed_secondary_report()
         ("GET", PUBLIC, "public"),
         ("GET", DIALOG, "form"),
         ("POST", ACCEPT, "login accepted"),
-        ("GET", LANDING, "a"),
+        ("GET", LANDING, dashboard),
         ("POST", AJAX, "unexpected report"),
         ("GET", SWITCH_B, "b"),
     ])));
@@ -371,25 +379,33 @@ fn an_inline_semester_is_visible_before_and_survives_a_failed_secondary_report()
                 let PortalData::Grades(preview) = preview else {
                     panic!("expected a gradebook preview");
                 };
-                assert_eq!(preview.first.unwrap()[0].label, "Synthetic mathematics");
-                assert!(preview.second.is_err());
+                check_inline_gradebook(preview, inline_second);
             })
         })
         .unwrap()
     else {
         panic!("expected a gradebook");
     };
-    assert_eq!(grades.first.unwrap()[0].label, "Synthetic mathematics");
-    assert!(matches!(
-        grades.second,
-        Err(SessionError::IncompleteDashboard)
-    ));
+    check_inline_gradebook(grades, inline_second);
     assert!(matches!(
         signed.session.read("id_601", |portal, page| portal
             .load(page, PortalQuery::Grades)),
         Err(SessionError::IncompleteDashboard)
     ));
     assert!(expected.borrow().is_empty());
+}
+
+fn check_inline_gradebook(book: open_sime_native::portal::client::Gradebook, inline_second: bool) {
+    let (inline, unavailable) = if inline_second {
+        (book.second, book.first)
+    } else {
+        (book.first, book.second)
+    };
+    assert_eq!(inline.unwrap()[0].label, "Synthetic mathematics");
+    assert!(matches!(
+        unavailable,
+        Err(SessionError::IncompleteDashboard)
+    ));
 }
 
 impl open_sime_native::portal::client::OverviewDocuments for Documents {

@@ -529,15 +529,41 @@ impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
     fn grades_with_preview(
         &mut self,
         page: &StudentPage,
-        preview: impl FnOnce(&[Subject]),
+        preview: impl FnOnce(Gradebook),
     ) -> Result<Gradebook, SessionError> {
-        let first = keep_report(self.semester_report(page, Period::First))?;
-        if let Ok(rows) = &first
-            && !rows.is_empty()
+        if self
+            .active
+            .as_ref()
+            .and_then(|active| active.current.as_deref())
+            != Some(page.student.as_str())
         {
-            preview(rows);
+            return Err(SessionError::StudentMismatch);
         }
-        let second = keep_report(self.semester_report(page, Period::Second))?;
+        let source = |period| self.documents.report_source(&page.response.body, period);
+        let first = source(Period::First);
+        let second = source(Period::Second);
+        let pending = || Err(SessionError::IncompleteDashboard);
+        let (first, second) = if matches!(&first, Ok(ReportSource::Ajax(_)))
+            && matches!(&second, Ok(ReportSource::Inline(_)))
+        {
+            let second = keep_report(self.semester_report(page, Period::Second, second))?;
+            if let Ok(rows) = &second
+                && !rows.is_empty()
+            {
+                preview(Gradebook::new(pending(), Ok(rows.clone())));
+            }
+            let first = keep_report(self.semester_report(page, Period::First, first))?;
+            (first, second)
+        } else {
+            let first = keep_report(self.semester_report(page, Period::First, first))?;
+            if let Ok(rows) = &first
+                && !rows.is_empty()
+            {
+                preview(Gradebook::new(Ok(rows.clone()), pending()));
+            }
+            let second = keep_report(self.semester_report(page, Period::Second, second))?;
+            (first, second)
+        };
         if let (Err(error), Err(_)) = (&first, &second) {
             return Err(*error);
         }
@@ -548,16 +574,9 @@ impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
         &mut self,
         page: &StudentPage,
         period: Period,
+        source: Result<ReportSource, SessionError>,
     ) -> Result<Vec<Subject>, SessionError> {
-        if self
-            .active
-            .as_ref()
-            .and_then(|active| active.current.as_deref())
-            != Some(page.student.as_str())
-        {
-            return Err(SessionError::StudentMismatch);
-        }
-        let rows = match self.documents.report_source(&page.response.body, period)? {
+        let rows = match source? {
             ReportSource::Inline(rows) => rows,
             ReportSource::Ajax(fields) => {
                 let response = self.ajax(page, &fields, AjaxKind::Report)?;
@@ -717,12 +736,7 @@ impl<H: PortalHttp, D: PortalDocuments + CalendarDocuments + GradeDocuments + Ov
                 preview(PortalData::Overview(Box::new(overview.clone())))
             }),
             PortalQuery::Grades => self
-                .grades_with_preview(page, |first| {
-                    preview(PortalData::Grades(Gradebook::new(
-                        Ok(first.to_vec()),
-                        Err(SessionError::IncompleteDashboard),
-                    )));
-                })
+                .grades_with_preview(page, |book| preview(PortalData::Grades(book)))
                 .map(PortalData::Grades),
             _ => self.load(page, query),
         }

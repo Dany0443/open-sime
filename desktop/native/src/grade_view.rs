@@ -143,18 +143,18 @@ pub fn has_subject(book: &Gradebook, label: &str) -> bool {
 pub fn grades(
     ui: &mut egui::Ui,
     book: &Gradebook,
-    second_pending: bool,
+    using_preview: bool,
 ) -> Option<(String, egui::Id)> {
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
-    if book.first.is_err() {
+    if using_preview {
+        ui.label(locale.text(Message::SyncSyncing));
+    } else if book.first.is_err() {
         ui.label(locale.text(Message::ReportFirstUnavailable));
     } else if book.semester_cached(Period::First) {
         ui.label(locale.text(Message::ReportFirstCached));
     }
-    if second_pending {
-        ui.label(locale.text(Message::SyncSyncing));
-    } else if book.second.is_err() {
+    if !using_preview && book.second.is_err() {
         ui.label(locale.text(Message::ReportSecondUnavailable));
     } else if book.semester_cached(Period::Second) {
         ui.label(locale.text(Message::ReportSecondCached));
@@ -238,7 +238,7 @@ pub fn grades(
                                 col,
                                 row,
                                 period,
-                                missing_marks(book, period, row, second_pending),
+                                missing_marks(book, period, row, using_preview),
                                 false,
                                 p,
                             );
@@ -282,14 +282,14 @@ pub fn grades(
                                 ui,
                                 row,
                                 period,
-                                missing_marks(book, period, row, second_pending),
+                                missing_marks(book, period, row, using_preview),
                                 true,
                                 p,
                             );
                         }
                     }
                     if !has_marks && !row.ambiguous(Period::Unknown) {
-                        let message = if second_pending {
+                        let message = if using_preview {
                             Message::SyncSyncing
                         } else if book.fresh() {
                             empty_mark_text(row)
@@ -437,11 +437,13 @@ fn missing_marks(
     book: &Gradebook,
     period: Period,
     row: &SubjectRow<'_>,
-    second_pending: bool,
+    using_preview: bool,
 ) -> Message {
     match period {
         _ if row.ambiguous(period) => Message::UnverifiedData,
-        Period::Second | Period::Unknown if second_pending => Message::SyncSyncing,
+        Period::First if using_preview && book.first.is_err() => Message::SyncSyncing,
+        Period::Second if using_preview && book.second.is_err() => Message::SyncSyncing,
+        Period::Unknown if using_preview => Message::SyncSyncing,
         Period::First if book.first.is_err() => Message::ReportFirstUnavailable,
         Period::Second if book.second.is_err() => Message::ReportSecondUnavailable,
         Period::Unknown if book.first.is_err() || book.second.is_err() => Message::DataUnavailable,
