@@ -8,8 +8,8 @@ use open_sime_native::{
     grades::{Estimate, Grade, Period, Qualifier, Scale},
     overview::Overview,
     portal::client::Gradebook,
-    subject::{RecordedMark, Subject, SubjectSources},
-    timetable::Timetable,
+    subject::{RecordedMark, Subject, SubjectDetails, SubjectSources},
+    timetable::{LocalDate, Timetable},
 };
 
 use crate::appearance::{self, Palette};
@@ -485,6 +485,7 @@ pub fn details(
     book: &Gradebook,
     overview: Option<&Overview>,
     timetable: Option<&Timetable>,
+    cached: bool,
 ) -> bool {
     let locale = Locale::current(ctx);
     let rows = subject_rows(book);
@@ -557,6 +558,9 @@ pub fn details(
             scrolling.show(ui, |ui| {
                 ui.add_space(12.0);
                 ui.label(RichText::new(locale.text(Message::SubjectCoverage)).color(p.muted));
+                if cached {
+                    ui.label(RichText::new(locale.text(Message::SubjectCached)).color(p.muted));
+                }
                 ui.add_space(20.0);
                 section(ui, Message::SubjectProvisional, |ui| {
                     let value = match details.provisional {
@@ -590,7 +594,7 @@ pub fn details(
                     section(ui, title, |ui| {
                         let mut marks = details.marks(period).peekable();
                         if marks.peek().is_none() {
-                            ui.label(locale.text(Message::SubjectUnavailable));
+                            ui.label(locale.text(missing_marks(book, period, row)));
                         }
                         for mark in marks {
                             ui.add_space(8.0);
@@ -621,44 +625,16 @@ pub fn details(
                             ],
                         ));
                     }
-                    if let Some(absences) = details.absences.filter(|rows| !rows.is_empty()) {
+                    if let Some(absences) = &details.absences {
                         for record in absences {
                             crate::attendance_view::row(ui, record, p);
                         }
-                    } else if details.absence_counts.is_none() {
+                    }
+                    if details.absence_counts.is_none() {
                         ui.label(locale.text(Message::SubjectUnavailable));
                     }
                 });
-                section(ui, Message::TabHomework, |ui| {
-                    if let Some(tasks) = details.homework.filter(|rows| !rows.is_empty()) {
-                        for task in tasks {
-                            ui.label(&task.description);
-                            if let Some(due) = task.due {
-                                ui.label(locale.long_date(due));
-                            }
-                        }
-                    } else {
-                        ui.label(locale.text(Message::SubjectUnavailable));
-                    }
-                });
-                section(ui, Message::TabTimetable, |ui| {
-                    if let Some(lessons) = details.lessons.filter(|rows| !rows.is_empty()) {
-                        for lesson in lessons {
-                            ui.label(format!(
-                                "{} · {}",
-                                locale.long_date(lesson.day),
-                                crate::schedule_view::hour(lesson.start_minute)
-                            ));
-                            if let Some(room) = &lesson.room {
-                                ui.label(
-                                    locale.format(Message::RoomPrefix, &[("room", room.clone())]),
-                                );
-                            }
-                        }
-                    } else {
-                        ui.label(locale.text(Message::SubjectUnavailable));
-                    }
-                });
+                subject_schedule(ui, details, timetable, crate::today(), p);
             });
             close
         });
@@ -669,6 +645,60 @@ pub fn details(
         });
     }
     close
+}
+
+fn subject_schedule(
+    ui: &mut egui::Ui,
+    details: SubjectDetails<'_>,
+    timetable: Option<&Timetable>,
+    today: LocalDate,
+    p: Palette,
+) {
+    let locale = Locale::current(ui.ctx());
+    section(ui, Message::TabHomework, |ui| match details.homework {
+        Some(tasks) if tasks.is_empty() => {
+            ui.label(locale.text(Message::SubjectHomeworkEmpty));
+        }
+        Some(mut tasks) => {
+            crate::home_view::sort_homework(&mut tasks, today);
+            for task in tasks {
+                crate::home_view::task_row(ui, task, today, p);
+            }
+        }
+        None => {
+            ui.label(locale.text(Message::SubjectUnavailable));
+        }
+    });
+    section(ui, Message::TabTimetable, |ui| {
+        let (Some(timetable), Some(lessons)) = (timetable, details.lessons) else {
+            ui.label(locale.text(Message::SubjectUnavailable));
+            return;
+        };
+        let (start, end) = timetable.coverage().bounds();
+        ui.label(
+            RichText::new(locale.format(
+                Message::SubjectWeekCoverage,
+                &[
+                    ("start", locale.short_date(start)),
+                    ("end", locale.short_date(end)),
+                ],
+            ))
+            .color(p.muted),
+        );
+        if lessons.is_empty() {
+            ui.label(locale.text(Message::SubjectWeekEmpty));
+        }
+        for lesson in lessons {
+            ui.label(format!(
+                "{} · {}",
+                locale.long_date(lesson.day),
+                crate::schedule_view::hour(lesson.start_minute)
+            ));
+            if let Some(room) = &lesson.room {
+                ui.label(locale.format(Message::RoomPrefix, &[("room", room.clone())]));
+            }
+        }
+    });
 }
 
 fn section(ui: &mut egui::Ui, title: Message, content: impl FnOnce(&mut egui::Ui)) {
@@ -778,6 +808,68 @@ mod tests {
     }
 
     #[test]
+    fn subject_schedule_only_confirms_empty_items_with_coverage() {
+        use open_sime_native::timetable::CalendarRange;
+        let today = "2026-10-12".parse().unwrap();
+        let week = CalendarRange::school_week(today).unwrap();
+        let timetable = Timetable::verify(week, []).unwrap();
+        let subjects = [subject("Matematică", "Profesor de test", Period::First)];
+        let locale = Locale::Ro;
+        for ready in [false, true] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            let source = SubjectSources {
+                student: "synthetic",
+                current_period: Period::First,
+                subjects: &subjects,
+                homework: ready.then_some(&[]),
+                timetable: ready.then_some(&timetable),
+                attendance: None,
+            };
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    subject_schedule(
+                        ui,
+                        source.details("synthetic", "Matematică").unwrap(),
+                        source.timetable,
+                        today,
+                        Palette::current(ctx),
+                    );
+                });
+            });
+            let text = output
+                .shapes
+                .iter()
+                .filter_map(|item| match &item.shape {
+                    egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                text.contains(&locale.text(Message::SubjectHomeworkEmpty)),
+                ready
+            );
+            assert_eq!(
+                text.contains(&locale.text(Message::SubjectWeekEmpty)),
+                ready
+            );
+            assert_eq!(
+                text.contains(&locale.text(Message::SubjectUnavailable)),
+                !ready
+            );
+            let (start, end) = week.bounds();
+            let period = locale.format(
+                Message::SubjectWeekCoverage,
+                &[
+                    ("start", locale.short_date(start)),
+                    ("end", locale.short_date(end)),
+                ],
+            );
+            assert_eq!(text.contains(&period.as_str()), ready);
+        }
+    }
+
+    #[test]
     fn long_grade_rows_wrap_inside_their_semester_column() {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
@@ -868,7 +960,8 @@ mod tests {
             "Matematică",
             &book,
             None,
-            None
+            None,
+            false,
         ));
     }
 }

@@ -235,6 +235,10 @@ impl Timetable {
         self.days.values().flatten()
     }
 
+    pub fn coverage(&self) -> CalendarRange {
+        self.coverage
+    }
+
     /// `None` means no verified coverage, while an empty slice confirms no lessons.
     pub fn day(&self, date: LocalDate) -> Option<&[Lesson]> {
         if !self.coverage.contains(date) {

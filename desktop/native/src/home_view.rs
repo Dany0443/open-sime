@@ -848,6 +848,11 @@ pub fn homework(ui: &mut egui::Ui, tasks: Option<&[Homework]>, today: LocalDate)
 
 pub fn ordered_homework(tasks: &[Homework], today: LocalDate) -> Vec<&Homework> {
     let mut tasks: Vec<_> = tasks.iter().collect();
+    sort_homework(&mut tasks, today);
+    tasks
+}
+
+pub fn sort_homework(tasks: &mut [&Homework], today: LocalDate) {
     tasks.sort_by(|left, right| match (left.due, right.due) {
         (Some(a), Some(b)) if a < today && b < today => b.cmp(&a),
         (Some(a), Some(b)) => (a < today, a).cmp(&(b < today, b)),
@@ -855,7 +860,6 @@ pub fn ordered_homework(tasks: &[Homework], today: LocalDate) -> Vec<&Homework> 
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     });
-    tasks
 }
 
 fn available_reports<'a>(

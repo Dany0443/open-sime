@@ -631,22 +631,27 @@ impl Desktop {
             self.subject_details = None;
             return;
         }
-        let Some(PortalData::Grades(book)) = verified(self.agenda.data(&PortalQuery::Grades))
-        else {
+        let grades = self.agenda.data(&PortalQuery::Grades);
+        let mut cached = using_cached(&grades);
+        let Some(PortalData::Grades(book)) = verified(grades) else {
             self.subject_details = None;
             return;
         };
-        let overview = match verified(self.agenda.data(&PortalQuery::Overview)) {
+        let overview = self.agenda.data(&PortalQuery::Overview);
+        cached |= using_cached(&overview);
+        let overview = match verified(overview) {
             Some(PortalData::Overview(data)) => Some(data.as_ref()),
             _ => None,
         };
         let timetable = CalendarRange::school_week(today()).ok().and_then(|range| {
-            match verified(self.agenda.data(&PortalQuery::Timetable(range))) {
+            let view = self.agenda.data(&PortalQuery::Timetable(range));
+            cached |= using_cached(&view);
+            match verified(view) {
                 Some(PortalData::Timetable(data)) => Some(data),
                 _ => None,
             }
         });
-        if grade_view::details(ctx, student, label, book, overview, timetable) {
+        if grade_view::details(ctx, student, label, book, overview, timetable, cached) {
             self.restore_subject_focus = Some(*trigger);
             self.subject_details = None;
             ctx.request_repaint();
@@ -678,6 +683,17 @@ impl Desktop {
             }
         }
     }
+}
+
+fn using_cached(view: &View<'_, PortalData>) -> bool {
+    matches!(
+        view,
+        View::Loading { previous: Some(_) }
+            | View::Unavailable {
+                previous: Some(_),
+                ..
+            }
+    )
 }
 
 fn view_entrance(
