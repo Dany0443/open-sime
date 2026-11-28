@@ -134,7 +134,7 @@ impl Desktop {
             .show(ui, |ui| {
                 ui.add_space(((bounds.height() - 514.0) * 0.5).max(20.0));
                 ui.vertical_centered(|ui| {
-                    let width = (ui.available_width() - 40.0).clamp(280.0, 458.0);
+                    let width = (ui.available_width() - 40.0).clamp(280.0, 440.0);
                     ui.allocate_ui_with_layout(
                         egui::vec2(width, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
@@ -143,6 +143,12 @@ impl Desktop {
                             egui::Frame::new()
                                 .fill(p.low)
                                 .corner_radius(44)
+                                .shadow(egui::epaint::Shadow {
+                                    offset: [0, 8],
+                                    blur: 32,
+                                    spread: 0,
+                                    color: egui::Color32::from_black_alpha(15),
+                                })
                                 .inner_margin(egui::Margin::symmetric(28, 32))
                                 .show(ui, |ui| {
                                     ui.set_width(width - 56.0);
@@ -213,81 +219,15 @@ impl Desktop {
         let simple = appearance::options(ui.ctx()).simple;
         ui.add_enabled_ui(!busy, |ui| {
             let width = ui.available_width();
-            ui.add_sized(
-                [width, 60.0],
-                egui::TextEdit::singleline(&mut self.username)
-                    .char_limit(128)
-                    .hint_text(locale.text(Message::Username))
-                    .margin(egui::Margin::same(16)),
+            login_field(ui, locale.text(Message::Username), &mut self.username, None);
+            ui.add_space(8.0);
+            let password = login_field(
+                ui,
+                locale.text(Message::Password),
+                &mut self.password,
+                Some(&mut self.password_visible),
             );
-            ui.add_space(10.0);
-            let password = egui::Frame::new()
-                .fill(p.input)
-                .corner_radius(16)
-                .stroke(egui::Stroke::new(1.0_f32, p.outline))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.horizontal(|ui| {
-                        let pass = ui.add_sized(
-                            [width - 51.0, 60.0],
-                            egui::TextEdit::singleline(&mut self.password)
-                                .password(!self.password_visible)
-                                .char_limit(256)
-                                .hint_text(locale.text(Message::Password))
-                                .frame(false)
-                                .margin(egui::Margin::same(16)),
-                        );
-                        let label = if self.password_visible {
-                            locale.text(Message::HidePassword)
-                        } else {
-                            locale.text(Message::ShowPassword)
-                        };
-                        let (rect, toggle) =
-                            ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
-                        toggle.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
-                        });
-                        let center = rect.center();
-                        let stroke = egui::Stroke::new(2.0_f32, p.muted);
-                        ui.painter().add(egui::Shape::closed_line(
-                            vec![
-                                center + egui::vec2(-10.0, 0.0),
-                                center + egui::vec2(-5.0, -5.0),
-                                center + egui::vec2(0.0, -6.0),
-                                center + egui::vec2(5.0, -5.0),
-                                center + egui::vec2(10.0, 0.0),
-                                center + egui::vec2(5.0, 5.0),
-                                center + egui::vec2(0.0, 6.0),
-                                center + egui::vec2(-5.0, 5.0),
-                            ],
-                            stroke,
-                        ));
-                        ui.painter().circle_filled(center, 3.0, p.muted);
-                        if self.password_visible {
-                            ui.painter().line_segment(
-                                [
-                                    center + egui::vec2(-8.0, -8.0),
-                                    center + egui::vec2(8.0, 8.0),
-                                ],
-                                stroke,
-                            );
-                        }
-                        if toggle.has_focus() {
-                            ui.painter().circle_stroke(
-                                center,
-                                17.0,
-                                egui::Stroke::new(2.0_f32, p.primary),
-                            );
-                        }
-                        if toggle.on_hover_text(label).clicked() {
-                            self.password_visible = !self.password_visible;
-                        }
-                        pass
-                    })
-                    .inner
-                })
-                .inner;
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             let submit = ui
                 .vertical_centered(|ui| {
                     ui.add_enabled(
@@ -886,6 +826,131 @@ impl Desktop {
     }
 }
 
+fn login_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut String,
+    visible: Option<&mut bool>,
+) -> egui::Response {
+    let p = Palette::current(ui.ctx());
+    let locale = Locale::current(ui.ctx());
+    let background = ui.painter().add(egui::Shape::Noop);
+    let row = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let has_toggle = visible.is_some();
+        let width = ui.available_width() - if has_toggle { 54.0 } else { 0.0 };
+        let input = ui.add_sized(
+            [width, 60.0],
+            egui::TextEdit::singleline(value)
+                .password(visible.as_ref().is_some_and(|show| !**show))
+                .char_limit(if has_toggle { 256 } else { 128 })
+                .font(egui::FontId::proportional(16.0))
+                .desired_width(f32::INFINITY)
+                .frame(false)
+                .margin(egui::Margin {
+                    left: 16,
+                    right: if has_toggle { 2 } else { 56 },
+                    top: 24,
+                    bottom: 6,
+                }),
+        );
+        ui.ctx()
+            .accesskit_node_builder(input.id, |node| node.set_label(label));
+        let toggle_focused = visible.is_some_and(|visible| password_toggle(ui, locale, p, visible));
+        if has_toggle {
+            ui.add_space(6.0);
+        }
+        (input, toggle_focused)
+    });
+    let (input, toggle_focused) = row.inner;
+    let focused = input.has_focus() || toggle_focused;
+    let border = if focused {
+        egui::Stroke::new(2.0_f32, p.primary)
+    } else {
+        let color = if row.response.contains_pointer() {
+            p.text
+        } else {
+            p.outline
+        };
+        egui::Stroke::new(1.0_f32, color)
+    };
+    ui.painter().set(
+        background,
+        egui::epaint::RectShape::new(
+            row.response.rect,
+            16.0,
+            p.input,
+            border,
+            egui::StrokeKind::Inside,
+        ),
+    );
+    let floating = input.has_focus() || !value.is_empty();
+    let duration = if appearance::options(ui.ctx()).reduce_motion {
+        0.0
+    } else {
+        0.15
+    };
+    let lift = ui
+        .ctx()
+        .animate_bool_with_time(input.id.with("label"), floating, duration);
+    ui.painter().text(
+        input.rect.min + egui::vec2(16.0, egui::lerp(17.0..=6.0, lift)),
+        egui::Align2::LEFT_TOP,
+        label,
+        egui::FontId::proportional(egui::lerp(16.0..=12.0, lift)),
+        if focused { p.primary } else { p.muted },
+    );
+    input
+}
+
+fn password_toggle(ui: &mut egui::Ui, locale: Locale, p: Palette, visible: &mut bool) -> bool {
+    let label = locale.text(if *visible {
+        Message::HidePassword
+    } else {
+        Message::ShowPassword
+    });
+    let (rect, toggle) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+    toggle.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let center = rect.center();
+    let stroke = egui::Stroke::new(2.0_f32, p.muted);
+    let outline = [
+        (-10.0, 0.0),
+        (-5.0, -5.0),
+        (0.0, -6.0),
+        (5.0, -5.0),
+        (10.0, 0.0),
+        (5.0, 5.0),
+        (0.0, 6.0),
+        (-5.0, 5.0),
+    ];
+    ui.painter().add(egui::Shape::closed_line(
+        outline
+            .into_iter()
+            .map(|(x, y)| center + egui::vec2(x, y))
+            .collect(),
+        stroke,
+    ));
+    ui.painter().circle_filled(center, 3.0, p.muted);
+    if *visible {
+        ui.painter().line_segment(
+            [
+                center + egui::vec2(-8.0, -8.0),
+                center + egui::vec2(8.0, 8.0),
+            ],
+            stroke,
+        );
+    }
+    let focused = toggle.has_focus();
+    if focused {
+        ui.painter()
+            .circle_stroke(center, 17.0, egui::Stroke::new(2.0_f32, p.primary));
+    }
+    if toggle.on_hover_text(label).clicked() {
+        *visible = !*visible;
+    }
+    focused
+}
+
 fn verified(view: View<'_, PortalData>) -> Option<&PortalData> {
     match view {
         View::Ready(data) => Some(data),
@@ -1009,6 +1074,67 @@ fn main() -> eframe::Result {
             Ok(Box::new(Desktop::new(&cc.egui_ctx)))
         }),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn sign_in_labels_remain_visible_above_entered_text() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    appearance::configure(
+        &ctx,
+        appearance::AppearanceOptions {
+            reduce_motion: true,
+            ..Default::default()
+        },
+    );
+    let label = "Nume de utilizator";
+    let render = |value: &mut String, request_focus| {
+        let mut field = egui::Id::NULL;
+        let mut top = 0.0;
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let response = login_field(ui, label, value, None);
+                field = response.id;
+                top = response.rect.top();
+                if request_focus {
+                    response.request_focus();
+                }
+            });
+        });
+        (field, top, output)
+    };
+    let position = |output: &egui::FullOutput, content| {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.job.text == content => Some(text.pos.y),
+                _ => None,
+            })
+            .min_by(f32::total_cmp)
+            .expect("field text stays visible")
+    };
+
+    let mut value = String::new();
+    let (field, top, empty) = render(&mut value, true);
+    assert_eq!(position(&empty, label) - top, 17.0);
+    assert!(
+        empty
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|(id, node)| id.0 == field.value() && node.label() == Some(label))
+    );
+    let (field, top, focused) = render(&mut value, false);
+    assert_eq!(position(&focused, label) - top, 6.0);
+
+    ctx.memory_mut(|memory| memory.surrender_focus(field));
+    value = "Elev Sintetic".into();
+    let (_, _, filled) = render(&mut value, false);
+    assert!(position(&filled, label) < position(&filled, "Elev Sintetic"));
 }
 
 #[cfg(test)]
