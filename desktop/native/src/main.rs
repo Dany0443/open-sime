@@ -32,8 +32,10 @@ use open_sime_native::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::Cell,
     collections::HashMap,
     path::PathBuf,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -111,8 +113,7 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn new(ctx: &egui::Context) -> Self {
-        let settings = settings::Settings::load(ctx);
+    fn new(settings: settings::Settings, session_file: Option<PathBuf>) -> Self {
         let section = settings.section();
         Self {
             agenda: Agenda::default(),
@@ -121,7 +122,7 @@ impl Desktop {
             parent: false,
             password_visible: false,
             remember_session: false,
-            session_file: settings::saved_session_path(),
+            session_file,
             restoring_session: false,
             remember_failed: Arc::default(),
             settings,
@@ -1239,11 +1240,46 @@ fn school_clock(seconds: u64) -> schedule_view::SchoolClock {
     schedule_view::SchoolClock { day, minute }
 }
 
+struct StartupSmoke {
+    desktop: Desktop,
+    requested: bool,
+    rendered: Rc<Cell<bool>>,
+}
+
+impl eframe::App for StartupSmoke {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(painted) = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Screenshot { image, .. } => {
+                    Some(image.pixels.first().is_some_and(|background| {
+                        image.pixels.iter().any(|pixel| pixel != background)
+                    }))
+                }
+                _ => None,
+            })
+        }) {
+            self.rendered.set(painted);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        self.desktop.update(ctx, frame);
+        if !self.requested {
+            self.requested = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            ctx.request_repaint();
+        }
+    }
+}
+
 fn main() -> eframe::Result {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+    let argument = std::env::args_os().nth(1);
+    if argument.as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("Open SIME Native {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    let smoke_test = argument.as_deref() == Some(std::ffi::OsStr::new("--smoke-test"));
+    let rendered = Rc::new(Cell::new(false));
+    let render_result = Rc::clone(&rendered);
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("md.sime.opensime.native")
         .with_inner_size([1000.0, 720.0])
@@ -1259,13 +1295,30 @@ fn main() -> eframe::Result {
             viewport,
             ..Default::default()
         },
-        Box::new(|cc| {
+        Box::new(move |cc| {
             appearance::apply(&cc.egui_ctx);
-            let mut desktop = Desktop::new(&cc.egui_ctx);
+            if smoke_test {
+                let desktop = Desktop::new(settings::Settings::in_memory(&cc.egui_ctx), None);
+                return Ok(Box::new(StartupSmoke {
+                    desktop,
+                    requested: false,
+                    rendered: render_result,
+                }));
+            }
+            let mut desktop = Desktop::new(
+                settings::Settings::load(&cc.egui_ctx),
+                settings::saved_session_path(),
+            );
             desktop.restore_session(&cc.egui_ctx);
             Ok(Box::new(desktop))
         }),
-    )
+    )?;
+    if smoke_test && !rendered.get() {
+        return Err(eframe::Error::AppCreation(
+            std::io::Error::other("Startup smoke test did not render the sign-in window").into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

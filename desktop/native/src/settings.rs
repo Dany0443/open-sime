@@ -58,7 +58,14 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(ctx: &egui::Context) -> Self {
-        let file = preferences_path();
+        Self::with_file(ctx, preferences_path())
+    }
+
+    pub fn in_memory(ctx: &egui::Context) -> Self {
+        Self::with_file(ctx, None)
+    }
+
+    fn with_file(ctx: &egui::Context, file: Option<PathBuf>) -> Self {
         let preferences = file.as_deref().map(read_preferences).unwrap_or_default();
         let settings = Self {
             preferences,

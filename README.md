@@ -38,6 +38,10 @@ cargo test --locked --manifest-path desktop/native/Cargo.toml
 
 The Linux client supports Wayland and X11. The desktop CI configuration builds the Rust client on Linux, Windows, and both macOS architectures. The native packaging scripts live in [desktop/native](desktop/native). The [Tauri build instructions](docs/desktop-builds.md) apply to the existing published desktop client.
 
+Native executables also accept `--smoke-test` to open, render, and close the sign-in window without loading saved sessions or preferences. Linux CI runs this check from the packaged AppImage.
+
+On Linux, the native client uses the system's graphics and keyboard libraries. X11 needs `libxkbcommon-x11.so.0`, which Debian and Ubuntu provide in `libxkbcommon-x11-0`.
+
 On Windows, build a portable ZIP from the repository root with PowerShell 7.
 
 ```powershell
