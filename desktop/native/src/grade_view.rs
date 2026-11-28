@@ -17,7 +17,7 @@ use crate::appearance::{self, Palette};
 struct SubjectRow<'a> {
     label: &'a str,
     reports: [Option<&'a Subject>; 2],
-    ambiguous: bool,
+    ambiguous_reports: [bool; 2],
 }
 
 fn subject_rows(book: &Gradebook) -> Vec<SubjectRow<'_>> {
@@ -30,13 +30,13 @@ fn subject_rows(book: &Gradebook) -> Vec<SubjectRow<'_>> {
                     result.push(SubjectRow {
                         label: &subject.label,
                         reports: [None; 2],
-                        ambiguous: false,
+                        ambiguous_reports: [false; 2],
                     });
                     result.len() - 1
                 });
                 let row = &mut result[row];
                 if row.reports[index].is_some() {
-                    row.ambiguous = true;
+                    row.ambiguous_reports[index] = true;
                 } else {
                     row.reports[index] = Some(subject);
                 }
@@ -47,8 +47,16 @@ fn subject_rows(book: &Gradebook) -> Vec<SubjectRow<'_>> {
 }
 
 impl SubjectRow<'_> {
+    fn ambiguous(&self, period: Period) -> bool {
+        match period {
+            Period::First => self.ambiguous_reports[0],
+            Period::Second => self.ambiguous_reports[1],
+            Period::Unknown => self.ambiguous_reports.contains(&true),
+        }
+    }
+
     fn uses_qualifiers(&self) -> bool {
-        if self.ambiguous {
+        if self.ambiguous(Period::Unknown) {
             return false;
         }
         let reports = self.reports.into_iter().flatten();
@@ -74,9 +82,10 @@ impl SubjectRow<'_> {
     fn marks(&self, period: Period) -> impl Iterator<Item = &RecordedMark> {
         self.reports
             .iter()
-            .flatten()
+            .zip(self.ambiguous_reports)
+            .filter_map(|(report, ambiguous)| if ambiguous { None } else { *report })
             .flat_map(|subject| &subject.marks)
-            .filter(move |mark| !self.ambiguous && mark.period == period)
+            .filter(move |mark| mark.period == period)
     }
 
     fn combined(&self) -> Subject {
@@ -279,7 +288,7 @@ pub fn grades(
                             );
                         }
                     }
-                    if !has_marks && !row.ambiguous {
+                    if !has_marks && !row.ambiguous(Period::Unknown) {
                         let message = if second_pending {
                             Message::SyncSyncing
                         } else if book.fresh() {
@@ -368,7 +377,7 @@ fn subject_link(
 ) -> Option<egui::Id> {
     let locale = Locale::current(ui.ctx());
     let mut opened = None;
-    if row.ambiguous {
+    if row.ambiguous(Period::Unknown) {
         ui.label(appearance::display(row.label, 16.0));
         ui.label(RichText::new(locale.text(Message::UnverifiedData)).color(p.muted));
     } else {
@@ -408,7 +417,7 @@ fn subject_link(
             }
         });
     }
-    if !row.ambiguous
+    if !row.ambiguous(Period::Unknown)
         && let Some(teacher) = row.teacher()
     {
         ui.label(RichText::new(teacher).color(p.muted).size(14.0));
@@ -431,7 +440,7 @@ fn missing_marks(
     second_pending: bool,
 ) -> Message {
     match period {
-        _ if row.ambiguous => Message::UnverifiedData,
+        _ if row.ambiguous(period) => Message::UnverifiedData,
         Period::Second | Period::Unknown if second_pending => Message::SyncSyncing,
         Period::First if book.first.is_err() => Message::ReportFirstUnavailable,
         Period::Second if book.second.is_err() => Message::ReportSecondUnavailable,
@@ -668,7 +677,10 @@ pub fn details(
 ) -> bool {
     let locale = Locale::current(ctx);
     let rows = subject_rows(book);
-    let Some(row) = rows.iter().find(|row| row.label == label && !row.ambiguous) else {
+    let Some(row) = rows
+        .iter()
+        .find(|row| row.label == label && !row.ambiguous(Period::Unknown))
+    else {
         return true;
     };
     let subject = [row.combined()];
@@ -1355,17 +1367,34 @@ mod tests {
 
     #[test]
     fn duplicate_labels_within_a_report_do_not_show_unverified_marks() {
+        let mut verified = subject("Matematică", "Profesor C", Period::Second);
+        verified.marks[0].value = Grade::Numeric(800);
+        verified.marks[0].label = "8".into();
         let book = Gradebook::new(
             Ok(vec![
                 subject("Matematică", "Profesor A", Period::First),
                 subject("Matematică", "Profesor B", Period::First),
             ]),
-            Ok(vec![subject("Fizică", "Profesor A", Period::Second)]),
+            Ok(vec![
+                verified,
+                subject("Fizică", "Profesor A", Period::Second),
+            ]),
         );
         let rows = subject_rows(&book);
-        assert!(rows[0].ambiguous);
+        assert!(rows[0].ambiguous(Period::First));
+        assert!(!rows[0].ambiguous(Period::Second));
         assert_eq!(rows[0].marks(Period::First).count(), 0);
+        assert_eq!(rows[0].marks(Period::Second).count(), 1);
         assert_eq!(rows[1].marks(Period::Second).count(), 1);
+        for width in [400.0, 1000.0] {
+            let text = grade_text(&book, width);
+            assert_eq!(text.iter().filter(|label| label.as_str() == "8").count(), 1);
+            assert_eq!(text.iter().filter(|label| label.as_str() == "9").count(), 1);
+            assert!(
+                text.iter()
+                    .any(|label| label == Locale::Ro.text(Message::UnverifiedData))
+            );
+        }
         assert!(details(
             &egui::Context::default(),
             "test-student",
