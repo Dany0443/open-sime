@@ -14,7 +14,7 @@ use std::{
 use crate::{
     LoadError, Request,
     portal::{
-        Role, SessionError,
+        DashboardBatch, Role, SessionError,
         login::{LoginError, LoginTransport, Student, sign_in},
     },
 };
@@ -70,6 +70,7 @@ struct Load<Q> {
     request: Request,
     student: String,
     query: Q,
+    batch: Option<DashboardBatch>,
 }
 
 /// Shared by the app and its current worker, independently of account state.
@@ -195,6 +196,7 @@ impl<T: AgendaTransport + 'static> Worker<T> {
                         request,
                         student,
                         query,
+                        batch,
                     }) = next
                     else {
                         continue;
@@ -203,7 +205,7 @@ impl<T: AgendaTransport + 'static> Worker<T> {
                     let result = if retry_after.is_zero() {
                         login
                             .session
-                            .read(&student, |portal, page| {
+                            .read_for_batch(&student, batch, |portal, page| {
                                 portal.load_with_preview(page, query.clone(), |data| {
                                     publish(Event::Preview {
                                         request: request.clone(),
@@ -252,6 +254,16 @@ impl<T: AgendaTransport + 'static> Worker<T> {
         student: String,
         query: T::Query,
     ) -> Result<(), (Request, LoadError)> {
+        self.queue_load(request, student, query, None)
+    }
+
+    pub(crate) fn queue_load(
+        &self,
+        request: Request,
+        student: String,
+        query: T::Query,
+        batch: Option<DashboardBatch>,
+    ) -> Result<(), (Request, LoadError)> {
         let mut slot = self.queued.lock().expect("queue lock");
         if slot.is_some() {
             return Err((request, LoadError::Busy));
@@ -260,6 +272,7 @@ impl<T: AgendaTransport + 'static> Worker<T> {
             request,
             student,
             query,
+            batch,
         });
         if let Err(TrySendError::Disconnected(())) = self.wake.try_send(()) {
             let load = slot.take().expect("queued load");

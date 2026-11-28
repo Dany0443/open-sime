@@ -1,6 +1,12 @@
 //! Student selection within one authenticated portal session.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+const DASHBOARD_TTL: Duration = Duration::from_secs(60);
 
 pub mod apex;
 pub mod client;
@@ -40,12 +46,24 @@ pub trait PortalTransport {
     fn dashboard(&mut self, student: &str) -> Result<Dashboard<Self::Page>, SessionError>;
 }
 
+pub(crate) struct DashboardBatch {
+    pub(crate) identity: Arc<()>,
+    pub(crate) has_more: bool,
+}
+
+struct BatchDashboard<P> {
+    identity: Arc<()>,
+    checked_at: Instant,
+    dashboard: Dashboard<P>,
+}
+
 /// Owns the transport for one account. All student switches and dependent
 /// requests share one mutable borrow, so they cannot overlap on the APEX session.
-pub struct PortalSession<T> {
+pub struct PortalSession<T: PortalTransport> {
     transport: T,
     authorized: HashSet<String>,
     expired: bool,
+    batch_dashboard: Option<BatchDashboard<T::Page>>,
 }
 
 impl<T: PortalTransport> PortalSession<T> {
@@ -73,6 +91,7 @@ impl<T: PortalTransport> PortalSession<T> {
             transport,
             authorized,
             expired: false,
+            batch_dashboard: None,
         }
     }
 
@@ -83,6 +102,17 @@ impl<T: PortalTransport> PortalSession<T> {
         student: &str,
         read: impl FnOnce(&mut T, &T::Page) -> Result<R, SessionError>,
     ) -> Result<R, SessionError> {
+        self.read_for_batch(student, None, read)
+    }
+
+    /// Reuse the verified dashboard only within its ordered refresh batch.
+    pub(crate) fn read_for_batch<R>(
+        &mut self,
+        student: &str,
+        batch: Option<DashboardBatch>,
+        read: impl FnOnce(&mut T, &T::Page) -> Result<R, SessionError>,
+    ) -> Result<R, SessionError> {
+        let previous = self.batch_dashboard.take();
         if self.expired {
             return Err(SessionError::Expired);
         }
@@ -90,12 +120,36 @@ impl<T: PortalTransport> PortalSession<T> {
             return Err(SessionError::UnauthorizedStudent);
         }
 
-        let result = self.transport.dashboard(student).and_then(|dashboard| {
-            match dashboard.student.as_deref() {
+        let cached = previous.filter(|previous| {
+            previous.dashboard.student.as_deref() == Some(student)
+                && previous.checked_at.elapsed() < DASHBOARD_TTL
+                && batch
+                    .as_ref()
+                    .is_some_and(|batch| Arc::ptr_eq(&previous.identity, &batch.identity))
+        });
+        let dashboard = match cached {
+            Some(cached) => Ok((cached.dashboard, cached.checked_at)),
+            None => self
+                .transport
+                .dashboard(student)
+                .map(|page| (page, Instant::now())),
+        };
+        let result = dashboard.and_then(|(dashboard, checked_at)| {
+            let result = match dashboard.student.as_deref() {
                 Some(owner) if owner == student => read(&mut self.transport, &dashboard.page),
                 Some(owner) if !owner.trim().is_empty() => Err(SessionError::StudentMismatch),
                 _ => Err(SessionError::IncompleteDashboard),
+            };
+            if result.is_ok()
+                && let Some(batch) = batch.filter(|batch| batch.has_more)
+            {
+                self.batch_dashboard = Some(BatchDashboard {
+                    identity: batch.identity,
+                    checked_at,
+                    dashboard,
+                });
             }
+            result
         });
         if matches!(&result, Err(SessionError::Expired)) {
             self.expired = true;

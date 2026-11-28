@@ -16,15 +16,27 @@ use open_sime_native::{
 struct Fake {
     entered: mpsc::Sender<String>,
     release: mpsc::Receiver<()>,
+    dashboard_reads: usize,
+}
+
+impl Fake {
+    fn new(entered: mpsc::Sender<String>, release: mpsc::Receiver<()>) -> Self {
+        Self {
+            entered,
+            release,
+            dashboard_reads: 0,
+        }
+    }
 }
 
 impl PortalTransport for Fake {
-    type Page = String;
+    type Page = (String, usize);
 
-    fn dashboard(&mut self, student: &str) -> Result<Dashboard<String>, SessionError> {
+    fn dashboard(&mut self, student: &str) -> Result<Dashboard<Self::Page>, SessionError> {
+        self.dashboard_reads += 1;
         Ok(Dashboard {
             student: Some(student.into()),
-            page: student.into(),
+            page: (student.into(), self.dashboard_reads),
         })
     }
 }
@@ -69,20 +81,25 @@ impl AgendaTransport for Fake {
 
     fn load_with_preview(
         &mut self,
-        page: &String,
+        page: &Self::Page,
         query: u8,
         preview: impl FnOnce(String),
     ) -> Result<String, SessionError> {
         if query == 8 {
-            preview(format!("{page} dashboard"));
+            preview(format!("{} dashboard", page.0));
         } else if query == 10 {
-            preview(format!("{page} semester one"));
+            preview(format!("{} semester one", page.0));
         }
         self.load(page, query)
     }
 
-    fn load(&mut self, page: &String, query: u8) -> Result<String, SessionError> {
-        self.entered.send(page.clone()).unwrap();
+    fn load(&mut self, page: &Self::Page, query: u8) -> Result<String, SessionError> {
+        let value = if query >= 20 {
+            format!("{}:{}", page.0, page.1)
+        } else {
+            page.0.clone()
+        };
+        self.entered.send(value.clone()).unwrap();
         self.release.recv().unwrap();
         if matches!(query, 3 | 10) {
             return Err(SessionError::RateLimited {
@@ -92,10 +109,10 @@ impl AgendaTransport for Fake {
         if query == 2 {
             return Err(SessionError::Expired);
         }
-        if query == 4 {
+        if matches!(query, 4 | 24) {
             return Err(SessionError::Unavailable);
         }
-        Ok(page.clone())
+        Ok(value)
     }
 }
 
@@ -164,7 +181,7 @@ fn setup() -> (Worker<Fake>, mpsc::Receiver<String>, mpsc::Sender<()>) {
     let (entered, entered_rx) = mpsc::channel();
     let (release_tx, release) = mpsc::channel();
     let worker = Worker::start(
-        move || Ok(Fake { entered, release }),
+        move || Ok(Fake::new(entered, release)),
         Role::Parent,
         "synthetic-user".into(),
         "synthetic-password".into(),
@@ -185,12 +202,7 @@ fn sync_app() -> (
     let (notify_tx, notify) = mpsc::channel();
     let mut app = open_sime_native::app::App::<Fake>::default();
     app.sign_in(
-        || {
-            Ok(Fake {
-                entered: entered_tx,
-                release,
-            })
-        },
+        || Ok(Fake::new(entered_tx, release)),
         Role::Parent,
         "synthetic-user".into(),
         "synthetic-password".into(),
@@ -202,6 +214,74 @@ fn sync_app() -> (
     notify.recv_timeout(Duration::from_secs(2)).unwrap();
     app.poll();
     (app, entered, release_tx, notify)
+}
+
+#[test]
+fn sync_reuses_only_its_own_dashboard_across_delayed_student_switches() {
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+
+    assert!(app.sync([20, 21, 22, 23]));
+    for query in [20, 21, 22, 23] {
+        let page = entered.recv_timeout(timeout).unwrap();
+        release.send(()).unwrap();
+        notify.recv_timeout(timeout).unwrap();
+        app.poll();
+        assert_eq!(page, "a:1");
+        assert!(matches!(app.data(&query), View::Ready(value) if value == "a:1"));
+    }
+
+    assert!(app.sync([20, 21]));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a:2");
+    assert!(app.select_student("b"));
+    assert!(app.sync([20, 21]));
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(
+        app.data(&20),
+        View::Loading { previous: None, .. }
+    ));
+    for query in [20, 21] {
+        let page = entered.recv_timeout(timeout).unwrap();
+        release.send(()).unwrap();
+        notify.recv_timeout(timeout).unwrap();
+        app.poll();
+        assert_eq!(page, "b:3");
+        assert!(matches!(app.data(&query), View::Ready(value) if value == "b:3"));
+    }
+    assert!(app.select_student("a"));
+    assert!(app.load_if_idle(20));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a:4");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&20), View::Ready(value) if value == "a:4"));
+}
+
+#[test]
+fn a_failed_read_discards_its_batch_dashboard_without_retrying_the_resource() {
+    use open_sime_native::{LoadError, app::SyncState};
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    assert!(app.sync([20, 24, 21]));
+    for expected in ["a:1", "a:1", "a:2"] {
+        assert_eq!(entered.recv_timeout(timeout).unwrap(), expected);
+        release.send(()).unwrap();
+        notify.recv_timeout(timeout).unwrap();
+        app.poll();
+    }
+    assert_eq!(app.sync_state(), SyncState::Incomplete);
+    assert!(matches!(app.data(&20), View::Ready(value) if value == "a:1"));
+    assert!(matches!(
+        app.data(&24),
+        View::Unavailable {
+            error: LoadError::Network,
+            previous: None
+        }
+    ));
+    assert!(matches!(app.data(&21), View::Ready(value) if value == "a:2"));
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 
 #[test]
@@ -254,7 +334,7 @@ fn switching_back_reuses_only_verified_data_and_rejects_the_old_ticket() {
     let (_, release) = mpsc::channel();
     let (notified, notify) = mpsc::channel();
     app.sign_in(
-        move || Ok(Fake { entered, release }),
+        move || Ok(Fake::new(entered, release)),
         Role::Parent,
         "another-synthetic-user".into(),
         "synthetic-password".into(),
@@ -570,12 +650,7 @@ fn application_drives_sign_in_refresh_and_logout() {
     let (notified_tx, notified) = mpsc::channel();
     let mut app = App::<Fake>::default();
     app.sign_in(
-        move || {
-            Ok(Fake {
-                entered: entered_tx,
-                release,
-            })
-        },
+        move || Ok(Fake::new(entered_tx, release)),
         Role::Parent,
         "synthetic-user".into(),
         "synthetic-password".into(),
@@ -660,12 +735,7 @@ fn portal_cooldown_blocks_queued_reads_and_survives_logout() {
     let (notified_tx, notified) = mpsc::channel();
     let mut app = App::<Fake>::default();
     app.sign_in(
-        move || {
-            Ok(Fake {
-                entered: entered_tx,
-                release,
-            })
-        },
+        move || Ok(Fake::new(entered_tx, release)),
         Role::Parent,
         "synthetic-user".into(),
         "synthetic-password".into(),
@@ -756,12 +826,7 @@ fn student_switch_replaces_a_queued_request_without_blocking() {
     let (notify_tx, notify) = mpsc::channel();
     let mut app = App::<Fake>::default();
     app.sign_in(
-        || {
-            Ok(Fake {
-                entered: entered_tx,
-                release,
-            })
-        },
+        || Ok(Fake::new(entered_tx, release)),
         Role::Parent,
         "synthetic-user".into(),
         "synthetic-password".into(),

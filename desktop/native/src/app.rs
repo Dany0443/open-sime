@@ -4,14 +4,14 @@ use std::{
     collections::{HashMap, VecDeque},
     hash::Hash,
     io,
-    sync::mpsc::TryRecvError,
+    sync::{Arc, mpsc::TryRecvError},
     time::{Duration, Instant},
 };
 
 use crate::{
     LoadError, StudentData, View,
     portal::{
-        Role,
+        DashboardBatch, Role,
         login::{LoginError, Student},
     },
     worker::{AgendaTransport, Cooldown, Event, Worker},
@@ -37,6 +37,7 @@ pub enum SyncState {
 const FOCUS_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
 
 struct Sync<Q> {
+    identity: Arc<()>,
     pending: VecDeque<Q>,
     active: Option<Q>,
     failed: bool,
@@ -227,7 +228,7 @@ where
     }
 
     pub fn refresh(&mut self, query: T::Query) -> bool {
-        self.sync.is_none() && self.refresh_one(query)
+        self.sync.is_none() && self.refresh_one(query, None)
     }
 
     /// Load the visible resource once the preceding read has settled.
@@ -280,6 +281,7 @@ where
             return false;
         }
         self.sync = Some(Sync {
+            identity: Arc::new(()),
             pending,
             active: None,
             failed: false,
@@ -328,7 +330,11 @@ where
             sync.failed |= !sync.pending.is_empty();
         } else {
             while let Some(query) = sync.pending.pop_front() {
-                if self.refresh_one(query.clone()) {
+                let batch = DashboardBatch {
+                    identity: Arc::clone(&sync.identity),
+                    has_more: !sync.pending.is_empty(),
+                };
+                if self.refresh_one(query.clone(), Some(batch)) {
                     sync.active = Some(query);
                     self.sync = Some(sync);
                     return;
@@ -344,7 +350,7 @@ where
         };
     }
 
-    fn refresh_one(&mut self, query: T::Query) -> bool {
+    fn refresh_one(&mut self, query: T::Query, batch: Option<DashboardBatch>) -> bool {
         let (Some(worker), Some(student)) = (&self.worker, &self.selected) else {
             return false;
         };
@@ -356,7 +362,7 @@ where
         let Some(ticket) = data.begin() else {
             return false;
         };
-        if let Err((ticket, error)) = worker.load(ticket, student.clone(), query) {
+        if let Err((ticket, error)) = worker.queue_load(ticket, student.clone(), query, batch) {
             data.finish(ticket, student, Err(error));
             return false;
         }

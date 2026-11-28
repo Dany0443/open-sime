@@ -121,7 +121,7 @@ pub trait LoginTransport: PortalTransport {
     fn landing(&mut self, redirect: Self::Redirect) -> Result<Landing, LoginError>;
 }
 
-pub struct SignedIn<T> {
+pub struct SignedIn<T: PortalTransport> {
     pub initial_student: String,
     pub students: Vec<Student>,
     pub session: PortalSession<T>,
