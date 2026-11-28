@@ -205,6 +205,73 @@ fn sync_app() -> (
 }
 
 #[test]
+fn switching_back_reuses_only_verified_data_and_rejects_the_old_ticket() {
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    assert!(app.refresh(0));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    let verified = app.verified_at(&0).unwrap();
+
+    assert!(app.refresh(0));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    assert!(app.select_student("b"));
+    assert!(matches!(app.data(&0), View::Idle));
+    assert!(app.select_student("a"));
+    assert!(matches!(app.data(&0), View::Loading { previous: Some(value), .. } if value == "a"));
+    assert!(app.load_if_idle(0));
+    release.send(()).unwrap();
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert_eq!(app.verified_at(&0), Some(verified));
+    assert!(matches!(app.data(&0), View::Loading { previous: Some(value), .. } if value == "a"));
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&0), View::Ready(value) if value == "a"));
+
+    assert!(app.select_student("b"));
+    assert!(app.load_if_idle(0));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "b");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&0), View::Ready(value) if value == "b"));
+    assert!(app.select_student("a"));
+    assert!(matches!(app.data(&0), View::Loading { previous: Some(value), .. } if value == "a"));
+    assert!(app.select_student("b"));
+    assert!(matches!(app.data(&0), View::Loading { previous: Some(value), .. } if value == "b"));
+
+    app.logout();
+    assert!(matches!(app.data(&0), View::Idle));
+    assert!(!app.select_student("a"));
+    assert!(!app.select_student("b"));
+
+    let (entered, _) = mpsc::channel();
+    let (_, release) = mpsc::channel();
+    let (notified, notify) = mpsc::channel();
+    app.sign_in(
+        move || Ok(Fake { entered, release }),
+        Role::Parent,
+        "another-synthetic-user".into(),
+        "synthetic-password".into(),
+        move || {
+            let _ = notified.send(());
+        },
+    )
+    .unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert_eq!(app.selected_student(), Some("a"));
+    assert!(matches!(app.data(&0), View::Idle));
+    assert!(app.select_student("b"));
+    assert!(matches!(app.data(&0), View::Idle));
+}
+
+#[test]
 fn a_newly_visible_resource_moves_ahead_of_queued_background_reads() {
     use open_sime_native::app::SyncState;
     let (mut app, entered, release, notify) = sync_app();

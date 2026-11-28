@@ -40,6 +40,11 @@ struct Sync<Q> {
     failed: bool,
 }
 
+struct StudentCache<T: AgendaTransport> {
+    data: HashMap<T::Query, StudentData<T::Data>>,
+    last_complete_sync: Option<Instant>,
+}
+
 pub struct App<T: AgendaTransport> {
     account: AccountState,
     cooldown: Cooldown,
@@ -47,6 +52,7 @@ pub struct App<T: AgendaTransport> {
     students: Vec<Student>,
     selected: Option<String>,
     data: HashMap<T::Query, StudentData<T::Data>>,
+    parked: HashMap<String, StudentCache<T>>,
     sync: Option<Sync<T::Query>>,
     sync_state: SyncState,
     last_complete_sync: Option<Instant>,
@@ -61,6 +67,7 @@ impl<T: AgendaTransport> Default for App<T> {
             students: Vec::new(),
             selected: None,
             data: HashMap::new(),
+            parked: HashMap::new(),
             sync: None,
             sync_state: SyncState::Idle,
             last_complete_sync: None,
@@ -109,6 +116,7 @@ where
         self.students.clear();
         self.selected = None;
         self.data.clear();
+        self.parked.clear();
         self.clear_sync();
         self.account = AccountState::SignedOut;
     }
@@ -191,9 +199,24 @@ where
             if let Some(worker) = &self.worker {
                 worker.discard_pending();
             }
-            self.data.clear();
+            let mut data = std::mem::take(&mut self.data);
+            data.retain(|_, resource| resource.park_verified());
+            if let Some(previous) = self.selected.replace(student.to_owned())
+                && !data.is_empty()
+            {
+                self.parked.insert(
+                    previous,
+                    StudentCache {
+                        data,
+                        last_complete_sync: self.last_complete_sync,
+                    },
+                );
+            }
             self.clear_sync();
-            self.selected = Some(student.to_owned());
+            if let Some(cache) = self.parked.remove(student) {
+                self.data = cache.data;
+                self.last_complete_sync = cache.last_complete_sync;
+            }
         }
         true
     }
@@ -205,16 +228,14 @@ where
     /// Load the visible resource once the preceding read has settled.
     /// Worker replies wake the UI, which can then recheck the current tab.
     pub fn load_if_idle(&mut self, query: T::Query) -> bool {
-        matches!(self.data(&query), View::Idle)
+        self.data.get(&query).is_none_or(StudentData::needs_load)
             && self.retry_after().is_zero()
             && !self.has_pending_load()
             && self.refresh(query)
     }
 
     fn has_pending_load(&self) -> bool {
-        self.data
-            .values()
-            .any(|data| matches!(data.view(), View::Loading { .. }))
+        self.data.values().any(StudentData::is_loading)
     }
 
     /// Refresh the selected student's resources in order, with at most one
@@ -305,7 +326,7 @@ where
         };
         let data = self.data.entry(query.clone()).or_default();
         data.select(student);
-        if matches!(data.view(), View::Loading { .. }) {
+        if data.is_loading() {
             return false;
         }
         let Some(ticket) = data.begin() else {
@@ -326,12 +347,15 @@ where
     /// portal allows requests again.
     pub fn visible_data(&self, query: &T::Query) -> View<'_, T::Data> {
         let view = self.data(query);
-        if matches!(view, View::Idle) {
+        if self.data.get(query).is_none_or(StudentData::needs_load) {
             let retry_after = self.retry_after();
             if !retry_after.is_zero() {
                 return View::Unavailable {
                     error: LoadError::RateLimited { retry_after },
-                    previous: None,
+                    previous: match view {
+                        View::Loading { previous, .. } => previous,
+                        _ => None,
+                    },
                 };
             }
         }

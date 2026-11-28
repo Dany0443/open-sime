@@ -119,6 +119,7 @@ pub struct StudentData<T> {
     preview: Option<T>,
     error: Option<LoadError>,
     pending: Option<Arc<()>>,
+    needs_refresh: bool,
 }
 
 impl<T> Default for StudentData<T> {
@@ -129,6 +130,7 @@ impl<T> Default for StudentData<T> {
             preview: None,
             error: None,
             pending: None,
+            needs_refresh: false,
         }
     }
 }
@@ -149,6 +151,7 @@ impl<T> StudentData<T> {
         self.preview = None;
         self.error = None;
         self.pending = None;
+        self.needs_refresh = false;
     }
 
     pub fn begin(&mut self) -> Option<Request> {
@@ -157,7 +160,26 @@ impl<T> StudentData<T> {
         self.pending = Some(Arc::clone(&ticket));
         self.preview = None;
         self.error = None;
+        self.needs_refresh = false;
         Some(Request(ticket))
+    }
+
+    /// Keep only verified data when leaving the student. In-flight replies
+    /// from before the switch may never update a restored snapshot.
+    pub(crate) fn park_verified(&mut self) -> bool {
+        self.pending = None;
+        self.preview = None;
+        self.error = None;
+        self.needs_refresh = self.verified.is_some();
+        self.needs_refresh
+    }
+
+    pub(crate) fn is_loading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub(crate) fn needs_load(&self) -> bool {
+        self.needs_refresh || matches!(self.view(), View::Idle)
     }
 
     /// Returns whether the request was current and its outcome was applied.
@@ -240,7 +262,7 @@ impl<T> StudentData<T> {
 
     pub fn view(&self) -> View<'_, T> {
         let previous = self.verified.as_ref().map(|(data, _)| data);
-        if self.pending.is_some() {
+        if self.is_loading() || self.needs_refresh {
             View::Loading {
                 previous,
                 preview: self.preview.as_ref(),
