@@ -307,6 +307,23 @@ struct ActivePortal {
     first_page: Option<StudentPage>,
 }
 
+fn student_targets(
+    identities: &StudentIdentity,
+    navigation: Vec<NavigationLink>,
+) -> impl Iterator<Item = (Student, PortalUrl)> + '_ {
+    navigation.into_iter().filter_map(|link| {
+        let id = identities.canonical(&link.student.id)?.to_owned();
+        let url = PortalUrl::parse(&link.href).ok()?;
+        Some((
+            Student {
+                id,
+                name: link.student.name,
+            },
+            url,
+        ))
+    })
+}
+
 impl<H, D> PortalClient<H, D> {
     pub(super) fn session_material(&self) -> Option<(&H, &DashboardRedirect)> {
         self.active
@@ -402,21 +419,12 @@ impl<H: PortalHttp, D: PortalDocuments> LoginTransport for PortalClient<H, D> {
             .to_owned();
         let mut links = HashMap::new();
         let mut parent_links = Vec::new();
-        for link in parsed.navigation {
-            let Some(id) = identities.canonical(&link.student.id) else {
-                continue;
-            };
-            let Ok(url) = PortalUrl::parse(&link.href) else {
-                continue;
-            };
-            // The document adapter extracts only checksummed student links.
-            if let std::collections::hash_map::Entry::Vacant(slot) = links.entry(id.to_owned()) {
+        for (student, url) in student_targets(&identities, parsed.navigation) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = links.entry(student.id.clone())
+            {
                 slot.insert(url);
-                if id != current {
-                    parent_links.push(Student {
-                        id: id.to_owned(),
-                        name: link.student.name,
-                    });
+                if student.id != current {
+                    parent_links.push(student);
                 }
             }
         }
@@ -462,12 +470,10 @@ impl<H: PortalHttp, D: PortalDocuments> PortalTransport for PortalClient<H, D> {
             });
         }
         let is_current = active.current.as_deref() == Some(&requested);
-        let url = if is_current {
-            active.redirect.endpoint()
-        } else if let Some(link) = active.links.get(&requested) {
+        let url = if let Some(link) = active.links.get(&requested) {
             link
-        } else if requested == active.landing_student && active.links.is_empty() {
-            // A single-student account can recover after a failed dashboard GET.
+        } else if is_current || (requested == active.landing_student && active.links.is_empty()) {
+            // Some landing pages omit a checksummed link for their own student.
             active.redirect.endpoint()
         } else {
             return Err(SessionError::UnauthorizedStudent);
@@ -489,6 +495,12 @@ impl<H: PortalHttp, D: PortalDocuments> PortalTransport for PortalClient<H, D> {
             &parsed.student.id,
             parsed.current_navigation.as_deref(),
         )?;
+        // Only a verified dashboard can refresh navigation for the known students.
+        let mut refreshed_links = HashMap::new();
+        for (student, url) in student_targets(&active.identities, parsed.navigation) {
+            refreshed_links.entry(student.id).or_insert(url);
+        }
+        active.links.extend(refreshed_links);
         active.current = Some(owner.clone());
         let page = StudentPage {
             response,

@@ -23,6 +23,10 @@ const ACCEPT: &str = "/ords/wwv_flow.accept";
 const LANDING: &str = "/ords/r/agenda/main/main-page?session=999999";
 const SWITCH_A: &str = "/ords/f?p=AGENDA:1:999999::NO::P1_ELEVE_ID:ID_501&cs=CHECKSUM_SANITIZED";
 const SWITCH_B: &str = "/ords/f?p=AGENDA:1:999999::NO::P1_ELEVE_ID:ID_601&cs=CHECKSUM_SANITIZED";
+const SWITCH_A_FRESH: &str =
+    "/ords/f?p=AGENDA:1:999999::NO::P1_ELEVE_ID:ID_501&cs=CHECKSUM_REFRESHED";
+const SWITCH_B_FRESH: &str =
+    "/ords/f?p=AGENDA:1:999999::NO::P1_ELEVE_ID:ID_601&cs=CHECKSUM_REFRESHED";
 
 type ExpectedRequest = (&'static str, &'static str, &'static str);
 
@@ -140,9 +144,24 @@ impl PortalDocuments for Documents {
 
     fn dashboard(&self, body: &str) -> Result<ParsedDashboard, SessionError> {
         let (raw, current) = match body {
-            "a" | "a with inline semester two" => ("ID_101", "ID_501"),
-            "b" => ("ID_201", "ID_601"),
+            "a" | "a with inline semester two" | "a with replaced links" => ("ID_101", "ID_501"),
+            "b" | "b with replaced links" => ("ID_201", "ID_601"),
+            "only student" => {
+                return Ok(ParsedDashboard {
+                    student: Student {
+                        id: "ID_101".into(),
+                        name: None,
+                    },
+                    current_navigation: None,
+                    navigation: vec![],
+                });
+            }
             _ => return Err(SessionError::IncompleteDashboard),
+        };
+        let (link_a, link_b) = if body.ends_with("with replaced links") {
+            (SWITCH_A_FRESH, SWITCH_B_FRESH)
+        } else {
+            (SWITCH_A, SWITCH_B)
         };
         Ok(ParsedDashboard {
             student: Student {
@@ -150,7 +169,7 @@ impl PortalDocuments for Documents {
                 name: None,
             },
             current_navigation: Some(current.into()),
-            navigation: [("ID_501", SWITCH_A), ("ID_601", SWITCH_B)]
+            navigation: [("ID_501", link_a), ("ID_601", link_b)]
                 .into_iter()
                 .map(|(id, href)| NavigationLink {
                     student: Student {
@@ -165,16 +184,16 @@ impl PortalDocuments for Documents {
 }
 
 #[test]
-fn direct_client_reuses_landing_then_switches_and_verifies_each_student() {
+fn direct_client_reuses_landing_then_refreshes_verified_student_links() {
     let expected = Rc::new(RefCell::new(VecDeque::from([
         ("GET", PUBLIC, "public"),
         ("GET", DIALOG, "form"),
         ("POST", ACCEPT, "login accepted"),
         ("GET", LANDING, "a"),
-        ("GET", SWITCH_B, "a"),
-        ("GET", SWITCH_B, "b"),
-        ("GET", LANDING, "b"),
-        ("GET", SWITCH_A, "a"),
+        ("GET", SWITCH_B, "a with replaced links"),
+        ("GET", SWITCH_B, "b with replaced links"),
+        ("GET", SWITCH_B_FRESH, "b with replaced links"),
+        ("GET", SWITCH_A_FRESH, "a"),
     ])));
     let portal = PortalClient::new(
         Script {
@@ -197,6 +216,41 @@ fn direct_client_reuses_landing_then_switches_and_verifies_each_student() {
     assert_eq!(read("id_601"), Err(SessionError::StudentMismatch));
     assert_eq!(read("id_601"), Ok("ID_201".into()));
     assert_eq!(read("id_601"), Ok("ID_201".into()));
+    assert_eq!(read("id_101"), Ok("ID_101".into()));
+    assert!(expected.borrow().is_empty());
+}
+
+#[test]
+fn a_single_student_without_a_link_can_recover_through_the_landing_page() {
+    let expected = Rc::new(RefCell::new(VecDeque::from([
+        ("GET", PUBLIC, "public"),
+        ("GET", DIALOG, "form"),
+        ("POST", ACCEPT, "login accepted"),
+        ("GET", LANDING, "only student"),
+        ("GET", LANDING, "not a dashboard"),
+        ("GET", LANDING, "only student"),
+    ])));
+    let portal = PortalClient::new(
+        Script {
+            expected: expected.clone(),
+        },
+        Documents {
+            action: "wwv_flow.accept",
+        },
+    );
+    let mut signed = sign_in(portal, Role::Parent, "synthetic-user", "test-password").unwrap();
+    assert_eq!(signed.students.len(), 1);
+    let mut read = |student| {
+        signed
+            .session
+            .read(student, |_, page| Ok(page.raw_student.clone()))
+    };
+    assert_eq!(read("id_101"), Ok("ID_101".into()));
+    assert_eq!(read("id_101"), Err(SessionError::IncompleteDashboard));
+    assert_eq!(
+        read("unlisted-student"),
+        Err(SessionError::UnauthorizedStudent)
+    );
     assert_eq!(read("id_101"), Ok("ID_101".into()));
     assert!(expected.borrow().is_empty());
 }

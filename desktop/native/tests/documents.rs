@@ -717,10 +717,7 @@ fn concrete_documents_load_reports_and_calendar_for_two_students() {
                     assert_eq!(request.field("x02"), Some("20260901000000"));
                     assert_eq!(request.field("x03"), Some("20261024235959"));
                 }
-                assert!(
-                    referer.as_str().contains("ID_601")
-                        || referer.as_str().contains("main-page?session=")
-                );
+                assert!(referer.as_str().contains("ID_601"));
                 return self.get(request.endpoint());
             }
             assert_eq!(
