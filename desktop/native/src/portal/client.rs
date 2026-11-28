@@ -6,7 +6,7 @@ use crate::{
     grades::Period,
     overview::Overview,
     subject::Subject,
-    timetable::{CalendarRange, Lesson, Timetable},
+    timetable::{CalendarRange, Lesson, LocalDate, Timetable},
     worker::AgendaTransport,
 };
 
@@ -124,6 +124,36 @@ pub enum PortalQuery {
     Overview,
     Timetable(CalendarRange),
     Grades,
+}
+
+impl PortalQuery {
+    /// One dashboard, both grade periods and the school week. If a different
+    /// week is open in Timetable, include that week in the explicit refresh.
+    pub fn for_sync(today: LocalDate, viewed_day: Option<LocalDate>) -> impl Iterator<Item = Self> {
+        let current = CalendarRange::school_week(today).ok();
+        let viewed = viewed_day
+            .and_then(|day| CalendarRange::school_week(day).ok())
+            .filter(|week| Some(*week) != current);
+        [Self::Overview, Self::Grades]
+            .into_iter()
+            .chain(current.into_iter().chain(viewed).map(Self::Timetable))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn sync_queries_include_only_distinct_relevant_weeks() {
+    let date = |value: &str| value.parse().unwrap();
+    let today = date("2026-11-25");
+    let current = PortalQuery::Timetable(CalendarRange::school_week(today).unwrap());
+    let historical_day = date("2026-10-14");
+    let historical = PortalQuery::Timetable(CalendarRange::school_week(historical_day).unwrap());
+    let base = [PortalQuery::Overview, PortalQuery::Grades, current];
+    assert!(PortalQuery::for_sync(today, None).eq(base));
+    assert!(PortalQuery::for_sync(today, Some(date("2026-11-27"))).eq(base));
+    assert!(
+        PortalQuery::for_sync(today, Some(historical_day)).eq(base.into_iter().chain([historical]))
+    );
 }
 
 pub enum PortalData {

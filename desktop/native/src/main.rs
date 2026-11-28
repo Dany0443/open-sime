@@ -15,7 +15,7 @@ use eframe::egui::{self, RichText};
 use locale::{Locale, Message};
 use open_sime_native::{
     View,
-    app::{AccountState, App},
+    app::{AccountState, App, SyncState},
     grades::Period,
     portal::{
         Role,
@@ -74,8 +74,6 @@ struct Desktop {
     student_labels: HashMap<String, student_switcher::StudentLabels>,
     subject_details: Option<(String, String, egui::Id)>,
     restore_subject_focus: Option<egui::Id>,
-    home_schedule_refresh: bool,
-    profile_refresh: [bool; 2],
     section: Section,
     day: LocalDate,
     period: Option<Period>,
@@ -94,8 +92,6 @@ impl Desktop {
             student_labels: HashMap::new(),
             subject_details: None,
             restore_subject_focus: None,
-            home_schedule_refresh: false,
-            profile_refresh: [false; 2],
             section: Section::Home,
             day: today(),
             period: None,
@@ -522,8 +518,6 @@ impl Desktop {
         });
         if logout {
             self.student_labels.clear();
-            self.home_schedule_refresh = false;
-            self.profile_refresh = [false; 2];
             self.period = None;
             self.agenda.logout();
             self.username.clear();
@@ -545,8 +539,6 @@ impl Desktop {
             student = next;
         }
         if self.agenda.selected_student() != Some(student.as_str()) {
-            self.home_schedule_refresh = false;
-            self.profile_refresh = [false; 2];
             self.period = None;
             ui.ctx().request_repaint();
         }
@@ -561,22 +553,32 @@ impl Desktop {
             ui.ctx()
                 .request_repaint_after(Duration::from_secs(60 - seconds % 60));
         }
+        let sync = self.agenda.sync_state();
         ui.horizontal_wrapped(|ui| {
             let wait = self.agenda.retry_after();
             if ui
                 .add_enabled(
-                    wait.is_zero(),
-                    egui::Button::new(locale.text(Message::SyncNow)),
+                    wait.is_zero() && sync != SyncState::Running,
+                    egui::Button::new(locale.text(if sync == SyncState::Running {
+                        Message::SyncSyncing
+                    } else {
+                        Message::SyncNow
+                    })),
                 )
                 .clicked()
             {
-                self.agenda.refresh(self.query());
-                if self.section == Section::Profile {
-                    self.profile_refresh = [true; 2];
-                }
-                if self.section == Section::Home {
-                    self.home_schedule_refresh = true;
-                }
+                self.agenda.sync(PortalQuery::for_sync(
+                    now.day,
+                    (self.section == Section::Timetable).then_some(self.day),
+                ));
+                ui.ctx().request_repaint();
+            }
+            let grades_partial = matches!(
+                self.agenda.data(&PortalQuery::Grades),
+                View::Ready(PortalData::Grades(book)) if book.first.is_err() || book.second.is_err()
+            );
+            if sync == SyncState::Incomplete || (sync == SyncState::Complete && grades_partial) {
+                ui.label(locale.text(Message::SyncIncomplete));
             }
             if !wait.is_zero() {
                 ui.label(locale.format(
@@ -587,25 +589,23 @@ impl Desktop {
             }
         });
         let query = self.query();
-        if matches!(self.agenda.data(&query), View::Idle) && self.agenda.retry_after().is_zero() {
-            self.agenda.refresh(query);
-        }
         let today_schedule = CalendarRange::school_week(now.day)
             .ok()
             .map(PortalQuery::Timetable);
-        if self.section == Section::Home
-            && !matches!(self.agenda.data(&query), View::Idle | View::Loading { .. })
-            && self.agenda.retry_after().is_zero()
-            && let Some(schedule) = today_schedule
-            && (std::mem::take(&mut self.home_schedule_refresh)
-                || matches!(self.agenda.data(&schedule), View::Idle))
-        {
-            self.agenda.refresh(schedule);
-        }
-        if self.section == Section::Profile {
-            self.load_teacher_sources(today_schedule);
-        } else {
-            self.profile_refresh = [false; 2];
+        if self.agenda.sync_state() != SyncState::Running && self.agenda.retry_after().is_zero() {
+            if matches!(self.agenda.data(&query), View::Idle) {
+                self.agenda.refresh(query);
+            }
+            if self.section == Section::Home
+                && !matches!(self.agenda.data(&query), View::Idle | View::Loading { .. })
+                && let Some(schedule) = today_schedule
+                && matches!(self.agenda.data(&schedule), View::Idle)
+            {
+                self.agenda.refresh(schedule);
+            }
+            if self.section == Section::Profile {
+                self.load_teacher_sources(today_schedule);
+            }
         }
         ui.separator();
         let selected = egui::ScrollArea::vertical()
@@ -814,11 +814,9 @@ impl Desktop {
             return;
         }
         // The existing worker verifies ownership and serializes portal reads.
-        // Request each missing or explicitly refreshed source only once.
-        for (query, force) in queries.into_iter().zip(&mut self.profile_refresh) {
-            if let Some(query) = query
-                && (std::mem::take(force) || matches!(self.agenda.data(&query), View::Idle))
-            {
+        // Request each missing source only once.
+        for query in queries.into_iter().flatten() {
+            if matches!(self.agenda.data(&query), View::Idle) {
                 self.agenda.refresh(query);
                 break;
             }
@@ -974,8 +972,6 @@ impl eframe::App for Desktop {
         let signed_in = self.agenda.account_state() == AccountState::SignedIn;
         if !signed_in {
             self.student_labels.clear();
-            self.home_schedule_refresh = false;
-            self.profile_refresh = [false; 2];
             self.period = None;
         }
         if signed_in {

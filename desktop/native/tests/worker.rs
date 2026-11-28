@@ -78,6 +78,9 @@ impl AgendaTransport for Fake {
         if query == 2 {
             return Err(SessionError::Expired);
         }
+        if query == 4 {
+            return Err(SessionError::Unavailable);
+        }
         Ok(page.clone())
     }
 }
@@ -94,6 +97,99 @@ fn setup() -> (Worker<Fake>, mpsc::Receiver<String>, mpsc::Sender<()>) {
     )
     .unwrap();
     (worker, entered_rx, release_tx)
+}
+
+fn sync_app() -> (
+    open_sime_native::app::App<Fake>,
+    mpsc::Receiver<String>,
+    mpsc::Sender<()>,
+    mpsc::Receiver<()>,
+) {
+    let (entered_tx, entered) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel();
+    let (notify_tx, notify) = mpsc::channel();
+    let mut app = open_sime_native::app::App::<Fake>::default();
+    app.sign_in(
+        || {
+            Ok(Fake {
+                entered: entered_tx,
+                release,
+            })
+        },
+        Role::Parent,
+        "synthetic-user".into(),
+        "synthetic-password".into(),
+        move || {
+            let _ = notify_tx.send(());
+        },
+    )
+    .unwrap();
+    notify.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.poll();
+    (app, entered, release_tx, notify)
+}
+
+#[test]
+fn sync_waits_for_startup_and_refreshes_every_resource_once() {
+    use open_sime_native::app::SyncState;
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    assert!(app.refresh(9));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    assert!(app.sync([0, 1, 4, 1, 5]));
+    assert_eq!(app.sync_state(), SyncState::Running);
+    assert!(!app.sync([0, 1]));
+    assert!(!app.refresh(7));
+    assert!(matches!(app.data(&0), View::Idle));
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+
+    for query in [0, 1, 4, 5] {
+        assert!(matches!(app.data(&query), View::Loading { .. }));
+        assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+        release.send(()).unwrap();
+        notify.recv_timeout(timeout).unwrap();
+        app.poll();
+    }
+    assert_eq!(app.sync_state(), SyncState::Incomplete);
+    assert!(matches!(app.data(&4), View::Unavailable { .. }));
+    for query in [0, 1, 5, 9] {
+        assert!(matches!(app.data(&query), View::Ready(value) if value == "a"));
+    }
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert!(app.sync([0]));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert_eq!(app.sync_state(), SyncState::Complete);
+}
+
+#[test]
+fn sync_drops_remaining_requests_on_student_switch_or_rate_limit() {
+    use open_sime_native::app::SyncState;
+    let (mut app, entered, release, notify) = sync_app();
+    let timeout = Duration::from_secs(2);
+    assert!(app.sync([0, 1]));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "a");
+    assert!(app.select_student("b"));
+    assert_eq!(app.sync_state(), SyncState::Idle);
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert!(matches!(app.data(&0), View::Idle));
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+    assert!(app.sync([3, 1]));
+    assert_eq!(entered.recv_timeout(timeout).unwrap(), "b");
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    assert_eq!(app.sync_state(), SyncState::Incomplete);
+    assert!(matches!(app.data(&1), View::Idle));
+    assert!(!app.retry_after().is_zero());
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 
 fn next_event(worker: &Worker<Fake>) -> Event<u8, String> {

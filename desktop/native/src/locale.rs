@@ -358,6 +358,7 @@ strings! {
     SyncFailed => ["Sincronizarea datelor de pe pagina Acasă a eșuat.", "Не удалось синхронизировать данные главной страницы.", "Could not sync the Home dashboard."],
     SyncNow => ["Sincronizează acum", "Синхронизировать сейчас", "Sync now"],
     SyncSyncing => ["Se sincronizează", "Синхронизация...", "Syncing..."],
+    SyncIncomplete => ["Nu toate datele au putut fi actualizate.", "Не все данные удалось обновить.", "Some data could not be refreshed."],
     TabAbsences => ["Absențe", "Пропуски", "Absences"],
     TabHome => ["Acasă", "Главная", "Home"],
     TabHomework => ["Teme", "Домашние задания", "Homework"],

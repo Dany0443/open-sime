@@ -1,6 +1,12 @@
 //! UI-facing state for the native desktop session.
 
-use std::{collections::HashMap, hash::Hash, io, sync::mpsc::TryRecvError, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    hash::Hash,
+    io,
+    sync::mpsc::TryRecvError,
+    time::Duration,
+};
 
 use crate::{
     LoadError, StudentData, View,
@@ -20,6 +26,20 @@ pub enum AccountState {
     SessionExpired,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SyncState {
+    Idle,
+    Running,
+    Complete,
+    Incomplete,
+}
+
+struct Sync<Q> {
+    pending: VecDeque<Q>,
+    active: Option<Q>,
+    failed: bool,
+}
+
 pub struct App<T: AgendaTransport> {
     account: AccountState,
     cooldown: Cooldown,
@@ -27,6 +47,8 @@ pub struct App<T: AgendaTransport> {
     students: Vec<Student>,
     selected: Option<String>,
     data: HashMap<T::Query, StudentData<T::Data>>,
+    sync: Option<Sync<T::Query>>,
+    sync_state: SyncState,
 }
 
 impl<T: AgendaTransport> Default for App<T> {
@@ -38,6 +60,8 @@ impl<T: AgendaTransport> Default for App<T> {
             students: Vec::new(),
             selected: None,
             data: HashMap::new(),
+            sync: None,
+            sync_state: SyncState::Idle,
         }
     }
 }
@@ -83,6 +107,7 @@ where
         self.students.clear();
         self.selected = None;
         self.data.clear();
+        self.clear_sync();
         self.account = AccountState::SignedOut;
     }
 
@@ -121,6 +146,7 @@ where
                 }
             }
         }
+        self.advance_sync();
     }
 
     pub fn retry_after(&self) -> Duration {
@@ -148,12 +174,86 @@ where
                 worker.discard_pending();
             }
             self.data.clear();
+            self.clear_sync();
             self.selected = Some(student.to_owned());
         }
         true
     }
 
     pub fn refresh(&mut self, query: T::Query) -> bool {
+        self.sync.is_none() && self.refresh_one(query)
+    }
+
+    /// Refresh the selected student's resources in order, with at most one
+    /// load in flight. Only an explicit sync starts this batch.
+    pub fn sync(&mut self, queries: impl IntoIterator<Item = T::Query>) -> bool {
+        if self.account != AccountState::SignedIn
+            || self.sync.is_some()
+            || !self.retry_after().is_zero()
+        {
+            return false;
+        }
+        let mut pending = VecDeque::new();
+        for query in queries {
+            if !pending.contains(&query) {
+                pending.push_back(query);
+            }
+        }
+        if pending.is_empty() {
+            return false;
+        }
+        self.sync = Some(Sync {
+            pending,
+            active: None,
+            failed: false,
+        });
+        self.sync_state = SyncState::Running;
+        self.advance_sync();
+        true
+    }
+
+    pub fn sync_state(&self) -> SyncState {
+        self.sync_state
+    }
+
+    fn clear_sync(&mut self) {
+        self.sync = None;
+        self.sync_state = SyncState::Idle;
+    }
+
+    fn advance_sync(&mut self) {
+        if self.sync.is_none()
+            || self
+                .data
+                .values()
+                .any(|data| matches!(data.view(), View::Loading { .. }))
+        {
+            return;
+        }
+        let mut sync = self.sync.take().expect("running sync");
+        if let Some(query) = sync.active.take() {
+            sync.failed |= !matches!(self.data(&query), View::Ready(_));
+        }
+        if !self.retry_after().is_zero() {
+            sync.failed |= !sync.pending.is_empty();
+        } else {
+            while let Some(query) = sync.pending.pop_front() {
+                if self.refresh_one(query.clone()) {
+                    sync.active = Some(query);
+                    self.sync = Some(sync);
+                    return;
+                }
+                sync.failed = true;
+            }
+        }
+        self.sync_state = if sync.failed {
+            SyncState::Incomplete
+        } else {
+            SyncState::Complete
+        };
+    }
+
+    fn refresh_one(&mut self, query: T::Query) -> bool {
         let (Some(worker), Some(student)) = (&self.worker, &self.selected) else {
             return false;
         };
