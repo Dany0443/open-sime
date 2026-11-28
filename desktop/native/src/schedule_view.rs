@@ -66,6 +66,37 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
     let Some(week) = SchoolWeek::current(today) else {
         return;
     };
+    let picker_id = ui.make_persistent_id("timetable-weekdays");
+    let day_id = |day| picker_id.with(day);
+    let focus = ui.memory(|memory| {
+        memory
+            .focused()
+            .filter(|_| memory.allows_interaction(ui.layer_id()))
+    });
+    if let Some(focus) = focus
+        && let Some(day) = (0..5)
+            .filter_map(|index| week.first.shift_days(index))
+            .find(|day| day_id(*day) == focus)
+    {
+        let delta = ui.input_mut(|input| {
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                Some(-1)
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                Some(1)
+            } else {
+                None
+            }
+        });
+        if let Some(delta) = delta {
+            ui.memory_mut(|memory| {
+                memory.move_focus(egui::FocusDirection::None);
+                if let Some(day) = week.step(day, delta) {
+                    *selected = day;
+                    memory.request_focus(day_id(day));
+                }
+            });
+        }
+    }
     let p = Palette::current(ui.ctx());
     let width = ui.available_width();
     let arrows_inline = width >= 7.0 * 48.0;
@@ -109,8 +140,8 @@ pub fn picker(ui: &mut egui::Ui, selected: &mut LocalDate, today: LocalDate) {
                 } else {
                     locale.long_date(day)
                 };
-                let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(width_of_day, 62.0), egui::Sense::click());
+                let (_, rect) = ui.allocate_space(egui::vec2(width_of_day, 62.0));
+                let response = ui.interact(rect, day_id(day), egui::Sense::click());
                 let options = appearance::options(ui.ctx());
                 let progress = ui.ctx().animate_bool_with_time_and_easing(
                     response.id,
@@ -614,6 +645,68 @@ mod tests {
                     weekday.toggled() == Some(egui::accesskit::Toggled::True),
                     day == selected_day
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn weekday_arrow_keys_select_and_focus_adjacent_days() {
+        for width in [280.0, 720.0] {
+            let today = date("2026-01-05");
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            ctx.enable_accesskit();
+            let mut selected = today;
+            let mut frame = |key: Option<egui::Key>| {
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 720.0),
+                        )),
+                        events: key
+                            .map(|key| egui::Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: egui::Modifiers::NONE,
+                            })
+                            .into_iter()
+                            .collect(),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default()
+                            .show(ctx, |ui| picker(ui, &mut selected, today));
+                    },
+                );
+                (selected, output.platform_output.accesskit_update.unwrap())
+            };
+            let (_, initial) = frame(None);
+            let id = |offset| {
+                let label = Locale::Ro.long_date(today.shift_days(offset).unwrap());
+                initial
+                    .nodes
+                    .iter()
+                    .find(|(_, node)| node.label().is_some_and(|text| text.starts_with(&label)))
+                    .unwrap()
+                    .0
+            };
+            let (_, focused) = frame(Some(egui::Key::Tab));
+            assert_eq!(focused.focus, id(0));
+            for (key, offset) in [
+                (egui::Key::ArrowLeft, 0),
+                (egui::Key::ArrowRight, 1),
+                (egui::Key::ArrowRight, 2),
+                (egui::Key::ArrowRight, 3),
+                (egui::Key::ArrowRight, 4),
+                (egui::Key::ArrowRight, 4),
+                (egui::Key::ArrowLeft, 3),
+            ] {
+                let (selected, focus) = frame(Some(key));
+                assert_eq!(selected, today.shift_days(offset).unwrap());
+                assert_eq!(focus.focus, id(offset));
             }
         }
     }
