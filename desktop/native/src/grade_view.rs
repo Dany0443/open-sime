@@ -406,6 +406,9 @@ fn subject_link(
                 .wrap()
                 .min_size(egui::vec2(0.0, 48.0)),
             );
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_has_popup(egui::accesskit::HasPopup::Dialog);
+            });
             if response.clicked() {
                 opened = Some(response.id);
             }
@@ -759,22 +762,31 @@ pub fn details(
             let ui = &mut content;
             let close = ui
                 .horizontal_top(|ui| {
-                    let available = ui.available_width() - 56.0;
-                    ui.vertical(|ui| {
-                        ui.set_width(available);
-                        ui.label(locale.text(Message::SubjectDetails));
-                        ui.label(appearance::display(label, 28.0));
-                        if let Some(teacher) = &details.subject.teacher {
-                            ui.label(RichText::new(teacher).color(p.muted));
-                        }
-                    });
+                    let available = ui.available_width() - 48.0 - ui.spacing().item_spacing.x;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(available, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.label(locale.text(Message::SubjectDetails));
+                            ui.add(egui::Label::new(appearance::display(label, 28.0)).wrap());
+                            if let Some(teacher) = &details.subject.teacher {
+                                ui.add(
+                                    egui::Label::new(RichText::new(teacher).color(p.muted)).wrap(),
+                                );
+                            }
+                        },
+                    );
+                    let close_label = locale.text(Message::SubjectClose);
                     let close = ui
-                        .add_sized(
-                            [48.0, 48.0],
+                        .add(
                             egui::Button::new(RichText::new("×").size(24.0).color(p.muted))
-                                .frame(false),
+                                .frame(false)
+                                .min_size(egui::Vec2::splat(48.0)),
                         )
-                        .on_hover_text(locale.text(Message::SubjectClose));
+                        .on_hover_text(close_label);
+                    close.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, close_label)
+                    });
                     if opening {
                         close.request_focus();
                     }
@@ -1171,6 +1183,70 @@ mod tests {
         assert_eq!(reduced.opacity(0.0, true), 1.0);
         reduced.close(0.01, 1.0);
         assert_eq!(reduced.opacity(0.01, true), 0.0);
+    }
+
+    #[test]
+    fn subject_sheet_close_is_named_and_fits_beside_long_titles() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        appearance::configure(
+            &ctx,
+            appearance::AppearanceOptions {
+                reduce_motion: true,
+                ..Default::default()
+            },
+        );
+        Locale::En.apply(&ctx);
+        ctx.enable_accesskit();
+        let name = "Synthetic subject with a long name that needs to wrap over several lines";
+        let teacher =
+            "Synthetic teacher with a long name that needs to wrap beside the close button";
+        let book = Gradebook::new(
+            Ok(vec![subject(name, teacher, Period::First)]),
+            Ok(Vec::new()),
+        );
+        let width = 304.0;
+        let height = 440.0;
+        let mut motion = SheetMotion::default();
+        let mut close_found = false;
+        for time in [0.0, 0.1] {
+            let output = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, height),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    assert!(!details(
+                        ctx,
+                        "synthetic",
+                        name,
+                        &book,
+                        DetailSources::default(),
+                        &mut motion
+                    ));
+                },
+            );
+            if let Some(update) = output.platform_output.accesskit_update {
+                for (_, node) in update.nodes {
+                    if node.label() == Some(Locale::En.text(Message::SubjectClose)) {
+                        assert_eq!(node.role(), egui::accesskit::Role::Button);
+                        let bounds = node.bounds().unwrap();
+                        assert!(bounds.x0 >= 0.0 && bounds.x1 <= f64::from(width));
+                        assert!(bounds.y0 >= 0.0 && bounds.y1 <= f64::from(height));
+                        assert!(
+                            bounds.width() >= 48.0 && bounds.height() >= 48.0,
+                            "close button bounds: {bounds:?}"
+                        );
+                        close_found = true;
+                    }
+                }
+            }
+        }
+        assert!(close_found);
     }
 
     #[test]
