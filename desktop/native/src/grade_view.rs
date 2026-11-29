@@ -536,7 +536,7 @@ pub fn dashboard_grades(
     selected
 }
 
-fn subject_button(
+pub(crate) fn subject_button(
     ui: &mut egui::Ui,
     key: egui::Id,
     label: &str,

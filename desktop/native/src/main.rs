@@ -982,32 +982,6 @@ fn view_entrance(
     (entering, egui::lerp(0.84..=1.0, progress.clamp(0.0, 1.0)))
 }
 
-fn cubic_ease(progress: f32, x1: f32, x2: f32) -> f32 {
-    cubic_bezier(progress, [x1, 1.0], [x2, 1.0])
-}
-
-fn cubic_bezier(progress: f32, [x1, y1]: [f32; 2], [x2, y2]: [f32; 2]) -> f32 {
-    if progress == 0.0 || progress == 1.0 {
-        return progress;
-    }
-    // Solve x(t) for the elapsed fraction, then sample y at that position.
-    let mut lower = 0.0;
-    let mut upper = 1.0;
-    for _ in 0..12 {
-        let t = (lower + upper) * 0.5;
-        let s = 1.0 - t;
-        let x = 3.0 * (x1 * s * s * t + x2 * s * t * t) + t * t * t;
-        if x < progress {
-            lower = t;
-        } else {
-            upper = t;
-        }
-    }
-    let t = (lower + upper) * 0.5;
-    let s = 1.0 - t;
-    3.0 * (y1 * s * s * t + y2 * s * t * t) + t * t * t
-}
-
 fn focus_login_field(field: &egui::Response) {
     field.request_focus();
     field.scroll_to_me(None);

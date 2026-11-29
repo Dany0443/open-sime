@@ -12,6 +12,7 @@ use crate::{
     appearance::{self, Palette},
     grade_view,
     locale::{Locale, Message},
+    motion,
     schedule_view::{chip, hour},
 };
 
@@ -219,6 +220,7 @@ fn subject_groups(
     p: Palette,
 ) -> Option<Selection> {
     let locale = Locale::current(ui.ctx());
+    let reduced = appearance::options(ui.ctx()).reduce_motion;
     let mut grouped = std::collections::BTreeMap::<&str, Vec<&Absence>>::new();
     for &record in records {
         grouped.entry(&record.subject).or_default().push(record);
@@ -235,7 +237,6 @@ fn subject_groups(
                 id,
                 false,
             );
-            let open = state.is_open();
             let counts = rows.iter().fold([0; 3], |mut counts, row| {
                 counts[match row.status {
                     Status::Excused => 0,
@@ -282,12 +283,8 @@ fn subject_groups(
             };
             let mut title = |ui: &mut egui::Ui| {
                 if grade_view::has_subject(reports, subject) {
-                    let result = ui.add(
-                        egui::Button::new(appearance::display(subject, 16.0).color(p.primary))
-                            .frame(false)
-                            .wrap()
-                            .min_size(egui::vec2(0.0, 48.0)),
-                    );
+                    let result =
+                        grade_view::subject_button(ui, id.with("details"), subject, 16.0, p);
                     if result.clicked() {
                         selection = Some((subject.to_owned(), result.id));
                     }
@@ -298,13 +295,18 @@ fn subject_groups(
             let header = ui
                 .scope_builder(
                     egui::UiBuilder::new()
-                        .id_salt("summary")
+                        .id(id.with("summary"))
                         .sense(egui::Sense::click()),
                     |ui| {
                         let width = ui.available_width();
                         ui.set_min_size(egui::vec2(width, 48.0));
                         egui::Frame::new()
-                            .inner_margin(egui::Margin::symmetric(16, 12))
+                            .inner_margin(egui::Margin {
+                                left: 16,
+                                right: 42,
+                                top: 12,
+                                bottom: 12,
+                            })
                             .show(ui, |ui| {
                                 if ui.available_width() < 380.0 {
                                     title(ui);
@@ -329,58 +331,92 @@ fn subject_groups(
                 )
                 .response
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            header.widget_info(|| {
-                egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, subject)
-            });
-            if header.has_focus() {
-                ui.painter().rect_stroke(
-                    header.rect,
-                    8,
-                    egui::Stroke::new(2.0_f32, p.primary),
-                    egui::StrokeKind::Inside,
-                );
-            }
             if header.clicked() {
                 header.request_focus();
                 state.toggle(ui);
-                let now = ui.input(|input| input.time);
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(id.with("opened"), now));
                 state.store(ui.ctx());
             }
-            if state.is_open() {
-                let opened_at = ui
-                    .ctx()
-                    .data(|data| data.get_temp::<f64>(id.with("opened")));
-                let opacity = if appearance::options(ui.ctx()).reduce_motion {
-                    1.0
-                } else {
-                    opened_at.map_or(1.0, |at| {
-                        let elapsed = ui.input(|input| (input.time - at) / 0.16);
-                        crate::cubic_ease(elapsed.clamp(0.0, 1.0) as f32, 0.22, 0.36)
-                    })
-                };
-                if opacity < 1.0 {
-                    ui.ctx().request_repaint();
+            let open = state.is_open();
+            header
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, subject));
+            ui.ctx()
+                .accesskit_node_builder(header.id, |node| node.set_expanded(open));
+            if header.gained_focus() && !ui.clip_rect().contains_rect(header.rect) {
+                header.scroll_to_me(None);
+            }
+            let openness = motion::selection(
+                ui.ctx(),
+                id.with("openness"),
+                open,
+                motion::SPATIAL,
+                reduced,
+            )
+            .clamp(0.0, 1.0);
+            if ui.is_rect_visible(header.rect) {
+                if header.has_focus() {
+                    ui.painter().rect_stroke(
+                        header.rect.shrink(3.0),
+                        20,
+                        egui::Stroke::new(2.0_f32, p.primary),
+                        egui::StrokeKind::Inside,
+                    );
                 }
-                egui::Frame::new()
-                    .inner_margin(egui::Margin {
-                        left: 12,
-                        right: 12,
-                        top: 0,
-                        bottom: 12,
-                    })
-                    .show(ui, |ui| {
-                        ui.multiply_opacity(opacity);
-                        ui.add_space(6.0 * (1.0 - opacity));
-                        for record in rows {
-                            row(ui, record, p);
-                        }
-                    });
+                let center = egui::pos2(header.rect.right() - 23.0, header.rect.center().y);
+                let rotation = egui::emath::Rot2::from_angle(-std::f32::consts::PI * openness);
+                ui.painter().add(egui::Shape::line(
+                    [(-6.0, -3.0), (0.0, 3.0), (6.0, -3.0)]
+                        .map(|(x, y)| center + rotation * egui::vec2(x, y))
+                        .to_vec(),
+                    egui::Stroke::new(2.0_f32, p.muted),
+                ));
+            }
+            if open || openness > 0.0 {
+                absence_group_body(ui, id, openness, &rows, p);
             }
         });
     }
     selection
+}
+
+fn absence_group_body(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    openness: f32,
+    records: &[&Absence],
+    p: Palette,
+) {
+    // Measure the rows at full size and reserve only the portion the spring has revealed.
+    let height_key = id.with("body-height");
+    let mut body = ui.new_child(egui::UiBuilder::new().id_salt(id.with("body")));
+    let max_height = if openness < 1.0 {
+        let measured = ui.ctx().data(|data| data.get_temp::<f32>(height_key));
+        let height = (measured.unwrap_or_default() * openness).round();
+        let mut clip = body.clip_rect();
+        clip.max.y = clip.max.y.min(body.next_widget_position().y + height);
+        body.set_clip_rect(clip);
+        height
+    } else {
+        f32::INFINITY
+    };
+    egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left: 12,
+            right: 12,
+            top: 0,
+            bottom: 12,
+        })
+        .show(&mut body, |ui| {
+            for record in records {
+                row(ui, record, p);
+            }
+        });
+    let mut bounds = body.min_rect();
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(height_key, bounds.height()));
+    if max_height > 0.0 {
+        bounds.max.y = bounds.max.y.min(bounds.min.y + max_height);
+        ui.advance_cursor_after_rect(bounds);
+    }
 }
 
 pub fn row(ui: &mut egui::Ui, record: &Absence, p: Palette) {
@@ -762,6 +798,89 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }]
         ));
+    }
+
+    #[test]
+    fn absence_group_reveals_height_gradually_and_reports_expansion() {
+        use egui::accesskit::{Action, ActionRequest, Role};
+
+        for reduce_motion in [false, true] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            appearance::configure(
+                &ctx,
+                appearance::AppearanceOptions {
+                    reduce_motion,
+                    ..Default::default()
+                },
+            );
+            ctx.enable_accesskit();
+            let record = Absence {
+                id: "synthetic".into(),
+                subject: "Synthetic course".into(),
+                date: "2026-10-01".parse().unwrap(),
+                lesson_number: Some(2),
+                lesson_time: None,
+                period: Period::First,
+                status: Status::Excused,
+            };
+            let frame = |time, events| {
+                let mut height = 0.0;
+                let output = ctx.run(
+                    egui::RawInput {
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        height = egui::CentralPanel::default()
+                            .show(ctx, |ui| {
+                                let top = ui.cursor().top();
+                                subject_groups(ui, &[&record], [None; 3], Palette::current(ctx));
+                                ui.cursor().top() - top
+                            })
+                            .inner;
+                    },
+                );
+                let tree = output.platform_output.accesskit_update.unwrap();
+                let (id, node) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, node)| {
+                        node.role() == Role::Button && node.label() == Some(&record.subject)
+                    })
+                    .unwrap();
+                (height, *id, node.is_expanded())
+            };
+            let (closed, header, initial_state) = frame(0.0, vec![]);
+            let toggle = || {
+                vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                    action: Action::Click,
+                    target: header,
+                    data: None,
+                })]
+            };
+            let (opening, _, open_state) = frame(0.1, toggle());
+            let (expanding, _, _) = frame(0.16, vec![]);
+            let (open, _, _) = frame(0.6, vec![]);
+            let (closing, _, close_state) = frame(0.7, toggle());
+            let (collapsing, _, _) = frame(0.76, vec![]);
+            let (settled, _, _) = frame(1.2, vec![]);
+            assert!(open > closed);
+            assert_eq!(settled, closed);
+            if reduce_motion {
+                assert_eq!(opening, open);
+                assert_eq!(closing, closed);
+            } else {
+                assert_eq!(opening, closed);
+                assert!(closed < expanding && expanding < open);
+                assert_eq!(closing, open);
+                assert!(closed < collapsing && collapsing < open);
+            }
+            assert_eq!(initial_state, Some(false));
+            assert_eq!(open_state, Some(true));
+            assert_eq!(close_state, Some(false));
+        }
     }
 
     #[test]
