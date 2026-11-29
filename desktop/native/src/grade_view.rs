@@ -1315,8 +1315,10 @@ pub fn details(
         return DetailEvent::Closed;
     };
     let bounds = ctx.content_rect();
-    let width = bounds.width().min(640.0);
-    let height = (bounds.height() - 36.0).min(720.0);
+    let width = (bounds.width() * 0.44)
+        .clamp(440.0, 600.0)
+        .min(bounds.width());
+    let height = bounds.height();
     let padding = if bounds.width() < 600.0 { 16 } else { 24 };
     let p = Palette::current(ctx);
     let id = egui::Id::new(("subject-details", student, label));
@@ -1330,31 +1332,32 @@ pub fn details(
     if frame.moving {
         ctx.request_repaint();
     }
-    // Keep the surface connected to the window edge even at the spring's peak.
-    let offset = egui::vec2(0.0, 32.0 * (1.0 - frame.position).clamp(0.0, 1.0));
+    // Keep the panel flush with the right edge when the spring settles.
+    let travel = (bounds.width() - width).clamp(0.0, 96.0);
+    let offset = egui::vec2(travel * (1.0 - frame.position).clamp(0.0, 1.0), 0.0);
     let modal = egui::Modal::new(id)
         .area(
             egui::Modal::default_area(id)
-                .default_size(egui::vec2(width, 240.0))
-                .anchor(egui::Align2::CENTER_BOTTOM, offset)
-                .constrain(offset.y == 0.0)
+                .default_size(egui::vec2(width, height))
+                .anchor(egui::Align2::RIGHT_TOP, offset)
+                .constrain(offset.x == 0.0)
                 .fade_in(false),
         )
-        .backdrop_color(Color32::from_black_alpha(82).gamma_multiply(frame.opacity))
+        .backdrop_color(Color32::from_black_alpha(64).gamma_multiply(frame.opacity))
         .frame(
             egui::Frame::new()
                 .fill(p.surface.gamma_multiply(frame.opacity))
                 .corner_radius(egui::CornerRadius {
-                    nw: 32,
-                    ne: 32,
-                    sw: 0,
+                    nw: 28,
+                    ne: 0,
+                    sw: 28,
                     se: 0,
                 })
                 .inner_margin(padding),
         )
         .show(ctx, |ui| {
             ui.set_width(width - 2.0 * f32::from(padding));
-            ui.set_max_height(height - 2.0 * f32::from(padding));
+            ui.set_height(height - 2.0 * f32::from(padding));
             if motion.closing() {
                 ui.disable();
             }
@@ -2586,7 +2589,7 @@ mod tests {
     }
 
     #[test]
-    fn subject_details_show_grades_and_hide_empty_sections() {
+    fn subject_details_slide_in_from_the_right_and_hide_empty_sections() {
         use open_sime_native::portal::{
             client::{GradeDocuments, OverviewDocuments},
             documents::Documents,
@@ -2612,7 +2615,7 @@ mod tests {
                     time: Some(time),
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(1000.0, 1800.0),
+                        egui::vec2(1216.0, 724.0),
                     )),
                     ..Default::default()
                 },
@@ -2635,8 +2638,28 @@ mod tests {
             )
         };
         let _ = render(0.0);
-        let _ = render(0.3);
+        let opening = render(0.10);
         let output = render(0.7);
+        let panel = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.corner_radius.nw == 28
+                            && rect.corner_radius.ne == 0
+                            && rect.rect.height() > 700.0 =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let settled = panel(&output);
+        assert!(panel(&opening).left() > settled.left());
+        assert!((settled.right() - 1216.0).abs() < 1.0);
+        assert!(settled.top().abs() < 1.0 && (settled.bottom() - 724.0).abs() < 1.0);
         let text: Vec<_> = output
             .shapes
             .iter()
