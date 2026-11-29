@@ -532,18 +532,6 @@ impl<T: DesktopPortal> Desktop<T> {
         } else {
             name.unwrap_or_else(|| locale.text(Message::RoleStudent))
         };
-        let subtitle = if parent_session && self.agenda.students().len() < 2 {
-            let class = details
-                .and_then(student_switcher::StudentLabels::class_name)
-                .map(|class| format!("{}{class}", locale.text(Message::ClassPrefix)));
-            match (name, class) {
-                (Some(name), Some(class)) => Some(format!("{name} • {class}")),
-                (Some(name), None) => Some(name.to_owned()),
-                (None, class) => class,
-            }
-        } else {
-            None
-        };
         let seconds = unix_seconds();
         let now = school_clock(seconds);
         let today_schedule = CalendarRange::school_week(now.day)
@@ -575,7 +563,7 @@ impl<T: DesktopPortal> Desktop<T> {
         let action = topbar::show(
             ui,
             self.section.title(locale),
-            subtitle.as_deref(),
+            None,
             avatar,
             offline,
             &mut self.settings,

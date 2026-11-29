@@ -44,11 +44,41 @@ pub fn strip(
     selected: &str,
     loading: bool,
 ) -> Option<String> {
-    if students.len() < 2 {
-        return None;
-    }
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
+    if let [only] = students {
+        if only.id == selected {
+            let details = labels.get(&only.id);
+            let name = student_name(only, details, 0, locale);
+            egui::Frame::new()
+                .fill(p.high)
+                .stroke(p.control_border())
+                .corner_radius(16)
+                .inner_margin(egui::Margin::symmetric(14, 8))
+                .show(ui, |ui| {
+                    ui.label(
+                        appearance::display(locale.text(Message::ActiveStudent), 12.0)
+                            .color(p.muted),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(appearance::display(name.as_ref(), 14.0));
+                        if let Some(class) = details.and_then(StudentLabels::class_name) {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{}{class}",
+                                    locale.text(Message::ClassPrefix)
+                                ))
+                                .color(p.muted),
+                            );
+                        }
+                    });
+                });
+        }
+        return None;
+    }
+    if students.is_empty() {
+        return None;
+    }
     let width = ui.available_width();
     let gaps = (students.len() - 1) as f32 * ui.spacing().item_spacing.x;
     let width_per_child = (width - gaps) / students.len() as f32;
@@ -376,6 +406,42 @@ fn button(
 mod tests {
     use super::*;
     use egui::accesskit::{Action, ActionRequest};
+
+    #[test]
+    fn a_parent_with_one_child_can_see_the_active_child() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        Locale::En.apply(&ctx);
+        ctx.enable_accesskit();
+        let child = Student {
+            id: "synthetic-a".into(),
+            name: Some("Synthetic Learner".into()),
+        };
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert_eq!(
+                    strip(
+                        ui,
+                        std::slice::from_ref(&child),
+                        &HashMap::new(),
+                        &child.id,
+                        false
+                    ),
+                    None
+                );
+            });
+        });
+        let tree = output.platform_output.accesskit_update.unwrap();
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.role() == Role::Label && node.value() == Some("Synthetic Learner")
+        }));
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.role() == Role::ListBoxOption)
+        );
+    }
 
     #[test]
     fn selection_animates_the_surface_and_keeps_the_busy_child_identifiable() {
