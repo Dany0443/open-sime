@@ -519,6 +519,16 @@ pub fn display(text: impl Into<String>, size: f32) -> egui::RichText {
     ))
 }
 
+pub fn heading(ui: &mut egui::Ui, title: &str, size: f32, level: usize) {
+    let label = ui.add(egui::Label::new(display(title, size)).wrap());
+    ui.ctx().accesskit_node_builder(label.id, |node| {
+        node.set_role(egui::accesskit::Role::Heading);
+        node.clear_value();
+        node.set_label(title);
+        node.set_level(level);
+    });
+}
+
 pub fn spinner(ui: &mut egui::Ui) {
     let size = ui.spacing().interact_size.y;
     let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());

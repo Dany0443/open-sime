@@ -570,12 +570,8 @@ impl Desktop {
         if self.section == Section::Timetable {
             self.day = schedule_view::selected_weekday(self.day, now.day);
         }
-        if matches!(
-            self.section,
-            Section::Home | Section::Timetable | Section::Profile
-        ) {
-            ui.ctx()
-                .request_repaint_after(Duration::from_secs(60 - seconds % 60));
+        if let Some(delay) = school_clock_repaint_delay(self.section, seconds) {
+            ui.ctx().request_repaint_after(delay);
         }
         let query = self.query();
         self.agenda.prioritize_sync(&query);
@@ -1244,6 +1240,14 @@ fn school_clock(seconds: u64) -> schedule_view::SchoolClock {
     schedule_view::SchoolClock { day, minute }
 }
 
+fn school_clock_repaint_delay(section: Section, seconds: u64) -> Option<Duration> {
+    matches!(
+        section,
+        Section::Home | Section::Timetable | Section::Profile | Section::Homework
+    )
+    .then(|| Duration::from_secs(60 - seconds % 60))
+}
+
 struct StartupSmoke {
     desktop: Desktop,
     requested: bool,
@@ -1734,6 +1738,22 @@ fn sign_in_labels_remain_visible_above_entered_text() {
     value = "Elev Sintetic".into();
     let (_, _, filled) = render(&mut value, false);
     assert!(position(&filled, label) < position(&filled, "Elev Sintetic"));
+}
+
+#[cfg(test)]
+#[test]
+fn homework_repaints_at_the_school_day_boundary() {
+    let midnight = 1_774_818_000;
+    let before = midnight - 1;
+    assert_ne!(school_clock(before).day, school_clock(midnight).day);
+    assert_eq!(
+        school_clock_repaint_delay(Section::Homework, before),
+        Some(Duration::from_secs(1))
+    );
+    assert_eq!(
+        school_clock_repaint_delay(Section::Homework, midnight),
+        Some(Duration::from_secs(60))
+    );
 }
 
 #[cfg(test)]

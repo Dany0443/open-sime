@@ -76,7 +76,7 @@ pub fn show(
                     ui.set_width(body_width);
                     ui.spacing_mut().interact_size.y = 30.0;
                     ui.horizontal_wrapped(|ui| {
-                        ui.add(egui::Label::new(appearance::display(title, 26.0)).wrap());
+                        appearance::heading(ui, title, 26.0, 1);
                         if offline {
                             offline_badge(ui, locale, p);
                         }

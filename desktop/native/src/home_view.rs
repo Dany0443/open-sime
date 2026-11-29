@@ -974,7 +974,7 @@ pub fn homework(ui: &mut egui::Ui, tasks: Option<&[Homework]>, today: LocalDate)
                     ),
                     None => locale.text(Message::NoDueDate).to_owned(),
                 };
-                ui.label(appearance::display(title, 15.0));
+                appearance::heading(ui, &title, 15.0, 2);
                 for task in group {
                     task_row(ui, task, today, p, false);
                 }
@@ -1450,6 +1450,55 @@ mod tests {
                 assert!(badge.pos.x - subject.pos.x > width / 2.0);
                 assert!(badge.pos.x + badge.galley.size().x <= width);
             }
+        }
+    }
+
+    #[test]
+    fn homework_date_groups_are_localized_headings() {
+        use egui::accesskit::Role;
+
+        let due = date("2026-03-30");
+        let tasks = [
+            Homework {
+                subject: "Synthetic history".into(),
+                description: "Read the source.".into(),
+                due: Some(due),
+            },
+            Homework {
+                subject: "Synthetic science".into(),
+                description: "Sketch the diagram.".into(),
+                due: None,
+            },
+        ];
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let frame = |today| {
+            ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| homework(ui, Some(&tasks), today));
+            })
+            .platform_output
+            .accesskit_update
+            .unwrap()
+        };
+        let heading = |tree: &egui::accesskit::TreeUpdate, title: &str| {
+            tree.nodes.iter().any(|(_, node)| {
+                node.role() == Role::Heading
+                    && node.level() == Some(2)
+                    && node.label() == Some(title)
+            })
+        };
+
+        for today in [due, date("2026-03-31")] {
+            let output = frame(today);
+            let locale = Locale::Ro;
+            let title = format!(
+                "{}, {}",
+                locale.relative_day(due, today),
+                locale.long_date(due)
+            );
+            assert!(heading(&output, &title));
+            assert!(heading(&output, locale.text(Message::NoDueDate)));
         }
     }
 
