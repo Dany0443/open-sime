@@ -271,7 +271,7 @@ fn paint_button(
     } else if response.hovered() {
         paint.rect_filled(rect, radius, p.text.gamma_multiply(0.08));
     }
-    if response.has_focus() {
+    if appearance::focus_visible(response) {
         paint.rect_stroke(
             rect.shrink(1.0),
             radius,

@@ -112,7 +112,45 @@ pub fn options(ctx: &egui::Context) -> AppearanceOptions {
     })
 }
 
+const KEYBOARD_FOCUS: &str = "show-keyboard-focus";
+
+pub fn focus_visible(response: &egui::Response) -> bool {
+    response.has_focus()
+        && response.enabled()
+        && response.ctx.data(|data| {
+            data.get_temp::<bool>(egui::Id::new(KEYBOARD_FOCUS))
+                .unwrap_or(true)
+        })
+}
+
+fn paint_focus_underline(painter: &egui::Painter, response: &egui::Response, color: Color32) {
+    if focus_visible(response) {
+        let center = response.rect.center_bottom() - egui::vec2(0.0, 6.0);
+        let half_width = egui::vec2(8.0, 0.0);
+        painter.line_segment(
+            [center - half_width, center + half_width],
+            Stroke::new(2.0_f32, color),
+        );
+    }
+}
+
 pub fn apply(ctx: &egui::Context) {
+    ctx.on_begin_pass(
+        "focus visibility",
+        std::sync::Arc::new(|ctx| {
+            let keyboard = ctx.input(|input| {
+                input.events.iter().rev().find_map(|event| match event {
+                    egui::Event::PointerButton { pressed: true, .. } => Some(false),
+                    egui::Event::Key { pressed: true, .. }
+                    | egui::Event::AccessKitActionRequest(_) => Some(true),
+                    _ => None,
+                })
+            });
+            if let Some(keyboard) = keyboard {
+                ctx.data_mut(|data| data.insert_temp(egui::Id::new(KEYBOARD_FOCUS), keyboard));
+            }
+        }),
+    );
     let mut fonts = egui::FontDefinitions::default();
     let display = egui::FontFamily::Name("display".into());
     fonts.families.insert(
@@ -366,14 +404,7 @@ pub fn segmented_pair(
             };
             painter.rect_filled(button.rect, radius, p.text.gamma_multiply(strength));
         }
-        if button.has_focus() {
-            painter.rect_stroke(
-                button.rect,
-                radius,
-                Stroke::new(2.0_f32, p.primary),
-                egui::StrokeKind::Inside,
-            );
-        }
+        paint_focus_underline(painter, button, p.primary);
         let font = if active {
             egui::FontId::new(14.0, egui::FontFamily::Name("display".into()))
         } else {
@@ -454,11 +485,6 @@ impl egui::Widget for Pill {
             });
             let radius = motion::press_radius(ui.ctx(), &response, resting, 8.0);
             let primary = self.fill == p.primary;
-            let border = if response.has_focus() {
-                Stroke::new(2.0_f32, if primary { p.on_primary } else { p.primary })
-            } else {
-                self.border
-            };
             let painter = ui.painter();
             painter.set(
                 surface,
@@ -466,7 +492,7 @@ impl egui::Widget for Pill {
                     response.rect,
                     radius,
                     self.fill,
-                    border,
+                    self.border,
                     egui::StrokeKind::Inside,
                 ),
             );
@@ -489,6 +515,11 @@ impl egui::Widget for Pill {
                     RectShape::filled(response.rect, radius, ink.gamma_multiply(opacity)),
                 );
             }
+            paint_focus_underline(
+                painter,
+                &response,
+                if primary { p.on_primary } else { p.primary },
+            );
         }
         response
     }
@@ -581,6 +612,65 @@ pub fn loading_surface(ui: &mut egui::Ui, height: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mouse_focus_stays_clear_and_keyboard_focus_uses_an_underline() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let frame = |events| {
+            let mut button = None;
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        button = Some(
+                            ui.add(
+                                pill("Close", Color32::TRANSPARENT, 24)
+                                    .min_size(egui::Vec2::splat(48.0)),
+                            ),
+                        );
+                    });
+                },
+            );
+            let button = button.unwrap();
+            let y = button.rect.bottom() - 6.0;
+            let underlined = output.shapes.iter().any(|item| {
+                matches!(&item.shape, egui::Shape::LineSegment { points, stroke }
+                    if points.iter().all(|point| (point.y - y).abs() < 0.5)
+                        && stroke.color == Palette::current(&ctx).primary)
+            });
+            assert!(!output.shapes.iter().any(|item| {
+                matches!(&item.shape, egui::Shape::Rect(rect)
+                    if rect.rect == button.rect && rect.stroke.color == Palette::current(&ctx).primary)
+            }));
+            (button, underlined)
+        };
+        let (button, _) = frame(vec![]);
+        let pos = button.rect.center();
+        let click = [true, false].map(|pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        assert!(!frame(click.to_vec()).1);
+        ctx.memory_mut(|memory| memory.request_focus(button.id));
+        let (focused, underlined) = frame(vec![egui::Event::PointerMoved(pos)]);
+        assert!(focused.has_focus());
+        assert!(!underlined);
+        let (_, underlined) = frame(vec![egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(underlined);
+        assert!(!frame(click.to_vec()).1);
+    }
 
     #[test]
     fn segmented_selection_slides_to_the_new_choice() {

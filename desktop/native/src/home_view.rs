@@ -871,7 +871,7 @@ fn card_action(
             motion::EFFECTS,
         );
         let opacity = (0.08 * hover + 0.12 * press).clamp(0.0, 0.12);
-        let stroke = if response.has_focus() {
+        let stroke = if appearance::focus_visible(&response) {
             egui::Stroke::new(2.0_f32, foreground)
         } else {
             egui::Stroke::NONE

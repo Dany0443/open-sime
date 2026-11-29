@@ -485,7 +485,7 @@ fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: P
     } else {
         p.container
     };
-    let border = if response.has_focus() {
+    let border = if appearance::focus_visible(&response) {
         egui::Stroke::new(2.0_f32, p.primary)
     } else {
         p.control_border()

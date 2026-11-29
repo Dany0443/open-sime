@@ -153,7 +153,7 @@ fn control(ui: &mut egui::Ui, label: &str, tonal: bool, p: Palette) -> Response 
         motion::EFFECTS,
     );
     let radius = motion::press_radius(ui.ctx(), &response, 24.0, 8.0);
-    let border = if response.has_focus() {
+    let border = if appearance::focus_visible(&response) {
         Stroke::new(2.0_f32, p.primary)
     } else {
         p.control_border()
@@ -300,7 +300,7 @@ fn menu_item(ui: &mut egui::Ui, label: &str, icon: Icon, p: Palette) -> Response
     let highlight = motion::selection(
         ui.ctx(),
         response.id.with("highlight"),
-        response.hovered() || response.has_focus(),
+        response.hovered() || appearance::focus_visible(&response),
         motion::EFFECTS,
     )
     .clamp(0.0, 1.0);
@@ -308,7 +308,7 @@ fn menu_item(ui: &mut egui::Ui, label: &str, icon: Icon, p: Palette) -> Response
         rect.shrink2(vec2(8.0, 1.0)),
         12,
         p.high.lerp_to_gamma(p.highest, highlight),
-        if response.has_focus() {
+        if appearance::focus_visible(&response) {
             Stroke::new(2.0_f32, p.primary)
         } else {
             Stroke::NONE

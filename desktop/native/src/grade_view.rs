@@ -706,7 +706,7 @@ fn style_subject_action(ui: &egui::Ui, response: &egui::Response, label: &str, p
     if response.gained_focus() && !ui.clip_rect().contains_rect(response.rect) {
         response.scroll_to_me(None);
     }
-    if response.has_focus() && ui.is_rect_visible(response.rect) {
+    if appearance::focus_visible(response) && ui.is_rect_visible(response.rect) {
         ui.painter().rect_stroke(
             response.rect.expand2(egui::vec2(3.0, 0.0)),
             12.0,
@@ -1055,7 +1055,7 @@ fn grade_badge<'a>(
         } else {
             Color32::TRANSPARENT
         };
-        let border = if response.has_focus() {
+        let border = if appearance::focus_visible(&response) {
             Stroke::new(2.0_f32, p.primary)
         } else {
             Stroke::NONE
@@ -1383,9 +1383,12 @@ pub fn details(
                 let close_label = locale.text(Message::SubjectClose);
                 let close = ui
                     .add(
-                        egui::Button::new(RichText::new("×").size(24.0).color(p.muted))
-                            .frame(false)
-                            .min_size(egui::Vec2::splat(48.0)),
+                        appearance::pill(
+                            RichText::new("×").size(24.0).color(p.muted),
+                            Color32::TRANSPARENT,
+                            24,
+                        )
+                        .min_size(egui::Vec2::splat(48.0)),
                     )
                     .on_hover_text(close_label);
                 close.widget_info(|| {

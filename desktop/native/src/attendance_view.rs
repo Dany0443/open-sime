@@ -346,7 +346,7 @@ fn subject_groups(
             let openness = motion::selection(ui.ctx(), id.with("openness"), open, motion::SPATIAL)
                 .clamp(0.0, 1.0);
             if ui.is_rect_visible(header.rect) {
-                if header.has_focus() {
+                if appearance::focus_visible(&header) {
                     ui.painter().rect_stroke(
                         header.rect.shrink(3.0),
                         20,

@@ -1203,7 +1203,7 @@ fn password_toggle(ui: &mut egui::Ui, locale: Locale, p: Palette, visible: &mut 
         );
     }
     let focused = toggle.has_focus();
-    if focused {
+    if appearance::focus_visible(&toggle) {
         ui.painter()
             .circle_stroke(center, 17.0, egui::Stroke::new(2.0_f32, p.primary));
     }

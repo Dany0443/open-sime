@@ -279,7 +279,7 @@ fn paint_day(
         let amount = if pressed { 0.12 } else { 0.08 };
         paint.rect_filled(rect, radius, foreground.gamma_multiply(amount));
     }
-    let outline = if response.has_focus() {
+    let outline = if appearance::focus_visible(response) {
         egui::Stroke::new(2.0_f32, p.primary)
     } else {
         p.control_border()
@@ -746,12 +746,12 @@ fn lesson_card(
         let hover = motion::selection(
             ui.ctx(),
             id.with("hover"),
-            response.hovered() || response.has_focus(),
+            response.hovered() || appearance::focus_visible(&response),
             motion::EFFECTS,
         )
         .clamp(0.0, 1.0);
         let radius = motion::press_radius(ui.ctx(), &response, 24.0, 12.0);
-        let outline = if response.has_focus() {
+        let outline = if appearance::focus_visible(&response) {
             egui::Stroke::new(2.0_f32, text)
         } else {
             p.control_border()

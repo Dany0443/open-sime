@@ -338,7 +338,7 @@ fn button(
         ui.painter()
             .rect_filled(rect, radius, text.gamma_multiply(0.12));
     }
-    let outline = if response.has_focus() {
+    let outline = if appearance::focus_visible(&response) {
         egui::Stroke::new(2.0_f32, p.primary)
     } else {
         p.control_border()
