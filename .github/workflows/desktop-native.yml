@@ -92,12 +92,13 @@ jobs:
           test "$("$image" --appimage-extract-and-run --version)" = "$(target/release/open-sime-native --version)"
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a timeout 30s "$image" --appimage-extract-and-run --smoke-test
 
-      - name: Package and check Windows ZIP
+      - name: Package and check Windows installer and ZIP
         if: inputs.package && runner.os == 'Windows'
         shell: pwsh
         run: |
           $preview = Join-Path $env:RUNNER_TEMP 'native-preview'
           New-Item -ItemType Directory -Path $preview -Force | Out-Null
+          ./tests/windows-installer.ps1 target/release/open-sime-native.exe -Output (Join-Path $preview 'Open-SIME-Desktop-windows-x64-setup.exe')
           ./tests/windows-package.ps1 target/release/open-sime-native.exe `
             -Output (Join-Path $preview 'Open-SIME-Desktop-windows-x64.zip')
 

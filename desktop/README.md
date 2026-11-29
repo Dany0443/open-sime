@@ -20,3 +20,7 @@ cargo test --locked --manifest-path native/Cargo.toml
 ```
 
 The Rust app lives in [`native/`](native/). The earlier WebView build is in [`src-tauri/`](src-tauri/).
+
+## Windows updates
+
+Run the new installer over your existing Open SIME Native installation. Close the app before running Setup. The installer reuses the same location, creates shortcuts in the Start menu and on the Desktop, and keeps your local settings and saved session.

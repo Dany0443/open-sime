@@ -42,9 +42,13 @@ pub struct Palette {
 
 impl Palette {
     pub fn at(dark: bool) -> Self {
+        Self::blend(if dark { 1.0 } else { 0.0 })
+    }
+
+    fn blend(darkness: f32) -> Self {
         let rgb = |hex: u32| Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
-        let color = |light, night| rgb(if dark { night } else { light });
-        Self {
+        let color = |light, dark| rgb(light).lerp_to_gamma(rgb(dark), darkness);
+        let mut palette = Self {
             surface: color(0xfbf8ff, 0x121318),
             low: color(0xf5f2fa, 0x1b1b21),
             container: color(0xefedf4, 0x1f1f25),
@@ -74,11 +78,39 @@ impl Palette {
             secondary_container: color(0xdfe1f9, 0x424659),
             on_secondary_container: color(0x161b2c, 0xdfe1f9),
             high_contrast: false,
+        };
+        if darkness > 0.0 && darkness < 1.0 {
+            // Light and dark ink cross in the middle of the transition.
+            // Keep text readable as its background moves through that range.
+            palette.text = readable(palette.text, palette.high);
+            palette.muted = readable(palette.muted, palette.high);
+            palette.primary = readable(palette.primary, palette.surface);
+            palette.on_primary = readable(palette.on_primary, palette.primary);
+            palette.on_primary_container =
+                readable(palette.on_primary_container, palette.primary_container);
+            palette.on_secondary_container =
+                readable(palette.on_secondary_container, palette.secondary_container);
+            palette.on_tertiary = readable(palette.on_tertiary, palette.tertiary);
+            palette.on_tertiary_container =
+                readable(palette.on_tertiary_container, palette.tertiary_container);
+            palette.on_success_container =
+                readable(palette.on_success_container, palette.success_container);
+            palette.on_warning_container =
+                readable(palette.on_warning_container, palette.warning_container);
+            palette.on_error_container =
+                readable(palette.on_error_container, palette.error_container);
         }
+        palette
     }
 
     pub fn current(ctx: &egui::Context) -> Self {
-        Self::at(ctx.theme() == egui::Theme::Dark).with_contrast(options(ctx).high_contrast)
+        let options = options(ctx);
+        if !options.high_contrast
+            && let Some(palette) = ctx.data(|data| data.get_temp(egui::Id::new("theme-paint")))
+        {
+            return palette;
+        }
+        Self::at(ctx.theme() == egui::Theme::Dark).with_contrast(options.high_contrast)
     }
 
     fn with_contrast(mut self, high_contrast: bool) -> Self {
@@ -97,6 +129,32 @@ impl Palette {
         } else {
             Stroke::NONE
         }
+    }
+}
+
+fn luminance(color: Color32) -> f32 {
+    let [r, g, b, _] = color.to_array();
+    let linear = |channel| {
+        let srgb = f32::from(channel) / 255.0;
+        if srgb <= 0.04045 {
+            srgb / 12.92
+        } else {
+            ((srgb + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+fn readable(ink: Color32, surface: Color32) -> Color32 {
+    let paper = luminance(surface);
+    let ink_luminance = luminance(ink);
+    let contrast = (paper.max(ink_luminance) + 0.05) / (paper.min(ink_luminance) + 0.05);
+    if contrast >= 4.5 {
+        ink
+    } else if paper >= 0.179 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
     }
 }
 
@@ -135,6 +193,13 @@ fn paint_focus_underline(painter: &egui::Painter, response: &egui::Response, col
 }
 
 pub fn apply(ctx: &egui::Context) {
+    ctx.on_begin_pass("theme transition", std::sync::Arc::new(paint_theme_frame));
+    ctx.on_end_pass(
+        "theme transition",
+        std::sync::Arc::new(|ctx| {
+            ctx.data_mut(|data| data.remove::<Palette>(egui::Id::new("theme-paint")));
+        }),
+    );
     ctx.on_begin_pass(
         "focus visibility",
         std::sync::Arc::new(|ctx| {
@@ -231,37 +296,61 @@ pub fn configure(ctx: &egui::Context, options: AppearanceOptions) {
                 .text_styles
                 .insert(style_key, egui::FontId::proportional(size));
         }
-        let v = &mut style.visuals;
-        v.panel_fill = p.surface;
-        v.window_fill = p.low;
-        v.override_text_color = Some(p.text);
-        v.extreme_bg_color = p.input;
-        v.faint_bg_color = p.low;
-        v.selection.bg_fill = p.secondary_container;
-        v.selection.stroke = Stroke::new(
-            if options.high_contrast {
-                4.0_f32
-            } else {
-                2.0_f32
-            },
-            p.primary,
-        );
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.outline);
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.divider);
-        for (state, fill) in [
-            (&mut v.widgets.inactive, p.high),
-            (&mut v.widgets.hovered, p.highest),
-            (&mut v.widgets.active, p.secondary_container),
-        ] {
-            if options.high_contrast {
-                state.bg_stroke = p.control_border();
-            }
-            state.bg_fill = fill;
-            state.weak_bg_fill = fill;
-            state.fg_stroke = Stroke::new(1.0_f32, p.text);
-            state.corner_radius = 16.into();
-        }
+        apply_visuals(&mut style, p);
         ctx.set_style_of(mode, style);
+    }
+}
+
+fn paint_theme_frame(ctx: &egui::Context) {
+    let dark = ctx.theme() == egui::Theme::Dark;
+    let high_contrast = options(ctx).high_contrast;
+    let progress = motion::selection(
+        ctx,
+        egui::Id::new("theme-transition"),
+        dark,
+        motion::EFFECTS,
+    );
+    let target = if dark { 1.0 } else { 0.0 };
+    let in_transition = !high_contrast && progress != target;
+    let palette = if in_transition {
+        Palette::blend(progress)
+    } else {
+        Palette::at(dark).with_contrast(high_contrast)
+    };
+    let was_in_transition = ctx.data_mut(|data| {
+        let active = data.get_temp_mut_or_default::<bool>(egui::Id::new("theme-transition-active"));
+        let previous = std::mem::replace(active, in_transition);
+        data.insert_temp(egui::Id::new("theme-paint"), palette);
+        previous
+    });
+    if in_transition || was_in_transition {
+        ctx.style_mut(|style| apply_visuals(style, palette));
+    }
+}
+
+fn apply_visuals(style: &mut egui::Style, p: Palette) {
+    let v = &mut style.visuals;
+    v.panel_fill = p.surface;
+    v.window_fill = p.low;
+    v.override_text_color = Some(p.text);
+    v.extreme_bg_color = p.input;
+    v.faint_bg_color = p.low;
+    v.selection.bg_fill = p.secondary_container;
+    v.selection.stroke = Stroke::new(if p.high_contrast { 4.0_f32 } else { 2.0_f32 }, p.primary);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.outline);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.divider);
+    for (state, fill) in [
+        (&mut v.widgets.inactive, p.high),
+        (&mut v.widgets.hovered, p.highest),
+        (&mut v.widgets.active, p.secondary_container),
+    ] {
+        if p.high_contrast {
+            state.bg_stroke = p.control_border();
+        }
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+        state.fg_stroke = Stroke::new(1.0_f32, p.text);
+        state.corner_radius = 16.into();
     }
 }
 
@@ -612,6 +701,34 @@ pub fn loading_surface(ui: &mut egui::Ui, height: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_transition_preserves_the_start_color_and_reaches_both_palettes() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let frame = |time| {
+            let mut palette = Palette::at(false);
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| palette = Palette::current(ctx),
+            );
+            palette
+        };
+        ctx.set_theme(egui::Theme::Light);
+        let light = frame(0.0).surface;
+        ctx.set_theme(egui::Theme::Dark);
+        assert_eq!(frame(0.1).surface, light);
+        let middle = frame(0.12);
+        let dark = Palette::at(true).surface;
+        assert!(light.r() > middle.surface.r() && middle.surface.r() > dark.r());
+        assert_eq!(frame(0.8).surface, dark);
+        ctx.set_theme(egui::Theme::Light);
+        assert_eq!(frame(0.9).surface, dark);
+        assert_eq!(frame(1.5).surface, light);
+    }
 
     #[test]
     fn mouse_focus_stays_clear_and_keyboard_focus_uses_an_underline() {

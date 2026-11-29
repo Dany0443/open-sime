@@ -4,7 +4,7 @@ Desktop and Android share `main` and have independent versions and releases. You
 
 | App | Example tag | Version to update | Packages |
 | --- | --- | --- | --- |
-| Desktop | `desktop-v2.0.0` | `desktop/native/Cargo.toml` and the matching `Cargo.lock` | Linux x64 AppImage, Windows x64 ZIP, Apple Silicon and Intel DMGs |
+| Desktop | `desktop-v2.0.0` | `desktop/native/Cargo.toml` and the matching `Cargo.lock` | Linux x64 AppImage, Windows x64 installer and ZIP, Apple Silicon and Intel DMGs |
 | Android | `android-v2.0.0` | `android/app/build.gradle.kts` | Signed APK for direct downloads and signed AAB for Google Play |
 
 Android's `versionName` matches the tag version. Increase `versionCode` beyond the highest code already distributed or uploaded to Google Play, including testing tracks. The workflow compares it with the preceding Android tag when one exists.
