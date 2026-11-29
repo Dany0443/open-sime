@@ -16,13 +16,15 @@ use open_sime_native::{
 
 use crate::{
     appearance::{self, Palette},
-    grade_view,
+    grade_view, motion,
     schedule_view::{self, SchoolClock, Timing, chip, hour},
 };
 
 pub enum Destination {
     Grades,
+    Attendance,
     Homework,
+    Subject(String, egui::Id),
 }
 
 pub fn home(
@@ -49,20 +51,22 @@ pub fn home(
     if overview.is_some_and(|data| data.has_cached_sections) {
         ui.label(locale.text(Message::OverviewCachedSections));
     }
-    let reports = available_reports(overview, grades);
-    let mut recent = recent_marks(overview, reports);
+    let reports = grade_view::available_reports(overview, grades);
+    let mut recent = recent_marks(overview, [reports[0], reports[1]]);
     recent.truncate(5);
     let wide = ui.ctx().content_rect().width() >= 1000.0;
     ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
     if !wide {
         live(ui, &schedule, now, p);
     }
-    if pending && grades.is_none() {
+    let metric_action = if pending && grades.is_none() {
         appearance::loading_surface(ui, 160.0);
+        None
     } else {
-        metrics(ui, overview, reports, recent.first().copied(), p);
-    }
+        metrics(ui, overview, reports, recent.first().copied(), p)
+    };
     let previews = |ui: &mut egui::Ui| {
+        let mut mark_action = None;
         let grades = if pending && recent.is_empty() {
             appearance::loading_surface(ui, 220.0);
             false
@@ -76,19 +80,43 @@ pub fn home(
                 );
                 match overview.and_then(|data| data.recent_grades.as_deref()) {
                     _ if !recent.is_empty() => {
-                        for (subject, mark) in &recent {
-                            panel(ui, p.container, 24, 10, |ui| {
-                                ui.horizontal(|ui| {
-                                    grade_view::badge(ui, mark, p);
-                                    mark_text(
-                                        ui,
-                                        subject,
-                                        mark,
-                                        |day| locale.long_date(day),
-                                        p.muted,
-                                    );
+                        for (index, &(subject, mark)) in recent.iter().enumerate() {
+                            let row = ui.scope(|ui| {
+                                panel(ui, p.container, 24, 10, |ui| {
+                                    ui.horizontal(|ui| {
+                                        grade_view::badge(ui, mark, p);
+                                        mark_text(
+                                            ui,
+                                            subject,
+                                            mark,
+                                            |day| locale.long_date(day),
+                                            p.muted,
+                                        );
+                                    });
                                 });
                             });
+                            let id =
+                                ui.make_persistent_id(("recent-mark", subject, &mark.id, index));
+                            let label = mark.date.map_or_else(
+                                || subject.to_owned(),
+                                |day| format!("{subject} · {}", locale.long_date(day)),
+                            );
+                            let has_details = grade_view::has_subject(reports, subject);
+                            if card_action(
+                                ui,
+                                row.response.rect,
+                                24.into(),
+                                id,
+                                &label,
+                                p.text,
+                                has_details,
+                            ) {
+                                mark_action = Some(if has_details {
+                                    Destination::Subject(subject.to_owned(), id)
+                                } else {
+                                    Destination::Grades
+                                });
+                            }
                         }
                     }
                     Some([]) => empty(
@@ -138,7 +166,9 @@ pub fn home(
                 destination
             })
         };
-        if grades {
+        if mark_action.is_some() {
+            mark_action
+        } else if grades {
             Some(Destination::Grades)
         } else if homework {
             Some(Destination::Homework)
@@ -147,7 +177,7 @@ pub fn home(
         }
     };
 
-    if wide {
+    let preview_action = if wide {
         let width = ui.available_width() - 12.0;
         ui.horizontal_top(|ui| {
             column(ui, width * (7.0 / 12.0), |ui| live(ui, &schedule, now, p));
@@ -156,7 +186,8 @@ pub fn home(
         .inner
     } else {
         previews(ui)
-    }
+    };
+    metric_action.or(preview_action)
 }
 
 fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p: Palette) {
@@ -451,15 +482,16 @@ fn day_track(ui: &mut egui::Ui, lessons: &[Lesson], minute: u16, p: Palette) {
 fn metrics(
     ui: &mut egui::Ui,
     overview: Option<&Overview>,
-    reports: [Option<&[Subject]>; 2],
+    reports: [Option<&[Subject]>; 3],
     last: Option<(&str, &RecordedMark)>,
     p: Palette,
-) {
+) -> Option<Destination> {
     let locale = Locale::current(ui.ctx());
     let viewport_width = ui.ctx().content_rect().width();
     let wide = viewport_width >= 600.0;
     let metric = |ui: &mut egui::Ui| {
-        let values = grade_averages(reports);
+        let semesters = [reports[0], reports[1]];
+        let values = grade_averages(semesters);
         metric_card(
             ui,
             p.primary_container,
@@ -543,7 +575,7 @@ fn metrics(
                             );
                         }
                     });
-                    if general.is_some() && reports.iter().any(Option::is_none) {
+                    if general.is_some() && semesters.iter().any(Option::is_none) {
                         ui.label(
                             RichText::new(locale.text(Message::AveragePartial))
                                 .color(p.on_primary_container)
@@ -612,7 +644,7 @@ fn metrics(
             }
         })
     };
-    let last_grade = |ui: &mut egui::Ui, peer_height: f32| {
+    let last_grade = |ui: &mut egui::Ui| {
         metric_card(
             ui,
             p.tertiary_container,
@@ -623,17 +655,14 @@ fn metrics(
                 se: 12,
             },
             |ui| {
-                let top = ui.cursor().top();
                 ui.label(
                     appearance::display(locale.text(Message::LastGrade), 14.0)
                         .color(p.on_tertiary_container),
                 );
-                let content_height = (peer_height - 40.0).max(120.0);
                 if let Some((subject, mark)) = last {
-                    let remaining = content_height - (ui.cursor().top() - top);
-                    ui.add_space((remaining - grade_view::LARGE_BADGE_HEIGHT).max(0.0));
-                    ui.horizontal_wrapped(|ui| {
-                        grade_view::large_badge(ui, mark, p);
+                    ui.add_space(8.0);
+                    let badge = |ui: &mut egui::Ui| grade_view::large_badge(ui, mark, p);
+                    let details = |ui: &mut egui::Ui| {
                         mark_text(
                             ui,
                             subject,
@@ -641,7 +670,18 @@ fn metrics(
                             |day| locale.short_date(day),
                             p.on_tertiary_container,
                         );
-                    });
+                    };
+                    if ui.available_width() < 220.0
+                        && (mark.thesis || matches!(mark.value, Grade::Qualitative(_)))
+                    {
+                        badge(ui);
+                        details(ui);
+                    } else {
+                        ui.horizontal(|ui| {
+                            badge(ui);
+                            details(ui);
+                        });
+                    }
                 } else {
                     let message = if overview
                         .is_some_and(|data| matches!(data.recent_grades.as_deref(), Some([])))
@@ -659,25 +699,78 @@ fn metrics(
             },
         )
     };
-    if wide {
+    let [average, attendance, latest] = if wide {
         let width = (ui.available_width() - 24.0) / 3.3;
         ui.horizontal_top(|ui| {
             let average = column(ui, width * 1.3, metric);
             let attendance = column(ui, width, absences);
-            let height = average.rect.height().max(attendance.rect.height());
-            let latest = column(ui, width, |ui| last_grade(ui, height));
-            paint_metric_row(ui, &[average, attendance, latest]);
-        });
+            let latest = column(ui, width, last_grade);
+            paint_metric_row(ui, [average, attendance, latest])
+        })
+        .inner
     } else {
         let average = metric(ui);
-        paint_metric_row(ui, &[average]);
+        let [average] = paint_metric_row(ui, [average]);
         let width = (ui.available_width() - 12.0) / 2.0;
-        ui.horizontal_top(|ui| {
-            let attendance = column(ui, width, absences);
-            let latest = column(ui, width, |ui| last_grade(ui, attendance.rect.height()));
-            paint_metric_row(ui, &[attendance, latest]);
+        let [attendance, latest] = ui
+            .horizontal_top(|ui| {
+                let attendance = column(ui, width, absences);
+                let latest = column(ui, width, last_grade);
+                paint_metric_row(ui, [attendance, latest])
+            })
+            .inner;
+        [average, attendance, latest]
+    };
+    let subject = last.map(|(subject, _)| subject);
+    let has_details = subject.is_some_and(|subject| grade_view::has_subject(reports, subject));
+    let latest_label = locale.text(Message::LastGrade);
+    let latest_label = subject.map_or_else(
+        || latest_label.to_owned(),
+        |subject| format!("{latest_label} · {subject}"),
+    );
+    let latest_id = ui.make_persistent_id(("home-metric", "latest"));
+    let latest_action = subject
+        .filter(|_| has_details)
+        .map_or(Destination::Grades, |label| {
+            Destination::Subject(label.to_owned(), latest_id)
         });
+    let mut action = None;
+    for (card, id, label, foreground, destination) in [
+        (
+            average,
+            ui.make_persistent_id(("home-metric", "average")),
+            locale.text(Message::GeneralAverageEstimated),
+            p.on_primary_container,
+            Destination::Grades,
+        ),
+        (
+            attendance,
+            ui.make_persistent_id(("home-metric", "attendance")),
+            locale.text(Message::TabAbsences),
+            p.text,
+            Destination::Attendance,
+        ),
+        (
+            latest,
+            latest_id,
+            &latest_label,
+            p.on_tertiary_container,
+            latest_action,
+        ),
+    ] {
+        if card_action(
+            ui,
+            card.rect,
+            card.radius,
+            id,
+            label,
+            foreground,
+            matches!(destination, Destination::Subject(..)),
+        ) {
+            action = Some(destination);
+        }
     }
+    action
 }
 
 fn metric_chip(ui: &mut egui::Ui, label: impl Into<String>, fill: Color32, text: Color32) {
@@ -728,17 +821,18 @@ fn metric_card(
     }
 }
 
-fn paint_metric_row(ui: &egui::Ui, cards: &[MetricCard]) {
+fn paint_metric_row<const N: usize>(ui: &egui::Ui, mut cards: [MetricCard; N]) -> [MetricCard; N] {
     let bottom = cards
         .iter()
         .map(|card| card.rect.bottom())
         .fold(f32::NEG_INFINITY, f32::max);
     let border = Palette::current(ui.ctx()).control_border();
-    for card in cards {
+    for card in &mut cards {
+        card.rect = card.rect.with_max_y(bottom);
         ui.painter().set(
             card.shape,
             egui::epaint::RectShape::new(
-                card.rect.with_max_y(bottom),
+                card.rect,
                 card.radius,
                 card.fill,
                 border,
@@ -746,6 +840,62 @@ fn paint_metric_row(ui: &egui::Ui, cards: &[MetricCard]) {
             ),
         );
     }
+    cards
+}
+
+fn card_action(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    radius: egui::CornerRadius,
+    id: egui::Id,
+    label: &str,
+    foreground: Color32,
+    opens_dialog: bool,
+) -> bool {
+    let response = ui
+        .interact(rect, id, egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
+    });
+    if opens_dialog {
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_has_popup(egui::accesskit::HasPopup::Dialog);
+        });
+    }
+    if response.gained_focus() && !ui.clip_rect().contains_rect(rect) {
+        response.scroll_to_me(None);
+    }
+    if ui.is_rect_visible(rect) {
+        let hover = motion::selection(
+            ui.ctx(),
+            id.with("hover"),
+            response.hovered(),
+            motion::EFFECTS,
+        );
+        let press = motion::selection(
+            ui.ctx(),
+            id.with("press"),
+            response.is_pointer_button_down_on(),
+            motion::EFFECTS,
+        );
+        let opacity = (0.08 * hover + 0.12 * press).clamp(0.0, 0.12);
+        let stroke = if response.has_focus() {
+            egui::Stroke::new(2.0_f32, foreground)
+        } else {
+            egui::Stroke::NONE
+        };
+        if opacity > 0.0 || stroke != egui::Stroke::NONE {
+            ui.painter().rect(
+                rect,
+                radius,
+                foreground.gamma_multiply(opacity),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    response.clicked()
 }
 
 fn panel<R>(
@@ -1035,6 +1185,7 @@ pub fn sort_homework(tasks: &mut [&Homework], today: LocalDate) {
     });
 }
 
+#[cfg(test)]
 fn available_reports<'a>(
     overview: Option<&'a Overview>,
     book: Option<&'a Gradebook>,
@@ -1177,6 +1328,172 @@ mod tests {
     use super::*;
 
     #[test]
+    fn home_metric_cards_expose_keyboard_actions() {
+        use egui::accesskit::{Action, ActionRequest, Role};
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let now = SchoolClock {
+            day: date("2026-11-24"),
+            minute: 480,
+        };
+        let draw = |events| {
+            let mut destination = None;
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        destination = home(
+                            ui,
+                            View::Unavailable {
+                                previous: None,
+                                error: open_sime_native::LoadError::Network,
+                            },
+                            View::Idle,
+                            None,
+                            now,
+                        );
+                    });
+                },
+            );
+            (
+                destination,
+                output.platform_output.accesskit_update.unwrap(),
+            )
+        };
+        let (_, tree) = draw(vec![]);
+        let action = |message| {
+            let target = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == Role::Button && node.label() == Some(Locale::Ro.text(message))
+                })
+                .unwrap()
+                .0;
+            let (_, focused) = draw(vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Focus,
+                target,
+                data: None,
+            })]);
+            assert_eq!(focused.focus, target);
+            draw(vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }])
+            .0
+        };
+        assert!(matches!(
+            action(Message::GeneralAverageEstimated),
+            Some(Destination::Grades)
+        ));
+        draw(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(matches!(
+            action(Message::TabAbsences),
+            Some(Destination::Attendance)
+        ));
+    }
+
+    #[test]
+    fn home_grade_cards_open_only_an_unambiguous_subject() {
+        use egui::accesskit::{Action, ActionRequest, HasPopup, Role};
+        use open_sime_native::portal::{client::OverviewDocuments, documents::Documents};
+
+        let mut overview = Documents
+            .overview(include_str!(
+                "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+            ))
+            .unwrap()
+            .data;
+        let recent = &mut overview.recent_grades.as_mut().unwrap()[0];
+        recent.subject = "Synthetic biology".into();
+        let subject = recent.subject.clone();
+        overview.recent_grades.as_mut().unwrap().truncate(1);
+        let report = Subject {
+            label: subject.clone(),
+            teacher: None,
+            scale: open_sime_native::grades::Scale::Numeric,
+            reported_average: None,
+            marks: Vec::new(),
+        };
+        for (width, count, has_details) in [(1100.0, 1, true), (960.0, 2, false), (960.0, 0, false)]
+        {
+            overview.inline_grades = [Some(vec![report.clone(); count]), None];
+            let data = PortalData::Overview(Box::new(overview.clone()));
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            ctx.enable_accesskit();
+            let draw = |events| {
+                let mut action = None;
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 820.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            action = home(
+                                ui,
+                                View::Ready(&data),
+                                View::Idle,
+                                None,
+                                SchoolClock {
+                                    day: date("2026-11-24"),
+                                    minute: 480,
+                                },
+                            );
+                        });
+                    },
+                );
+                (action, output.platform_output.accesskit_update.unwrap())
+            };
+            let (_, tree) = draw(vec![]);
+            let nodes: Vec<_> = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| {
+                    node.role() == Role::Button
+                        && node.label().is_some_and(|label| label.contains(&subject))
+                })
+                .collect();
+            assert_eq!(nodes.len(), 2);
+            for (target, node) in nodes {
+                assert_eq!(node.has_popup(), has_details.then_some(HasPopup::Dialog));
+                let action = draw(vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                    action: Action::Click,
+                    target: *target,
+                    data: None,
+                })])
+                .0;
+                if has_details {
+                    assert!(
+                        matches!(action, Some(Destination::Subject(label, id)) if label == subject && id.value() == target.0)
+                    );
+                } else {
+                    assert!(matches!(action, Some(Destination::Grades)));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn home_reserves_preview_space_while_the_overview_loads() {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
@@ -1284,7 +1601,7 @@ mod tests {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
                         column(ui, 672.0, |ui| {
-                            metrics(ui, None, [Some(&subjects), Some(&subjects)], None, p)
+                            metrics(ui, None, [Some(&subjects), Some(&subjects), None], None, p)
                         });
                     });
                 },
@@ -1332,7 +1649,7 @@ mod tests {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
-                        metrics(ui, None, [None, None], None, p);
+                        metrics(ui, None, [None; 3], None, p);
                     });
                 },
             );
@@ -1723,7 +2040,7 @@ mod tests {
     }
 
     #[test]
-    fn latest_grade_uses_the_bottom_of_its_metric_card() {
+    fn latest_grade_is_large_and_sits_near_the_card_title() {
         let mark = RecordedMark {
             id: "test-latest".into(),
             value: Grade::Numeric(700),
@@ -1750,7 +2067,7 @@ mod tests {
                         metrics(
                             ui,
                             None,
-                            [None; 2],
+                            [None; 3],
                             Some(("Disciplina de test", &mark)),
                             palette,
                         );
@@ -1775,9 +2092,9 @@ mod tests {
                     _ => None,
                 })
                 .unwrap();
-            assert!(grade.pos.y > latest_card.center().y);
+            assert!(grade.pos.y - latest_card.top() < 77.0);
+            assert_eq!(grade.galley.job.sections[0].format.font_id.size, 34.0);
             assert!(latest_card.contains(grade.pos + grade.galley.size()));
-            assert!(latest_card.bottom() - grade.pos.y - grade.galley.size().y < 44.0);
         }
     }
 
@@ -1813,7 +2130,13 @@ mod tests {
         appearance::apply(&ctx);
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                metrics(ui, Some(&data), reports, None, Palette::current(ctx));
+                metrics(
+                    ui,
+                    Some(&data),
+                    [reports[0], reports[1], None],
+                    None,
+                    Palette::current(ctx),
+                );
             });
         });
         let text = output

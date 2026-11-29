@@ -114,17 +114,18 @@ pub fn profile(
                 );
             }
             if let Some(birth) = &birth {
-                ui.add(
+                let date = ui.add(
                     egui::Label::new(
-                        RichText::new(format!(
-                            "{} · {birth}",
-                            locale.text(Message::BirthDateLabel)
-                        ))
-                        .size(14.0)
-                        .color(p.on_primary_container),
+                        RichText::new(birth)
+                            .size(14.0)
+                            .color(p.on_primary_container),
                     )
                     .wrap(),
                 );
+                date.widget_info(|| {
+                    let label = format!("{} · {birth}", locale.text(Message::BirthDateLabel));
+                    egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label)
+                });
             }
             if let Some(status) = &profile.enrollment_status {
                 chip(ui, status, p.success_container, p.on_success_container);
@@ -217,32 +218,59 @@ pub fn profile(
         ui.label(RichText::new(locale.text(Message::TeacherListPartial)).color(p.muted));
     }
     let columns = columns(ui, 300.0);
+    let painter = ui.painter().clone();
     for (i, row) in teachers.chunks(columns).enumerate() {
         ui.columns(columns, |cols| {
+            let mut surfaces = Vec::with_capacity(row.len());
             for (j, (ui, teacher)) in cols.iter_mut().zip(row).enumerate() {
-                card(ui, p.low, 24, 16, p, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 12.0;
-                        avatar(ui, teacher.name, i * columns + j + 1, 48.0, p);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            ui.add(
-                                egui::Label::new(appearance::display(teacher.name, 16.0)).wrap(),
-                            );
-                            if teacher.class_master {
-                                chip(
-                                    ui,
-                                    locale.text(Message::ClassMasterLabel),
-                                    p.primary_container,
-                                    p.on_primary_container,
+                let background = ui.painter().add(egui::Shape::Noop);
+                let card = egui::Frame::new()
+                    .inner_margin(16)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().interact_size.y = 0.0;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            avatar(ui, teacher.name, i * columns + j + 1, 48.0, p);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                ui.add(
+                                    egui::Label::new(appearance::display(teacher.name, 16.0))
+                                        .wrap(),
                                 );
-                            }
+                                if teacher.class_master {
+                                    chip(
+                                        ui,
+                                        locale.text(Message::ClassMasterLabel),
+                                        p.primary_container,
+                                        p.on_primary_container,
+                                    );
+                                }
+                            });
                         });
-                    });
-                    if !teacher.subjects.is_empty() {
-                        teacher_subjects(ui, &teacher.subjects, p);
-                    }
-                });
+                        if !teacher.subjects.is_empty() {
+                            teacher_subjects(ui, &teacher.subjects, p);
+                        }
+                    })
+                    .response
+                    .rect;
+                surfaces.push((background, card));
+            }
+            let bottom = surfaces
+                .iter()
+                .map(|(_, rect)| rect.bottom())
+                .fold(f32::NEG_INFINITY, f32::max);
+            for (background, rect) in surfaces {
+                painter.set(
+                    background,
+                    egui::epaint::RectShape::new(
+                        rect.with_max_y(bottom),
+                        24,
+                        p.low,
+                        p.control_border(),
+                        egui::StrokeKind::Inside,
+                    ),
+                );
             }
         });
     }
@@ -490,9 +518,11 @@ mod tests {
             school.galley.job.sections[0].format.font_id.family,
             egui::FontFamily::Proportional
         );
-        assert!(text("8Z").pos.y < text("03.06.2012").pos.y);
-        assert!(text("03.06.2012").pos.y < text("Enrollment pending confirmation").pos.y);
-        assert!(text("03.06.2012").pos.y < school.pos.y);
+        let birth = text("03.06.2012");
+        assert_eq!(birth.galley.job.text, "03.06.2012");
+        assert!(text("8Z").pos.y < birth.pos.y);
+        assert!(birth.pos.y < text("Enrollment pending confirmation").pos.y);
+        assert!(birth.pos.y < school.pos.y);
     }
 
     #[test]
@@ -529,6 +559,65 @@ mod tests {
         assert_eq!(chips[1].1, 1);
         assert!(chips[2].1 > 1);
         assert!(chips[2].0 > chips[1].0);
+    }
+
+    #[test]
+    fn teacher_cards_share_row_height_with_a_teacher_who_has_many_subjects() {
+        use open_sime_native::portal::{client::OverviewDocuments, documents::Documents};
+
+        let mut overview = Documents
+            .overview(include_str!(
+                "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+            ))
+            .unwrap()
+            .data;
+        overview.profile.class_master = Some("Teacher A".into());
+        let book = PortalData::Grades(Gradebook::new(
+            Ok(vec![
+                subject("Applied chemistry and chemical engineering", "Teacher A"),
+                subject("Environmental sciences and conservation", "Teacher A"),
+                subject("Management and administration", "Teacher A"),
+                subject("History", "Teacher B"),
+                subject("Arts", "Teacher C"),
+                subject("Mathematics", "Teacher D"),
+            ]),
+            Ok(vec![]),
+        ));
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1040.0, 820.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    profile(ui, &overview, None, 0, View::Ready(&book), View::Idle);
+                });
+            },
+        );
+        let low = Palette::current(&ctx).low;
+        let cards: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.fill == low && rect.corner_radius == egui::CornerRadius::same(24) =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cards.len(), 4);
+        for card in &cards[1..3] {
+            assert_eq!(card.y_range(), cards[0].y_range());
+        }
+        assert!(cards[0].bottom() < cards[3].top());
+        assert!(cards[0].height() > cards[3].height());
     }
 
     #[test]

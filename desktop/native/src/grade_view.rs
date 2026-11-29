@@ -724,17 +724,8 @@ fn regular_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, with_date: 
     grade_badge(ui, mark, p, egui::Vec2::splat(40.0), 18.0, with_date);
 }
 
-pub const LARGE_BADGE_HEIGHT: f32 = 48.0;
-
 pub fn large_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
-    grade_badge(
-        ui,
-        mark,
-        p,
-        egui::vec2(56.0, LARGE_BADGE_HEIGHT),
-        24.0,
-        false,
-    );
+    grade_badge(ui, mark, p, egui::vec2(64.0, 60.0), 34.0, false);
 }
 
 fn grade_badge(
@@ -784,7 +775,7 @@ fn grade_badge(
     };
     let label = qualifier.unwrap_or(&mark.label);
     let (padding, font_size) = match (qualifier.is_some(), font_size) {
-        (true, 24.0) => (16.0, 18.0),
+        (true, 34.0) => (16.0, 18.0),
         (true, size) => (12.0, size - 4.0),
         (false, size) => (8.0, size),
     };

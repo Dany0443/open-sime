@@ -2,6 +2,8 @@
 
 mod appearance;
 mod attendance_view;
+#[cfg(target_os = "linux")]
+mod desktop_theme;
 mod grade_view;
 mod home_view;
 mod icons;
@@ -643,6 +645,14 @@ impl Desktop {
             home_ready,
             &mut self.section_entered,
         );
+        ui.spacing_mut().scroll = egui::style::ScrollStyle {
+            bar_width: 8.0,
+            bar_inner_margin: 10.0,
+            bar_outer_margin: 2.0,
+            handle_min_length: 30.0,
+            foreground_color: true,
+            ..egui::style::ScrollStyle::solid()
+        };
         let mut scroll =
             egui::ScrollArea::vertical().id_salt((self.section, query, &student, viewed_day));
         if std::mem::take(&mut self.scroll_to_top) || entering {
@@ -680,17 +690,23 @@ impl Desktop {
                     };
                     let schedule =
                         today_schedule.map_or(View::Idle, |query| self.agenda.visible_data(&query));
-                    if let Some(destination) = home_view::home(ui, overview, schedule, grades, now)
-                    {
-                        self.section = match destination {
-                            home_view::Destination::Grades => Section::Grades,
-                            home_view::Destination::Homework => {
-                                self.homework_filter = None;
-                                Section::Homework
-                            }
-                        };
-                        ui.ctx().request_repaint();
-                    }
+                    use home_view::Destination;
+                    let destination = ui
+                        .push_id(("student-home", &student), |ui| {
+                            home_view::home(ui, overview, schedule, grades, now)
+                        })
+                        .inner?;
+                    self.section = match destination {
+                        Destination::Grades => Section::Grades,
+                        Destination::Attendance => Section::Attendance,
+                        Destination::Homework => {
+                            self.homework_filter = None;
+                            Section::Homework
+                        }
+                        Destination::Subject(label, trigger) => return Some((label, trigger)),
+                    };
+                    self.scroll_to_top = true;
+                    ui.ctx().request_repaint();
                     return None;
                 }
                 if let Some(day) = viewed_day {
@@ -875,7 +891,7 @@ impl Desktop {
         if self.agenda.account_state() != AccountState::SignedIn
             || !matches!(
                 self.section,
-                Section::Grades | Section::Attendance | Section::Timetable
+                Section::Home | Section::Grades | Section::Attendance | Section::Timetable
             )
             || self.agenda.selected_student() != Some(student.as_str())
         {
@@ -1213,6 +1229,8 @@ impl eframe::App for Desktop {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        #[cfg(target_os = "linux")]
+        self.settings.poll_system_theme(ctx);
         let previous = self.agenda.account_state();
         self.agenda.poll();
         if previous != self.agenda.account_state()
@@ -1268,9 +1286,11 @@ impl eframe::App for Desktop {
 }
 
 fn tune_wheel_scroll(section: Section, events: &mut [egui::Event]) {
-    if !matches!(section, Section::Home | Section::Grades) {
-        return;
-    }
+    let multiplier = match section {
+        Section::Home | Section::Grades => 1.5,
+        Section::Attendance => 1.35,
+        _ => return,
+    };
     for event in events {
         if let egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Line,
@@ -1278,7 +1298,7 @@ fn tune_wheel_scroll(section: Section, events: &mut [egui::Event]) {
             modifiers: egui::Modifiers::NONE,
         } = event
         {
-            delta.y *= 1.5;
+            delta.y *= multiplier;
         }
     }
 }
@@ -1703,12 +1723,13 @@ fn saved_session_retry_respects_focus_manual_sign_in_and_portal_cooldown() {
 
 #[cfg(test)]
 #[test]
-fn faster_wheel_scroll_only_applies_to_unmodified_lines_on_home_and_grades() {
+fn faster_wheel_scroll_only_applies_to_unmodified_lines_on_home_grades_and_absences() {
     use egui::{Event, Modifiers, MouseWheelUnit};
 
     for (section, speed) in [
         (Section::Home, 1.5),
         (Section::Grades, 1.5),
+        (Section::Attendance, 1.35),
         (Section::Timetable, 1.0),
     ] {
         for (unit, modifiers, expected) in [

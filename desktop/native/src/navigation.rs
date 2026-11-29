@@ -136,7 +136,6 @@ fn group(
         }
     }
     ui.spacing_mut().item_spacing.y = STEP - HEIGHT;
-    let indicator = ui.painter().add(egui::Shape::Noop);
     let width = ui.available_width();
     let buttons: Vec<_> = items
         .iter()
@@ -158,33 +157,6 @@ fn group(
     let active = items
         .iter()
         .position(|item| matches!(item, Item::Page(page) if *page == *section));
-    let position = motion::position(
-        ui.ctx(),
-        group_id.with("indicator-position"),
-        active.map(|index| index as f32),
-        motion::SPATIAL,
-    )
-    .clamp(0.0, (items.len() - 1) as f32);
-    let opacity = motion::selection(
-        ui.ctx(),
-        group_id.with("indicator-opacity"),
-        active.is_some(),
-        motion::EFFECTS,
-    )
-    .clamp(0.0, 1.0);
-    if opacity > 0.0 {
-        let radius = active.map_or(28, |index| {
-            motion::press_radius(ui.ctx(), &buttons[index], 28.0, 16.0)
-        });
-        ui.painter().set(
-            indicator,
-            egui::epaint::RectShape::filled(
-                buttons[0].rect.translate(vec2(0.0, STEP * position)),
-                radius,
-                p.secondary_container.gamma_multiply(opacity),
-            ),
-        );
-    }
     let locale = Locale::current(ui.ctx());
     for (index, (&item, response)) in items.iter().zip(&buttons).enumerate() {
         paint_button(ui, item, response, active == Some(index), locale, p);
@@ -211,7 +183,20 @@ fn paint_button(
     let rect = response.rect;
     let paint = ui.painter().with_clip_rect(rect);
     let radius = motion::press_radius(ui.ctx(), response, 28.0, 16.0);
-    if !active && response.hovered() {
+    let emphasis = motion::selection(
+        ui.ctx(),
+        response.id.with("selection"),
+        active,
+        motion::EFFECTS,
+    )
+    .clamp(0.0, 1.0);
+    if emphasis > 0.0 {
+        paint.rect_filled(
+            rect.shrink2(vec2(8.0 * (1.0 - emphasis), 0.0)),
+            radius,
+            p.secondary_container.gamma_multiply(emphasis),
+        );
+    } else if response.hovered() {
         paint.rect_filled(rect, radius, p.text.gamma_multiply(0.08));
     }
     if response.has_focus() {
@@ -222,15 +207,7 @@ fn paint_button(
             StrokeKind::Inside,
         );
     }
-    let emphasis = motion::selection(
-        ui.ctx(),
-        response.id.with("label-emphasis"),
-        active,
-        motion::EFFECTS,
-    );
-    let color = p
-        .muted
-        .lerp_to_gamma(p.on_secondary_container, emphasis.clamp(0.0, 1.0));
+    let color = p.muted.lerp_to_gamma(p.on_secondary_container, emphasis);
     item.icon()
         .paint(&paint, rect.left_center() + vec2(28.0, 0.0), color);
     paint.text(
@@ -248,7 +225,7 @@ mod tests {
     use egui::Rect;
 
     #[test]
-    fn desktop_indicator_slides_between_sections_without_moving_buttons() {
+    fn desktop_selection_crossfades_only_within_the_old_and_new_rows() {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
         ctx.enable_accesskit();
@@ -264,18 +241,20 @@ mod tests {
                     show(ctx, &mut section, &mut settings);
                 },
             );
-            let indicator = output
+            let indicators: Vec<_> = output
                 .shapes
                 .iter()
-                .find_map(|item| match &item.shape {
+                .filter_map(|item| match &item.shape {
                     egui::Shape::Rect(rect)
-                        if rect.fill == Palette::current(&ctx).secondary_container =>
+                        if rect.corner_radius == egui::CornerRadius::same(28)
+                            && rect.rect.height() == 56.0
+                            && rect.fill != egui::Color32::TRANSPARENT =>
                     {
                         Some(rect.rect)
                     }
                     _ => None,
                 })
-                .unwrap();
+                .collect();
             let grades = output
                 .platform_output
                 .accesskit_update
@@ -288,19 +267,22 @@ mod tests {
                     .then(|| node.bounds().unwrap())
                 })
                 .unwrap();
-            (indicator, grades)
+            (indicators, grades)
         };
         let (initial, grades) = frame(0.0, 960.0, Section::Home);
         let (start, _) = frame(0.1, 960.0, Section::Grades);
-        let (moving, moving_grades) = frame(0.18, 960.0, Section::Grades);
+        let (moving, moving_grades) = frame(0.16, 960.0, Section::Grades);
         let (settled, _) = frame(0.6, 960.0, Section::Grades);
         assert_eq!(start, initial);
-        assert!(initial.top() < moving.top() && moving.top() < settled.top());
+        assert_eq!(moving.len(), 2);
+        assert_eq!(moving[0].top(), initial[0].top());
+        assert_eq!(moving[1].top(), settled[0].top());
+        assert!(moving[1].width() < settled[0].width());
         assert_eq!(moving_grades, grades);
-        assert_eq!(f64::from(settled.top()), grades.y0);
+        assert_eq!(f64::from(settled[0].top()), grades.y0);
         let (wide, wide_grades) = frame(0.7, 1400.0, Section::Grades);
         assert_eq!(wide_grades.y0, grades.y0);
-        assert!(wide.width() > settled.width());
+        assert!(wide[0].width() > settled[0].width());
     }
 
     #[test]
@@ -308,7 +290,7 @@ mod tests {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
         let p = Palette::at(false);
-        let mut settings = Settings::load(&ctx);
+        let mut settings = Settings::in_memory(&ctx);
         let mut section = Section::Home;
         let key = |key| egui::Event::Key {
             key,

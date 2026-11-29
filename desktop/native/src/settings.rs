@@ -19,13 +19,17 @@ use crate::{
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Preferences {
-    locale: Locale,
+    locale: Option<Locale>,
     dark: Option<bool>,
     high_contrast: bool,
 }
 
 pub struct Settings {
     preferences: Preferences,
+    system_locale: Locale,
+    system_dark: Option<bool>,
+    #[cfg(target_os = "linux")]
+    system_theme_updates: Option<std::sync::mpsc::Receiver<Option<bool>>>,
     file: Option<PathBuf>,
     save_failed: bool,
     trigger: Option<egui::Id>,
@@ -35,17 +39,28 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(ctx: &egui::Context) -> Self {
-        Self::with_file(ctx, preferences_path())
+        let system_locale = preferred_language(sys_locale::get_locales());
+        let settings = Self::with_file(ctx, preferences_path(), system_locale);
+        #[cfg(target_os = "linux")]
+        let settings = Self {
+            system_theme_updates: Some(crate::desktop_theme::watch(ctx.clone())),
+            ..settings
+        };
+        settings
     }
 
     pub fn in_memory(ctx: &egui::Context) -> Self {
-        Self::with_file(ctx, None)
+        Self::with_file(ctx, None, Locale::default())
     }
 
-    fn with_file(ctx: &egui::Context, file: Option<PathBuf>) -> Self {
+    fn with_file(ctx: &egui::Context, file: Option<PathBuf>, system_locale: Locale) -> Self {
         let preferences = file.as_deref().map(read_preferences).unwrap_or_default();
         let settings = Self {
             preferences,
+            system_locale,
+            system_dark: None,
+            #[cfg(target_os = "linux")]
+            system_theme_updates: None,
             file,
             save_failed: false,
             trigger: None,
@@ -68,18 +83,35 @@ impl Settings {
 
     fn apply(&self, ctx: &egui::Context) {
         let preferences = self.preferences;
-        preferences.locale.apply(ctx);
-        ctx.set_theme(match preferences.dark {
-            Some(true) => egui::ThemePreference::Dark,
-            Some(false) => egui::ThemePreference::Light,
-            None => egui::ThemePreference::System,
-        });
+        preferences.locale.unwrap_or(self.system_locale).apply(ctx);
+        self.apply_theme(ctx);
         appearance::configure(
             ctx,
             AppearanceOptions {
                 high_contrast: preferences.high_contrast,
             },
         );
+    }
+
+    fn apply_theme(&self, ctx: &egui::Context) {
+        ctx.set_theme(match self.preferences.dark.or(self.system_dark) {
+            Some(true) => egui::ThemePreference::Dark,
+            Some(false) => egui::ThemePreference::Light,
+            None => egui::ThemePreference::System,
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn poll_system_theme(&mut self, ctx: &egui::Context) {
+        if let Some(dark) = self
+            .system_theme_updates
+            .as_ref()
+            .and_then(|updates| updates.try_iter().last())
+            && self.system_dark != dark
+        {
+            self.system_dark = dark;
+            self.apply_theme(ctx);
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context) {
@@ -219,28 +251,25 @@ impl Settings {
                         ui,
                         &mut draft.locale,
                         [
-                            (Locale::Ro, "Română"),
-                            (Locale::Ru, "Русский"),
-                            (Locale::En, "English"),
+                            (None, locale.text(Message::SystemSetting)),
+                            (Some(Locale::Ro), "Română"),
+                            (Some(Locale::Ru), "Русский"),
+                            (Some(Locale::En), "English"),
                         ],
                         p,
                     );
                     ui.add_space(12.0);
                     heading(ui, locale.text(Message::SettingsThemeTitle), p);
-                    let mut dark = draft.dark.unwrap_or(ctx.theme() == egui::Theme::Dark);
-                    let current = dark;
                     choices(
                         ui,
-                        &mut dark,
+                        &mut draft.dark,
                         [
-                            (false, locale.text(Message::ThemeOptionLight)),
-                            (true, locale.text(Message::ThemeOptionDark)),
+                            (None, locale.text(Message::SystemSetting)),
+                            (Some(false), locale.text(Message::ThemeOptionLight)),
+                            (Some(true), locale.text(Message::ThemeOptionDark)),
                         ],
                         p,
                     );
-                    if dark != current {
-                        draft.dark = Some(dark);
-                    }
                     ui.add_space(12.0);
                     heading(ui, locale.text(Message::SettingsA11yTitle), p);
                     toggle(
@@ -291,6 +320,26 @@ impl Settings {
             self.update(ctx);
         }
     }
+}
+
+fn preferred_language(languages: impl IntoIterator<Item = impl AsRef<str>>) -> Locale {
+    languages
+        .into_iter()
+        .find_map(|tag| {
+            match tag
+                .as_ref()
+                .split(['-', '_', '.', '@'])
+                .next()?
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "ro" => Some(Locale::Ro),
+                "ru" => Some(Locale::Ru),
+                "en" => Some(Locale::En),
+                _ => None,
+            }
+        })
+        .unwrap_or_default()
 }
 
 fn sync_caption(locale: Locale, age: Option<Duration>) -> String {
@@ -495,6 +544,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn follows_the_first_supported_system_language() {
+        assert_eq!(
+            preferred_language(["de-DE", "ru_RU.UTF-8", "en-US"]),
+            Locale::Ru
+        );
+        assert_eq!(preferred_language(["EN-gb", "ro-MD"]), Locale::En);
+        assert_eq!(preferred_language(["ro_MD"]), Locale::Ro);
+        assert_eq!(preferred_language(["C.UTF-8", "fr-CA"]), Locale::Ro);
+    }
+
+    #[test]
+    fn explicit_language_and_theme_override_system_defaults() {
+        let ctx = egui::Context::default();
+        let mut settings = Settings::with_file(&ctx, None, Locale::En);
+        let frame = |theme| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    system_theme: Some(theme),
+                    ..Default::default()
+                },
+                |_| {},
+            );
+        };
+        frame(egui::Theme::Light);
+        assert_eq!(Locale::current(&ctx), Locale::En);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+        settings.preferences.locale = Some(Locale::Ro);
+        settings.preferences.dark = Some(false);
+        settings.apply(&ctx);
+        frame(egui::Theme::Dark);
+        assert_eq!(Locale::current(&ctx), Locale::Ro);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+        settings.preferences = Preferences::default();
+        settings.apply(&ctx);
+        assert_eq!(Locale::current(&ctx), Locale::En);
+        assert_eq!(ctx.theme(), egui::Theme::Dark);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_portal_updates_do_not_override_a_manual_theme() {
+        let ctx = egui::Context::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut settings = Settings::in_memory(&ctx);
+        settings.system_theme_updates = Some(rx);
+        tx.send(Some(false)).unwrap();
+        settings.poll_system_theme(&ctx);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+        settings.preferences.dark = Some(false);
+        tx.send(Some(true)).unwrap();
+        settings.poll_system_theme(&ctx);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+        settings.preferences.dark = None;
+        settings.apply(&ctx);
+        assert_eq!(ctx.theme(), egui::Theme::Dark);
+    }
+
+    #[test]
     fn accessibility_setting_exposes_a_full_width_switch_with_keyboard_activation() {
         use egui::accesskit::{Role, Toggled};
 
@@ -658,7 +765,7 @@ mod tests {
                 "reduce_motion": true,
             }))
             .unwrap();
-            assert!(preferences.locale == Locale::Ru);
+            assert_eq!(preferences.locale, Some(Locale::Ru));
             let saved = serde_json::to_value(preferences).unwrap();
             assert!(saved.get("section").is_none());
             assert!(saved.get("reduce_motion").is_none());
@@ -700,7 +807,7 @@ mod tests {
             .join("preferences.json");
         assert!(read_preferences(&path) == Preferences::default());
         let preferences = Preferences {
-            locale: Locale::Ru,
+            locale: Some(Locale::Ru),
             dark: Some(true),
             high_contrast: true,
         };

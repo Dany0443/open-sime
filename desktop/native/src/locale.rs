@@ -429,6 +429,7 @@ strings! {
     OfflineBadge => ["Offline", "Офлайн", "Offline"],
     ThemeOptionDark => ["Întunecată", "Тёмная", "Dark"],
     ThemeOptionLight => ["Luminoasă", "Светлая", "Light"],
+    SystemSetting => ["Sistem", "Система", "System"],
     ThesisBadge => ["Teză", "Теза", "Thesis"],
     ThesisMark => ["Teză: {mark}", "Теза: {mark}", "Thesis: {mark}"],
     NumericMark => ["Nota {mark}", "Оценка {mark}", "Grade {mark}"],
