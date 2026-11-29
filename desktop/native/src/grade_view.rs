@@ -771,6 +771,27 @@ fn grade_badge(
         )
     });
     let (rect, response) = ui.allocate_exact_size(item_size, egui::Sense::hover());
+    let describe = || {
+        let mut spoken = if mark.thesis || matches!(mark.value, Grade::Numeric(_)) {
+            let message = if mark.thesis {
+                Message::ThesisMark
+            } else {
+                Message::NumericMark
+            };
+            locale.format(message, &[("mark", label.to_owned())])
+        } else {
+            label.to_owned()
+        };
+        if let Some(day) = mark.date {
+            spoken.push_str(", ");
+            spoken.push_str(&locale.long_date(day));
+        }
+        spoken
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, describe()));
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     let badge = egui::Rect::from_center_size(
         rect.center_top() + egui::vec2(0.0, badge_size.y * 0.5),
         badge_size,
@@ -794,22 +815,10 @@ fn grade_badge(
         let pos = badge.center_bottom() + egui::vec2(-date.size().x * 0.5, 3.0);
         painter.galley(pos, date, p.muted);
     }
-    let mut spoken = if mark.thesis || matches!(mark.value, Grade::Numeric(_)) {
-        let message = if mark.thesis {
-            Message::ThesisMark
-        } else {
-            Message::NumericMark
-        };
-        locale.format(message, &[("mark", label.to_owned())])
-    } else {
-        label.to_owned()
-    };
-    if let Some(day) = mark.date {
-        spoken.push_str(", ");
-        spoken.push_str(&locale.long_date(day));
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &spoken));
-    response.on_hover_text(spoken);
+    response.on_hover_ui(|ui| {
+        ui.set_max_width(ui.spacing().tooltip_width);
+        ui.label(describe());
+    });
 }
 
 /// Returns true when the sheet should close, including when its subject
@@ -1166,6 +1175,54 @@ fn section(ui: &mut egui::Ui, title: Message, content: impl FnOnce(&mut egui::Ui
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offscreen_badges_preserve_layout_and_accessible_text_without_painting() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        Locale::En.apply(&ctx);
+        ctx.enable_accesskit();
+        let mark = |value: u16| RecordedMark {
+            id: value.to_string(),
+            value: Grade::Numeric(value * 100),
+            label: value.to_string(),
+            period: Period::First,
+            date: Some("2026-11-24".parse().unwrap()),
+            thesis: false,
+            assessment: None,
+        };
+        let mut reserved = 0.0;
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut clip = ui.clip_rect();
+                clip.max.y = 120.0;
+                ui.set_clip_rect(clip);
+                let p = Palette::current(ctx);
+                badge(ui, &mark(9), p);
+                ui.add_space(200.0);
+                let before = ui.cursor().top();
+                badge(ui, &mark(7), p);
+                reserved = ui.cursor().top() - before;
+            });
+        });
+        let painted = |label| {
+            output.shapes.iter().any(|item| {
+                matches!(
+                    &item.shape, egui::Shape::Text(text) if text.galley.job.text == label
+                )
+            })
+        };
+        assert!(painted("9"));
+        assert!(!painted("7"));
+        assert!(reserved >= 40.0);
+        let update = output.platform_output.accesskit_update.unwrap();
+        assert!(
+            update
+                .nodes
+                .iter()
+                .any(|(_, node)| { node.value() == Some("Grade 7, Tuesday, 24 November") })
+        );
+    }
 
     #[test]
     fn subject_details_labels_partial_absence_counts_and_preserves_unknown_status() {
