@@ -16,7 +16,9 @@ use open_sime_native::{
 
 use crate::{
     appearance::{self, Palette},
-    grade_view, motion,
+    grade_view,
+    icons::Icon,
+    motion,
     schedule_view::{self, SchoolClock, Timing, chip, hour},
 };
 
@@ -24,6 +26,7 @@ pub enum Destination {
     Grades,
     Attendance,
     Homework,
+    Timetable,
     Subject(String, egui::Id),
 }
 
@@ -56,9 +59,7 @@ pub fn home(
     recent.truncate(5);
     let wide = ui.ctx().content_rect().width() >= 1000.0;
     ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
-    if !wide {
-        live(ui, &schedule, now, p);
-    }
+    let narrow_timetable = !wide && live(ui, &schedule, now, p);
     let metric_action = if pending && grades.is_none() {
         appearance::loading_surface(ui, 160.0);
         None
@@ -180,57 +181,31 @@ pub fn home(
     let preview_action = if wide {
         let width = ui.available_width() - 12.0;
         ui.horizontal_top(|ui| {
-            column(ui, width * (7.0 / 12.0), |ui| live(ui, &schedule, now, p));
-            column(ui, width * (5.0 / 12.0), previews)
+            let timetable = column(ui, width * (7.0 / 12.0), |ui| live(ui, &schedule, now, p));
+            let action = column(ui, width * (5.0 / 12.0), previews);
+            timetable.then_some(Destination::Timetable).or(action)
         })
         .inner
     } else {
         previews(ui)
     };
-    metric_action.or(preview_action)
+    narrow_timetable
+        .then_some(Destination::Timetable)
+        .or(metric_action)
+        .or(preview_action)
 }
 
-fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p: Palette) {
+fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p: Palette) -> bool {
     let locale = Locale::current(ui.ctx());
     panel(ui, p.low, 32, 20, |ui| {
-        let title = appearance::display(locale.text(Message::TodaysLessons), 20.0);
-        let date = RichText::new(locale.long_date(now.day))
-            .color(p.muted)
-            .size(14.0);
-        let measure = |text: RichText| {
-            egui::WidgetText::from(text)
-                .into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Extend),
-                    f32::INFINITY,
-                    egui::TextStyle::Body,
-                )
-                .size()
-                .x
-        };
-        if measure(title.clone()) + measure(date.clone()) + 12.0 <= ui.available_width() {
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 40.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    ui.label(title);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(date).halign(egui::Align::LEFT));
-                    });
-                },
-            );
-        } else {
-            ui.add(egui::Label::new(title).wrap());
-            ui.add(egui::Label::new(date).wrap());
-        }
+        let open_timetable = live_heading(ui, now.day, locale, p);
         let Some(lessons) = schedule_view::day_lessons(schedule, now.day) else {
             if matches!(schedule, View::Idle | View::Loading { .. }) {
                 ui.label(RichText::new(locale.text(Message::ScheduleLoading)).color(p.muted));
             } else {
                 schedule_view::notice(ui, schedule, false);
             }
-            return;
+            return open_timetable;
         };
         let next = schedule_view::next_index(lessons, now);
         let active = lessons
@@ -402,7 +377,56 @@ fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p:
                     });
             }
         }
-    });
+        open_timetable
+    })
+}
+
+fn live_heading(ui: &mut egui::Ui, day: LocalDate, locale: Locale, p: Palette) -> bool {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let width = (ui.available_width() - 56.0).max(0.0);
+        column(ui, width, |ui| {
+            let title = appearance::display(locale.text(Message::TodaysLessons), 20.0);
+            let date = RichText::new(locale.long_date(day))
+                .color(p.muted)
+                .size(14.0);
+            let measure = |text: RichText| {
+                egui::WidgetText::from(text)
+                    .into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Extend),
+                        f32::INFINITY,
+                        egui::TextStyle::Body,
+                    )
+                    .size()
+                    .x
+            };
+            if measure(title.clone()) + measure(date.clone()) + 12.0 <= width {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 48.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        ui.label(title);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(date).halign(egui::Align::LEFT));
+                        });
+                    },
+                );
+            } else {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.add(egui::Label::new(title).wrap());
+                ui.add(egui::Label::new(date).wrap());
+            }
+        });
+        let action =
+            crate::topbar::icon_button(ui, Icon::ChevronRight, locale.text(Message::OpenTimetable));
+        if action.gained_focus() && !ui.clip_rect().contains_rect(action.rect) {
+            action.scroll_to_me(None);
+        }
+        action.clicked()
+    })
+    .inner
 }
 
 fn lesson_header(
@@ -1683,7 +1707,7 @@ mod tests {
     fn todays_lessons_title_and_date_fit_in_each_language() {
         let day = "2026-09-23".parse().unwrap();
         for locale in [Locale::Ro, Locale::Ru, Locale::En] {
-            for width in [220.0, 420.0] {
+            for width in [220.0, 420.0, 520.0] {
                 let ctx = egui::Context::default();
                 appearance::apply(&ctx);
                 locale.apply(&ctx);
@@ -1728,7 +1752,8 @@ mod tests {
                 };
                 let title = bounds(locale.text(Message::TodaysLessons));
                 let date = bounds(&locale.long_date(day));
-                if width < 300.0 {
+                if width < 300.0 || date.top() >= title.bottom() {
+                    assert!(width < 500.0);
                     assert!(date.top() >= title.bottom());
                 } else {
                     assert!(date.left() > title.right());
@@ -1736,6 +1761,65 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn home_exposes_a_keyboard_timetable_shortcut_even_when_the_preview_is_unavailable() {
+        use egui::accesskit::{Action, ActionRequest, Role};
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        Locale::En.apply(&ctx);
+        ctx.enable_accesskit();
+        let render = |events| {
+            let mut action = None;
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1100.0, 820.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        action = home(
+                            ui,
+                            View::Idle,
+                            View::Unavailable {
+                                previous: None,
+                                error: LoadError::Network,
+                            },
+                            None,
+                            SchoolClock {
+                                day: date("2026-09-23"),
+                                minute: 480,
+                            },
+                        );
+                    });
+                },
+            );
+            (action, output.platform_output.accesskit_update.unwrap())
+        };
+        let (_, tree) = render(vec![]);
+        let button = tree
+            .nodes
+            .iter()
+            .find_map(|(id, node)| {
+                (node.role() == Role::Button && node.label() == Some("Open timetable"))
+                    .then_some(*id)
+            })
+            .unwrap();
+        let click = egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target: button,
+            data: None,
+        });
+        assert!(matches!(
+            render(vec![click]).0,
+            Some(Destination::Timetable)
+        ));
     }
 
     #[test]

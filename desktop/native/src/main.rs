@@ -699,6 +699,10 @@ impl Desktop {
                     self.section = match destination {
                         Destination::Grades => Section::Grades,
                         Destination::Attendance => Section::Attendance,
+                        Destination::Timetable => {
+                            follow_today = true;
+                            Section::Timetable
+                        }
                         Destination::Homework => {
                             self.homework_filter = None;
                             Section::Homework

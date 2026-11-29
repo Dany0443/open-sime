@@ -353,6 +353,7 @@ strings! {
     NoLessonsTitle => ["Nicio oră în orar", "Нет уроков в расписании", "No lessons scheduled"],
     NoLessonsTodaySub => ["Pentru astăzi nu sunt lecții programate.", "На сегодняшний день уроков не запланировано.", "There are no lessons scheduled for today."],
     NoLessonsTodayTitle => ["Nicio oră în orar azi", "Сегодня нет уроков", "No lessons scheduled today"],
+    OpenTimetable => ["Deschide orarul", "Открыть расписание", "Open timetable"],
     Password => ["Parolă", "Пароль", "Password"],
     PastBadge => ["Încheiată", "Завершён", "Finished"],
     PreferencesSaveFailed => ["Setările nu au putut fi salvate pe acest dispozitiv.", "Не удалось сохранить настройки на этом устройстве.", "Could not save settings on this device."],
