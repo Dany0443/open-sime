@@ -15,7 +15,7 @@ use open_sime_native::{
 
 use crate::{
     appearance::{self, Palette},
-    motion::ModalMotion,
+    motion::{self, ModalMotion, Spring},
 };
 
 struct SubjectRow<'a> {
@@ -721,11 +721,11 @@ pub fn badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
 }
 
 fn regular_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, with_date: bool) {
-    grade_badge(ui, mark, p, egui::Vec2::splat(40.0), 18.0, with_date);
+    grade_badge(ui, mark, p, egui::Vec2::splat(40.0), 18.0, with_date, None);
 }
 
 pub fn large_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
-    grade_badge(ui, mark, p, egui::vec2(64.0, 60.0), 34.0, false);
+    grade_badge(ui, mark, p, egui::vec2(64.0, 60.0), 34.0, false, None);
 }
 
 fn grade_badge(
@@ -735,7 +735,8 @@ fn grade_badge(
     min_size: egui::Vec2,
     font_size: f32,
     with_date: bool,
-) {
+    disclosure: Option<(egui::Id, bool)>,
+) -> bool {
     let locale = Locale::current(ui.ctx());
     let dark = ui.ctx().theme() == egui::Theme::Dark;
     let color = |light: u32, night: u32| {
@@ -788,11 +789,12 @@ fn grade_badge(
         )
     });
     let tag_width = tag.as_ref().map_or(0.0, |tag| tag.size().x + 5.0);
+    let control_padding = if disclosure.is_some() { 8.0 } else { 0.0 };
     let text = ui.painter().layout(
         label.to_owned(),
         font(font_size),
         foreground,
-        (ui.max_rect().width() - 2.0 * padding - tag_width).max(1.0),
+        (ui.max_rect().width() - 2.0 * padding - tag_width - control_padding).max(1.0),
     );
     let content_width = text.size().x + tag_width;
     let badge_size = egui::vec2(content_width + 2.0 * padding, text.size().y + 8.0).max(min_size);
@@ -803,13 +805,32 @@ fn grade_badge(
             p.muted,
         )
     });
-    let item_size = date.as_ref().map_or(badge_size, |date| {
-        egui::vec2(
-            badge_size.x.max(date.size().x),
-            badge_size.y + 3.0 + date.size().y,
-        )
-    });
-    let (rect, response) = ui.allocate_exact_size(item_size, egui::Sense::hover());
+    let date_size = date.as_ref().map_or(egui::Vec2::ZERO, |date| date.size());
+    let mut caption_size = date_size;
+    if disclosure.is_some() {
+        caption_size = egui::vec2(date_size.x + 14.0, date_size.y.max(14.0));
+    }
+    let mut item_size = egui::vec2(
+        badge_size.x.max(caption_size.x),
+        badge_size.y
+            + if caption_size.y > 0.0 {
+                3.0 + caption_size.y
+            } else {
+                0.0
+            },
+    );
+    if disclosure.is_some() {
+        item_size = item_size.max(egui::Vec2::splat(48.0)) + egui::vec2(control_padding, 6.0);
+    }
+    let (rect, response) = if let Some((id, _)) = disclosure {
+        let (_, rect) = ui.allocate_space(item_size);
+        let response = ui
+            .interact(rect, id, egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        (rect, response)
+    } else {
+        ui.allocate_exact_size(item_size, egui::Sense::hover())
+    };
     let describe = || {
         let mut spoken = if mark.thesis || matches!(mark.value, Grade::Numeric(_)) {
             let message = if mark.thesis {
@@ -827,15 +848,63 @@ fn grade_badge(
         }
         spoken
     };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, describe()));
-    if !ui.is_rect_visible(rect) {
-        return;
+    let clicked = response.clicked();
+    if let Some((id, expanded)) = disclosure {
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                response.enabled(),
+                format!(
+                    "{} · {}",
+                    describe(),
+                    locale.text(Message::SubjectAssessmentDetails)
+                ),
+            )
+        });
+        ui.ctx()
+            .accesskit_node_builder(id, |node| node.set_expanded(expanded));
+        if clicked {
+            response.request_focus();
+        }
+        if response.gained_focus() && !ui.clip_rect().contains_rect(rect) {
+            response.scroll_to_me(None);
+        }
+    } else {
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, describe()));
     }
+    if !ui.is_rect_visible(rect) {
+        return clicked;
+    }
+    let painter = ui.painter();
+    let inset = if let Some((id, expanded)) = disclosure {
+        let amount = motion::selection(ui.ctx(), id.with("expanded"), expanded, motion::EFFECTS)
+            .clamp(0.0, 1.0);
+        let base = if response.hovered() {
+            p.high
+        } else {
+            Color32::TRANSPARENT
+        };
+        let border = if response.has_focus() {
+            Stroke::new(2.0_f32, p.primary)
+        } else {
+            Stroke::NONE
+        };
+        painter.rect(
+            rect,
+            14,
+            base.lerp_to_gamma(p.secondary_container, amount),
+            border,
+            egui::StrokeKind::Inside,
+        );
+        3.0
+    } else {
+        0.0
+    };
     let badge = egui::Rect::from_center_size(
-        rect.center_top() + egui::vec2(0.0, badge_size.y * 0.5),
+        rect.center_top() + egui::vec2(0.0, badge_size.y * 0.5 + inset),
         badge_size,
     );
-    let painter = ui.painter();
     painter.rect(badge, radius, background, outline, egui::StrokeKind::Inside);
     let text_left = badge.center() - egui::vec2(content_width * 0.5, 0.0);
     if let Some(tag) = tag {
@@ -850,14 +919,164 @@ fn grade_badge(
         text,
         foreground,
     );
+    let caption = badge.center_bottom() + egui::vec2(-caption_size.x * 0.5, 3.0);
     if let Some(date) = date {
-        let pos = badge.center_bottom() + egui::vec2(-date.size().x * 0.5, 3.0);
-        painter.galley(pos, date, p.muted);
+        painter.galley(
+            caption + egui::vec2(0.0, (caption_size.y - date_size.y) * 0.5),
+            date,
+            p.muted,
+        );
     }
-    response.on_hover_ui(|ui| {
-        ui.set_max_width(ui.spacing().tooltip_width);
-        ui.label(describe());
+    if let Some((id, expanded)) = disclosure {
+        let progress =
+            motion::selection(ui.ctx(), id.with("chevron"), expanded, motion::FAST_SPATIAL);
+        let angle = std::f32::consts::PI * progress;
+        let rotation = egui::emath::Rot2::from_angle(angle);
+        let center = caption + egui::vec2(date_size.x + 7.0, caption_size.y * 0.5);
+        painter.add(egui::Shape::line(
+            [(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)]
+                .map(|(x, y)| center + rotation * egui::vec2(x, y))
+                .to_vec(),
+            Stroke::new(1.5_f32, p.primary),
+        ));
+        response.on_hover_text(locale.text(Message::SubjectAssessmentDetails));
+    } else {
+        response.on_hover_ui(|ui| {
+            ui.set_max_width(ui.spacing().tooltip_width);
+            ui.label(describe());
+        });
+    }
+    clicked
+}
+
+#[derive(Clone, Default)]
+struct AssessmentDisclosure {
+    mark: Option<egui::Id>,
+    open: bool,
+    springs: Option<[Spring; 2]>,
+}
+
+fn assessment_marks(ui: &mut egui::Ui, id: egui::Id, marks: &[&RecordedMark], p: Palette) {
+    let action_id = |mark: &RecordedMark| {
+        // Report rows can reuse positional mark IDs after a sync.
+        mark.assessment
+            .as_deref()
+            .filter(|topic| !topic.trim().is_empty())
+            .map(|topic| id.with((&mark.id, &mark.label, mark.date, mark.thesis, topic)))
+    };
+    let mut state = ui
+        .ctx()
+        .data(|data| data.get_temp::<AssessmentDisclosure>(id))
+        .unwrap_or_default();
+    if let Some(selected) = state.mark
+        && !marks.iter().any(|mark| action_id(mark) == Some(selected))
+    {
+        state = AssessmentDisclosure::default();
+    }
+    if !marks.is_empty() {
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 0.0),
+            egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+            |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                for mark in marks {
+                    let action = action_id(mark)
+                        .map(|mark_id| (mark_id, state.open && state.mark == Some(mark_id)));
+                    let clicked =
+                        grade_badge(ui, mark, p, egui::vec2(40.0, 40.0), 18.0, true, action);
+                    if clicked && let Some((mark_id, expanded)) = action {
+                        state.open = !expanded;
+                        if state.mark != Some(mark_id)
+                            && let Some([_, effects]) = &mut state.springs
+                        {
+                            *effects = Spring::new(ui.input(|input| input.time), false);
+                        }
+                        state.mark = Some(mark_id);
+                    }
+                }
+            },
+        );
+    }
+    if let Some(mark_id) = state.mark
+        && let Some(mark) = marks.iter().find(|mark| action_id(mark) == Some(mark_id))
+    {
+        let now = ui.input(|input| input.time);
+        let [geometry, effects] = state
+            .springs
+            .get_or_insert_with(|| [Spring::new(now, false); 2]);
+        let progress = geometry
+            .sample(now, state.open, motion::SPATIAL)
+            .clamp(0.0, 1.0);
+        let opacity = effects
+            .sample(now, state.open, motion::EFFECTS)
+            .clamp(0.0, 1.0);
+        if geometry.moving() || effects.moving() {
+            ui.ctx().request_repaint();
+        } else if !state.open {
+            state.mark = None;
+        }
+        if progress > 0.0
+            && let Some(topic) = &mark.assessment
+        {
+            assessment_card(ui, mark.date, topic, progress, opacity, p);
+        }
+    }
+    ui.ctx().data_mut(|data| data.insert_temp(id, state));
+}
+
+fn assessment_card(
+    ui: &mut egui::Ui,
+    date: Option<LocalDate>,
+    topic: &str,
+    progress: f32,
+    opacity: f32,
+    p: Palette,
+) {
+    let locale = Locale::current(ui.ctx());
+    let width = ui.available_width();
+    let body = ui.painter().layout(
+        topic.to_owned(),
+        egui::FontId::proportional(15.0),
+        p.text,
+        (width - 28.0).max(1.0),
+    );
+    let date_text = date.map(|date| locale.long_date(date));
+    let header = date_text.as_ref().map(|date| {
+        ui.painter()
+            .layout_no_wrap(date.clone(), egui::FontId::proportional(12.0), p.primary)
     });
+    let heading_height = header.as_ref().map_or(0.0, |header| header.size().y + 4.0);
+    let full_height = 24.0 + heading_height + body.size().y;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, (full_height * progress).round()),
+        egui::Sense::hover(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Label,
+            true,
+            date_text
+                .as_ref()
+                .map_or_else(|| topic.to_owned(), |date| format!("{date}, {topic}")),
+        )
+    });
+    if ui.is_rect_visible(rect) {
+        let mut painter = ui.painter_at(rect);
+        painter.multiply_opacity(opacity);
+        let full_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), full_height));
+        painter.rect(
+            full_rect,
+            18,
+            p.high,
+            p.control_border(),
+            egui::StrokeKind::Inside,
+        );
+        let start = rect.min + egui::vec2(14.0, 12.0);
+        if let Some(header) = header {
+            painter.galley(start, header, p.primary);
+        }
+        painter.galley(start + egui::vec2(0.0, heading_height), body, p.text);
+    }
 }
 
 #[derive(Default)]
@@ -939,6 +1158,13 @@ pub fn details(
     let padding = if bounds.width() < 600.0 { 16 } else { 24 };
     let p = Palette::current(ctx);
     let id = egui::Id::new(("subject-details", student, label));
+    if opening {
+        ctx.data_mut(|data| {
+            for (period, _) in PERIODS {
+                data.remove::<AssessmentDisclosure>(id.with(period));
+            }
+        });
+    }
     if frame.moving {
         ctx.request_repaint();
     }
@@ -999,6 +1225,7 @@ pub fn details(
                     close.clicked()
                 })
                 .inner;
+            ui.spacing_mut().scroll = appearance::content_scroll_style();
             let mut scrolling = egui::ScrollArea::vertical();
             if opening {
                 scrolling = scrolling.vertical_scroll_offset(0.0);
@@ -1077,27 +1304,11 @@ pub fn details(
                                 locale.format(Message::SubjectReportedAverage, &[("value", value)]),
                             );
                         }
-                        let mut marks = details.marks(period).peekable();
-                        if marks.peek().is_none() {
+                        let marks: Vec<_> = details.marks(period).collect();
+                        if marks.is_empty() {
                             ui.label(locale.text(missing_marks(book, period, row, false)));
                         }
-                        for mark in marks {
-                            ui.add_space(8.0);
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = 16.0;
-                                badge(ui, mark, p);
-                                ui.vertical(|ui| {
-                                    ui.label(mark.assessment.as_deref().unwrap_or(&mark.label));
-                                    if let Some(date) = mark.date {
-                                        ui.label(
-                                            RichText::new(locale.long_date(date))
-                                                .color(p.muted)
-                                                .size(14.0),
-                                        );
-                                    }
-                                });
-                            });
-                        }
+                        assessment_marks(ui, id.with(period), &marks, p);
                     });
                 }
                 section(ui, Message::TabAbsences, |ui| {
@@ -1289,6 +1500,108 @@ mod tests {
                 .iter()
                 .any(|(_, node)| { node.value() == Some("Grade 7, Tuesday, 24 November") })
         );
+    }
+
+    #[test]
+    fn assessment_topics_are_accessible_on_demand_and_follow_verified_marks() {
+        use egui::accesskit::{Action, ActionRequest, Role};
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        Locale::En.apply(&ctx);
+        ctx.enable_accesskit();
+        let label = "Synthetic mathematics";
+        let mut first = subject(label, "Synthetic teacher", Period::First);
+        let mut plain = first.marks[0].clone();
+        plain.id = "2".into();
+        plain.label = "8".into();
+        plain.value = Grade::Numeric(800);
+        plain.date = Some("2026-10-21".parse().unwrap());
+        first.marks.push(plain);
+        let topic = "Synthetic assessment topic";
+        first.marks[0].assessment = Some(topic.into());
+        let mut revised = first.clone();
+        revised.marks[0].assessment = Some("A different assessment topic".into());
+        let book = Gradebook::new(Ok(vec![first]), Ok(vec![]));
+        let refreshed = Gradebook::new(Ok(vec![revised]), Ok(vec![]));
+        let mut motion = ModalMotion::default();
+        let mut draw = |time, events, book| {
+            ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    details(
+                        ctx,
+                        "synthetic",
+                        label,
+                        book,
+                        DetailSources::default(),
+                        &mut motion,
+                    );
+                },
+            )
+        };
+        let painted = |frame: &egui::FullOutput, label: &str| {
+            frame.shapes.iter().any(|item| {
+                matches!(
+                    &item.shape, egui::Shape::Text(text) if text.galley.job.text == label
+                )
+            })
+        };
+        draw(0.0, vec![], &book);
+        let settled = draw(0.3, vec![], &book);
+        assert!(!painted(&settled, topic));
+        assert!(painted(&settled, "21 Oct"));
+        let tree = settled.platform_output.accesskit_update.unwrap();
+        let (mark, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button && node.label() == Some("Grade 9 · Assessment details")
+            })
+            .unwrap();
+        assert_eq!(node.is_expanded(), Some(false));
+        let bounds = node.bounds().unwrap();
+        assert!(bounds.height() >= 48.0 && bounds.width() >= 48.0);
+        assert!(!tree.nodes.iter().any(|(_, node)| {
+            node.role() == Role::Button
+                && node.label().is_some_and(|label| label.contains("Grade 8"))
+        }));
+
+        let activate = || {
+            vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Click,
+                target: *mark,
+                data: None,
+            })]
+        };
+        draw(0.4, activate(), &book);
+        let opened = draw(0.7, vec![], &book);
+        assert!(painted(&opened, topic));
+        draw(
+            0.8,
+            vec![egui::Event::Key {
+                key: egui::Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            &book,
+        );
+        assert!(!painted(&draw(1.2, vec![], &book), topic));
+        draw(1.3, activate(), &book);
+        assert!(painted(&draw(1.7, vec![], &book), topic));
+        let updated = draw(1.8, vec![], &refreshed);
+        assert!(!painted(&updated, topic));
+        assert!(!painted(&updated, "A different assessment topic"));
     }
 
     #[test]

@@ -651,14 +651,7 @@ impl Desktop {
             home_ready,
             &mut self.section_entered,
         );
-        ui.spacing_mut().scroll = egui::style::ScrollStyle {
-            bar_width: 8.0,
-            bar_inner_margin: 10.0,
-            bar_outer_margin: 2.0,
-            handle_min_length: 30.0,
-            foreground_color: true,
-            ..egui::style::ScrollStyle::solid()
-        };
+        ui.spacing_mut().scroll = appearance::content_scroll_style();
         let mut scroll =
             egui::ScrollArea::vertical().id_salt((self.section, query, &student, viewed_day));
         if std::mem::take(&mut self.scroll_to_top) || entering {

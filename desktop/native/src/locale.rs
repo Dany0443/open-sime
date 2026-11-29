@@ -392,6 +392,7 @@ strings! {
     StartsAtIn => ["{start}, în {time}", "{start}, через {time}", "{start}, in {time}"],
     StudentNumber => ["Elev {count}", "Ученик {count}", "Student {count}"],
     ActiveStudent => ["Elev activ", "Текущий ученик", "Active student"],
+    SubjectAssessmentDetails => ["Detalii evaluare", "Подробности оценки", "Assessment details"],
     SubjectClose => ["Închide detaliile", "Закрыть подробности", "Close subject details"],
     SubjectCoverage => ["Sunt afișate doar datele disponibile. Rapoartele pot fi incomplete; lipsa înregistrărilor nu confirmă lipsa notelor, absențelor sau temelor.", "Показаны только доступные данные. Отчёты могут быть неполными; отсутствие записей не подтверждает отсутствие оценок, пропусков или заданий.", "Only available data is shown. Reports may be incomplete; missing records do not confirm there are no grades, absences or assignments."],
     SubjectDetails => ["Detalii despre disciplină", "Предмет подробно", "Subject details"],

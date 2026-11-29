@@ -519,6 +519,17 @@ pub fn heading(ui: &mut egui::Ui, title: &str, size: f32, level: usize) {
     });
 }
 
+pub fn content_scroll_style() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        bar_width: 8.0,
+        bar_inner_margin: 10.0,
+        bar_outer_margin: 2.0,
+        handle_min_length: 30.0,
+        foreground_color: true,
+        ..egui::style::ScrollStyle::solid()
+    }
+}
+
 pub fn spinner(ui: &mut egui::Ui) {
     let size = ui.spacing().interact_size.y;
     let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
