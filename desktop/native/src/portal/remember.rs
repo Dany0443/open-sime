@@ -275,10 +275,14 @@ fn write_snapshot(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(parent)?;
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
     let result = written.and_then(|()| fs::rename(&temporary, path));
@@ -347,9 +351,9 @@ mod tests {
         ));
     }
 
-    struct LandingOnly(Option<&'static str>);
+    struct LandingOnly<'a>(Option<&'a str>);
 
-    impl PortalHttp for LandingOnly {
+    impl PortalHttp for LandingOnly<'_> {
         fn get(&mut self, url: &PortalUrl) -> Result<Response, HttpError> {
             assert!(url.as_str() == HOME);
             Ok(Response {
@@ -388,15 +392,37 @@ mod tests {
                 &previous.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
             )
         };
-        let a = restore(first, &["id_101", "id_201"]).unwrap();
-        let b = restore(second, &["id_101", "id_201"]).unwrap();
+        let a = restore(first, &["id_101"]).unwrap();
+        let saved = a
+            .students
+            .iter()
+            .map(|child| child.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(saved, ["id_101", "id_601"]);
+        let missing_current_link = second.replace("data-current=\"true\"", "");
+        assert!(matches!(
+            restore(&missing_current_link, &saved),
+            Err(LoginError::UnverifiedDashboard)
+        ));
+        let b = restore(second, &saved).unwrap();
         assert!(matches!(a.role, Role::Parent));
         assert!(matches!(b.role, Role::Parent));
         assert_eq!(a.initial_student, "id_101");
         assert_eq!(b.initial_student, "id_201");
         assert_eq!(b.students.len(), 2);
+        let saved = b
+            .students
+            .iter()
+            .map(|child| child.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(saved, ["id_201", "id_501"]);
+        assert_eq!(restore(first, &saved).unwrap().initial_student, "id_101");
         assert!(matches!(
             restore(second, &["id_101"]),
+            Err(LoginError::UnverifiedDashboard)
+        ));
+        assert!(matches!(
+            restore(second, &["id_601"]),
             Err(LoginError::UnverifiedDashboard)
         ));
         let login_page = include_str!(
@@ -406,6 +432,31 @@ mod tests {
             restore(login_page, &["id_101", "id_201"]),
             Err(LoginError::SavedSessionExpired)
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_a_snapshot_replaces_it_with_an_owner_only_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = std::env::temp_dir().join(format!(
+            "sime-snapshot-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("session.enc");
+        fs::write(&path, b"old ciphertext").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        write_snapshot(&path, b"new ciphertext").unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let contents = fs::read(&path).unwrap();
+        fs::remove_dir_all(&directory).unwrap();
+        assert_eq!(contents, b"new ciphertext");
+        assert_eq!(mode & 0o077, 0);
     }
 
     #[test]

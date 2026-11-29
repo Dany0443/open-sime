@@ -330,6 +330,12 @@ impl<H, D> PortalClient<H, D> {
             .as_ref()
             .map(|active| (&self.http, &active.redirect))
     }
+
+    pub(super) fn matches_landing_student(&self, student: &str) -> bool {
+        self.active.as_ref().is_some_and(|active| {
+            active.identities.canonical(student) == Some(active.landing_student.as_str())
+        })
+    }
 }
 
 impl<H, D> PortalClient<H, D> {
