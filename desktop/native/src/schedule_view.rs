@@ -1,11 +1,14 @@
 //! Weekday picker and lesson cards from the web Timetable view.
 
+use std::collections::HashMap;
+
 use crate::locale::{Locale, Message};
 use eframe::egui::{self, RichText};
 
 use open_sime_native::{
     LoadError, View,
     portal::client::PortalData,
+    subject::Subject,
     timetable::{CalendarRange, Lesson, LocalDate},
 };
 
@@ -23,6 +26,18 @@ pub fn hour(minute: u16) -> String {
 pub struct SchoolClock {
     pub day: LocalDate,
     pub minute: u16,
+}
+
+#[derive(Clone, Copy)]
+pub struct SubjectLinks<'a> {
+    pub student: &'a str,
+    pub reports: [Option<&'a [Subject]>; 3],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TimetableAction {
+    FollowToday,
+    OpenSubject(String, egui::Id),
 }
 
 struct SchoolWeek {
@@ -284,7 +299,8 @@ pub fn timetable(
     view: View<'_, PortalData>,
     day: LocalDate,
     now: SchoolClock,
-) -> bool {
+    links: Option<SubjectLinks<'_>>,
+) -> Option<TimetableAction> {
     let locale = Locale::current(ui.ctx());
     let lessons = day_lessons(&view, day);
     let p = Palette::current(ui.ctx());
@@ -361,7 +377,7 @@ pub fn timetable(
     }
     ui.add_space(4.0);
     notice(ui, &view, lessons.is_some());
-    match lessons {
+    let selected = match lessons {
         Some([]) => {
             egui::Frame::new()
                 .fill(p.low)
@@ -377,11 +393,14 @@ pub fn timetable(
                         ui.label(RichText::new(locale.text(Message::NoLessonsSub)).color(p.muted));
                     });
                 });
+            None
         }
-        Some(lessons) => lesson_list(ui, lessons, now),
-        None => {}
-    }
+        Some(lessons) => lesson_list(ui, lessons, now, links),
+        None => None,
+    };
     follow_today
+        .then_some(TimetableAction::FollowToday)
+        .or(selected)
 }
 
 pub fn day_lessons<'a>(view: &View<'a, PortalData>, day: LocalDate) -> Option<&'a [Lesson]> {
@@ -454,12 +473,20 @@ pub fn next_index(lessons: &[Lesson], now: SchoolClock) -> Option<usize> {
         .position(|lesson| lesson.day == now.day && lesson.start_minute > now.minute)
 }
 
-fn lesson_list(ui: &mut egui::Ui, lessons: &[Lesson], now: SchoolClock) {
+fn lesson_list(
+    ui: &mut egui::Ui,
+    lessons: &[Lesson],
+    now: SchoolClock,
+    links: Option<SubjectLinks<'_>>,
+) -> Option<TimetableAction> {
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
     let next = next_index(lessons, now);
     let wide = ui.ctx().content_rect().width() >= 600.0;
     let mut latest_end = 0;
+    let mut selected = None;
+    let mut occurrences = HashMap::new();
+    let actions = ui.make_persistent_id("timetable-subject-details");
     for (index, lesson) in lessons.iter().enumerate() {
         let gap = lesson.start_minute.saturating_sub(latest_end);
         if index > 0 && gap >= 5 {
@@ -478,16 +505,36 @@ fn lesson_list(ui: &mut egui::Ui, lessons: &[Lesson], now: SchoolClock) {
                 },
             );
         }
-        lesson_card(
+        let action = links
+            .filter(|links| crate::grade_view::has_subject(links.reports, &lesson.subject))
+            .map(|links| {
+                let lesson_key = (
+                    lesson.day,
+                    lesson.start_minute,
+                    lesson.end_minute,
+                    lesson.subject.as_str(),
+                    lesson.teacher.as_deref(),
+                    lesson.room.as_deref(),
+                );
+                let occurrence = occurrences.entry(lesson_key).or_insert(0usize);
+                let id = actions.with((links.student, lesson_key, *occurrence));
+                *occurrence += 1;
+                id
+            });
+        if let Some(id) = lesson_card(
             ui,
             lesson,
             index + 1,
             timing(lesson, index, next, now),
             now.minute,
             p,
-        );
+            action,
+        ) {
+            selected = Some(TimetableAction::OpenSubject(lesson.subject.clone(), id));
+        }
         latest_end = latest_end.max(lesson.end_minute);
     }
+    selected
 }
 
 fn lesson_card(
@@ -497,7 +544,8 @@ fn lesson_card(
     timing: Timing,
     minute: u16,
     p: Palette,
-) {
+    details: Option<egui::Id>,
+) -> Option<egui::Id> {
     let locale = Locale::current(ui.ctx());
     let wide = ui.ctx().content_rect().width() >= 600.0;
     let (fill, text, subdued, radius, status) = match timing {
@@ -524,15 +572,19 @@ fn lesson_card(
         ),
         Timing::Scheduled => (p.container, p.text, p.muted, 24, None),
     };
-    egui::Frame::new()
+    let mut margin = if wide {
+        egui::Margin::symmetric(20, 18)
+    } else {
+        egui::Margin::same(16)
+    };
+    if details.is_some() {
+        margin.right += 56;
+    }
+    let card = egui::Frame::new()
         .fill(fill)
         .stroke(p.control_border())
         .corner_radius(radius)
-        .inner_margin(if wide {
-            egui::Margin::symmetric(20, 18)
-        } else {
-            egui::Margin::same(16)
-        })
+        .inner_margin(margin)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().interact_size.y = 0.0;
@@ -618,6 +670,50 @@ fn lesson_card(
                 });
             });
         });
+    let id = details?;
+    let center = card.response.rect.right_center() - egui::vec2(f32::from(margin.left) + 24.0, 0.0);
+    let target = egui::Rect::from_center_size(center, egui::Vec2::splat(48.0));
+    let response = ui.interact(target, id, egui::Sense::click());
+    let label = locale.format(
+        Message::LessonSubjectDetails,
+        &[
+            ("subject", lesson.subject.clone()),
+            ("time", hour(lesson.start_minute)),
+        ],
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), &label)
+    });
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_has_popup(egui::accesskit::HasPopup::Dialog)
+    });
+    if response.gained_focus() && !ui.clip_rect().contains_rect(target) {
+        response.scroll_to_me(None);
+    }
+    if ui.is_rect_visible(target) {
+        let hover = motion::selection(
+            ui.ctx(),
+            id.with("hover"),
+            response.hovered() || response.has_focus(),
+            motion::EFFECTS,
+        )
+        .clamp(0.0, 1.0);
+        let radius = motion::press_radius(ui.ctx(), &response, 24.0, 12.0);
+        let outline = if response.has_focus() {
+            egui::Stroke::new(2.0_f32, text)
+        } else {
+            p.control_border()
+        };
+        ui.painter().rect(
+            target,
+            radius,
+            text.gamma_multiply(0.08 + 0.08 * hover),
+            outline,
+            egui::StrokeKind::Inside,
+        );
+        Icon::ChevronRight.paint_sized(ui.painter(), center, 20.0, text);
+    }
+    response.on_hover_text(label).clicked().then_some(id)
 }
 
 pub fn meta(ui: &mut egui::Ui, label: &str, room: bool, color: egui::Color32) {
@@ -738,6 +834,7 @@ mod tests {
                         day: sunday,
                         minute: 0,
                     },
+                    None,
                 );
             });
         });
@@ -900,10 +997,11 @@ mod tests {
                                         day: sunday,
                                         minute: 600,
                                     },
+                                    None,
                                 )
                             })
                             .inner;
-                        if clicked {
+                        if clicked == Some(TimetableAction::FollowToday) {
                             follow_today(ui, &mut chosen, sunday);
                         }
                     });
@@ -1090,6 +1188,7 @@ mod tests {
                             day: today,
                             minute: 500,
                         },
+                        None,
                     );
                 });
             },
@@ -1104,6 +1203,116 @@ mod tests {
             .unwrap();
         assert_eq!(badge.galley.rows.len(), 1);
         assert!(badge.pos.x + badge.galley.size().x <= 372.0);
+    }
+
+    #[test]
+    fn lesson_details_require_an_unambiguous_subject_and_ignore_a_previous_childs_action() {
+        use egui::accesskit::{Action, ActionRequest, HasPopup, Role};
+        use open_sime_native::grades::Scale;
+
+        let day = date("2026-01-05");
+        let label = "Synthetic biology";
+        let scene = |teacher: &str| {
+            PortalData::Timetable(
+                Timetable::verify(
+                    CalendarRange::school_week(day).unwrap(),
+                    [Some(Lesson {
+                        day,
+                        start_minute: 540,
+                        end_minute: 585,
+                        subject: label.into(),
+                        teacher: Some(teacher.into()),
+                        room: None,
+                        topic: None,
+                    })],
+                )
+                .unwrap(),
+            )
+        };
+        let subject = |label: &str, teacher: &str| Subject {
+            label: label.into(),
+            teacher: Some(teacher.into()),
+            scale: Scale::Numeric,
+            reported_average: None,
+            marks: Vec::new(),
+        };
+        let first = scene("Synthetic teacher A");
+        let second = scene("Synthetic teacher B");
+        let first_report = [subject(label, "Synthetic teacher A")];
+        let second_report = [subject(label, "Synthetic teacher B")];
+        let other_report = [subject("Synthetic chemistry", "Synthetic teacher B")];
+        let ambiguous = [
+            second_report[0].clone(),
+            subject(label, "Different teacher"),
+        ];
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        Locale::En.apply(&ctx);
+        ctx.enable_accesskit();
+        let frame = |data: &PortalData, student: &str, report: &[Subject], events| {
+            let mut action = None;
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        action = timetable(
+                            ui,
+                            View::Ready(data),
+                            day,
+                            SchoolClock { day, minute: 400 },
+                            Some(SubjectLinks {
+                                student,
+                                reports: [Some(report), None, None],
+                            }),
+                        );
+                    });
+                },
+            );
+            (action, output.platform_output.accesskit_update.unwrap())
+        };
+        let popup = |tree: &egui::accesskit::TreeUpdate| {
+            tree.nodes.iter().find_map(|(id, node)| {
+                (node.role() == Role::Button && node.has_popup() == Some(HasPopup::Dialog)).then(
+                    || {
+                        assert_eq!(
+                            node.label(),
+                            Some("Subject details for Synthetic biology, 09:00")
+                        );
+                        let rect = node.bounds().unwrap();
+                        assert!(rect.width() >= 48.0 && rect.height() >= 48.0);
+                        *id
+                    },
+                )
+            })
+        };
+        let (_, original) = frame(&first, "student-a", &first_report, vec![]);
+        let old_id = popup(&original).unwrap();
+        let click = |id| {
+            vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Click,
+                target: id,
+                data: None,
+            })]
+        };
+        let (stale, switched) = frame(&second, "student-b", &second_report, click(old_id));
+        assert_eq!(stale, None);
+        let new_id = popup(&switched).unwrap();
+        assert_ne!(old_id, new_id);
+        let (valid, _) = frame(&second, "student-b", &second_report, click(new_id));
+        let Some(TimetableAction::OpenSubject(selected, trigger)) = valid else {
+            panic!("expected a subject action");
+        };
+        assert_eq!(selected, label);
+        assert_eq!(trigger.value(), new_id.0);
+        for unavailable in [&other_report[..], &ambiguous[..], &[]] {
+            let (action, tree) = frame(&second, "student-b", unavailable, click(new_id));
+            assert_eq!(action, None);
+            assert_eq!(popup(&tree), None);
+        }
     }
 
     #[test]
@@ -1147,6 +1356,7 @@ mod tests {
                     view.take().unwrap(),
                     day,
                     SchoolClock { day, minute: 0 },
+                    None,
                 );
             });
         });

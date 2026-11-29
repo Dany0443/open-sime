@@ -313,6 +313,7 @@ strings! {
     HomeworkPreview => ["Teme și termene", "Задания и сроки", "Homework & Deadlines"],
     HomeworkForSubject => ["Teme la {subject}", "Задания по предмету «{subject}»", "Homework for {subject}"],
     HomeworkUnavailable => ["Temele sunt indisponibile.", "Задания недоступны.", "Homework is unavailable."],
+    LessonSubjectDetails => ["Detalii despre {subject}, ora {time}", "О предмете «{subject}», {time}", "Subject details for {subject}, {time}"],
     InThisSchoolYear => ["în acest an școlar", "в этом учебном году", "this school year"],
     LastGrade => ["Ultima notă", "Последняя оценка", "Latest grade"],
     LastGradeUnavailable => ["Nota este indisponibilă.", "Последняя оценка недоступна.", "The latest grade is unavailable."],

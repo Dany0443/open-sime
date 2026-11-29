@@ -691,9 +691,35 @@ impl Desktop {
                     return None;
                 }
                 if let Some(day) = viewed_day {
-                    follow_today =
-                        schedule_view::timetable(ui, self.agenda.visible_data(&query), day, now);
-                    return None;
+                    let book = match verified(self.agenda.data(&PortalQuery::Grades)) {
+                        Some(PortalData::Grades(book)) => Some(book),
+                        _ => None,
+                    };
+                    let overview = match verified(self.agenda.visible_data(&PortalQuery::Overview))
+                    {
+                        Some(PortalData::Overview(data)) => Some(data.as_ref()),
+                        _ => None,
+                    };
+                    let action = schedule_view::timetable(
+                        ui,
+                        self.agenda.visible_data(&query),
+                        day,
+                        now,
+                        Some(schedule_view::SubjectLinks {
+                            student: &student,
+                            reports: grade_view::available_reports(overview, book),
+                        }),
+                    );
+                    return match action {
+                        Some(schedule_view::TimetableAction::OpenSubject(label, trigger)) => {
+                            Some((label, trigger))
+                        }
+                        Some(schedule_view::TimetableAction::FollowToday) => {
+                            follow_today = true;
+                            None
+                        }
+                        None => None,
+                    };
                 }
                 let view = self.agenda.visible_data(&query);
                 let details_loading = matches!(
@@ -844,7 +870,10 @@ impl Desktop {
             return;
         };
         if self.agenda.account_state() != AccountState::SignedIn
-            || !matches!(self.section, Section::Grades | Section::Attendance)
+            || !matches!(
+                self.section,
+                Section::Grades | Section::Attendance | Section::Timetable
+            )
             || self.agenda.selected_student() != Some(student.as_str())
         {
             self.subject_details = None;
