@@ -17,6 +17,7 @@ struct Fake {
     entered: mpsc::Sender<String>,
     release: mpsc::Receiver<()>,
     dashboard_reads: usize,
+    unavailable_dashboard_read: Option<usize>,
 }
 
 impl Fake {
@@ -25,6 +26,7 @@ impl Fake {
             entered,
             release,
             dashboard_reads: 0,
+            unavailable_dashboard_read: None,
         }
     }
 }
@@ -34,6 +36,13 @@ impl PortalTransport for Fake {
 
     fn dashboard(&mut self, student: &str) -> Result<Dashboard<Self::Page>, SessionError> {
         self.dashboard_reads += 1;
+        if self.unavailable_dashboard_read == Some(self.dashboard_reads) {
+            self.entered
+                .send(format!("{student}:dashboard timeout"))
+                .unwrap();
+            self.release.recv().unwrap();
+            return Err(SessionError::Unavailable);
+        }
         Ok(Dashboard {
             student: Some(student.into()),
             page: (student.into(), self.dashboard_reads),
@@ -197,12 +206,27 @@ fn sync_app() -> (
     mpsc::Sender<()>,
     mpsc::Receiver<()>,
 ) {
+    sync_app_with_dashboard_timeout(None)
+}
+
+fn sync_app_with_dashboard_timeout(
+    unavailable_dashboard_read: Option<usize>,
+) -> (
+    open_sime_native::app::App<Fake>,
+    mpsc::Receiver<String>,
+    mpsc::Sender<()>,
+    mpsc::Receiver<()>,
+) {
     let (entered_tx, entered) = mpsc::channel();
     let (release_tx, release) = mpsc::channel();
     let (notify_tx, notify) = mpsc::channel();
     let mut app = open_sime_native::app::App::<Fake>::default();
     app.sign_in(
-        || Ok(Fake::new(entered_tx, release)),
+        move || {
+            let mut transport = Fake::new(entered_tx, release);
+            transport.unavailable_dashboard_read = unavailable_dashboard_read;
+            Ok(transport)
+        },
         Role::Parent,
         "synthetic-user".into(),
         "synthetic-password".into(),
@@ -258,6 +282,85 @@ fn sync_reuses_only_its_own_dashboard_across_delayed_student_switches() {
     notify.recv_timeout(timeout).unwrap();
     app.poll();
     assert!(matches!(app.data(&20), View::Ready(value) if value == "a:4"));
+}
+
+#[test]
+fn a_dashboard_timeout_is_shared_by_the_batch_and_the_next_batch_recovers() {
+    use open_sime_native::{LoadError, app::SyncState};
+    let (mut app, entered, release, notify) = sync_app_with_dashboard_timeout(Some(2));
+    let finish_read = |app: &mut open_sime_native::app::App<Fake>, expected| {
+        assert_eq!(
+            entered.recv_timeout(Duration::from_secs(2)).unwrap(),
+            expected
+        );
+        release.send(()).unwrap();
+        notify.recv_timeout(Duration::from_secs(2)).unwrap();
+        app.poll();
+    };
+    assert!(app.sync([20, 21]));
+    finish_read(&mut app, "a:1");
+    finish_read(&mut app, "a:1");
+    let complete = app.last_complete_sync();
+    let cached_at = app.verified_at(&21);
+    assert!(complete.is_some() && cached_at.is_some());
+
+    let now = Instant::now();
+    assert!(app.sync([20, 21, 22]));
+    finish_read(&mut app, "a:dashboard timeout");
+    for _ in 0..2 {
+        notify.recv_timeout(Duration::from_secs(2)).expect(
+            "dependent resources must get the shared failure without another portal request",
+        );
+        app.poll();
+    }
+    assert!(matches!(entered.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert_eq!(app.sync_state(), SyncState::Incomplete);
+    assert_eq!(app.last_complete_sync(), complete);
+    assert_eq!(app.verified_at(&21), cached_at);
+    for query in [20, 21] {
+        assert!(matches!(
+            app.data(&query),
+            View::Unavailable { error: LoadError::Network, previous: Some(data) } if data == "a:1"
+        ));
+    }
+    assert!(matches!(
+        app.data(&22),
+        View::Unavailable {
+            error: LoadError::Network,
+            previous: None
+        }
+    ));
+
+    let next_sync = now + Duration::from_secs(301);
+    assert_eq!(app.sync_automatically(next_sync, true, [20, 21, 22]), None);
+    for query in [20, 21, 22] {
+        finish_read(&mut app, "a:3");
+        assert!(matches!(app.data(&query), View::Ready(data) if data == "a:3"));
+    }
+    assert_eq!(app.sync_state(), SyncState::Complete);
+}
+
+#[test]
+fn a_delayed_dashboard_timeout_cannot_fail_the_next_childs_batch() {
+    let (mut app, entered, release, notify) = sync_app_with_dashboard_timeout(Some(1));
+    let timeout = Duration::from_secs(2);
+    assert!(app.sync([20, 21]));
+    assert_eq!(
+        entered.recv_timeout(timeout).unwrap(),
+        "a:dashboard timeout"
+    );
+    assert!(app.select_student("b"));
+    assert!(app.sync([20, 21]));
+    release.send(()).unwrap();
+    notify.recv_timeout(timeout).unwrap();
+    app.poll();
+    for query in [20, 21] {
+        assert_eq!(entered.recv_timeout(timeout).unwrap(), "b:2");
+        release.send(()).unwrap();
+        notify.recv_timeout(timeout).unwrap();
+        app.poll();
+        assert!(matches!(app.data(&query), View::Ready(data) if data == "b:2"));
+    }
 }
 
 #[test]

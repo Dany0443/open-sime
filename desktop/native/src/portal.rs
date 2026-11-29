@@ -55,8 +55,9 @@ pub(crate) struct DashboardBatch {
 
 struct BatchDashboard<P> {
     identity: Arc<()>,
+    student: String,
     checked_at: Instant,
-    dashboard: Dashboard<P>,
+    dashboard: Result<Dashboard<P>, SessionError>,
 }
 
 /// Owns the transport for one account. All student switches and dependent
@@ -127,36 +128,36 @@ impl<T: PortalTransport> PortalSession<T> {
         }
 
         let cached = previous.filter(|previous| {
-            previous.dashboard.student.as_deref() == Some(student)
+            previous.student == student
                 && previous.checked_at.elapsed() < DASHBOARD_TTL
                 && batch
                     .as_ref()
                     .is_some_and(|batch| Arc::ptr_eq(&previous.identity, &batch.identity))
         });
-        let dashboard = match cached {
-            Some(cached) => Ok((cached.dashboard, cached.checked_at)),
-            None => self
-                .transport
-                .dashboard(student)
-                .map(|page| (page, Instant::now())),
+        let (dashboard, checked_at) = match cached {
+            Some(cached) => (cached.dashboard, cached.checked_at),
+            None => (self.transport.dashboard(student), Instant::now()),
         };
-        let result = dashboard.and_then(|(dashboard, checked_at)| {
-            let result = match dashboard.student.as_deref() {
+        let result = match &dashboard {
+            Ok(dashboard) => match dashboard.student.as_deref() {
                 Some(owner) if owner == student => read(&mut self.transport, &dashboard.page),
                 Some(owner) if !owner.trim().is_empty() => Err(SessionError::StudentMismatch),
                 _ => Err(SessionError::IncompleteDashboard),
-            };
-            if result.is_ok()
-                && let Some(batch) = batch.filter(|batch| batch.has_more)
-            {
-                self.batch_dashboard = Some(BatchDashboard {
-                    identity: batch.identity,
-                    checked_at,
-                    dashboard,
-                });
-            }
-            result
-        });
+            },
+            Err(error) => Err(*error),
+        };
+        // A dashboard timeout blocks every resource in this batch. A failure
+        // after the dashboard was verified is specific to that resource.
+        if (result.is_ok() || matches!(dashboard, Err(SessionError::Unavailable)))
+            && let Some(batch) = batch.filter(|batch| batch.has_more)
+        {
+            self.batch_dashboard = Some(BatchDashboard {
+                identity: batch.identity,
+                student: student.to_owned(),
+                checked_at,
+                dashboard,
+            });
+        }
         if matches!(&result, Err(SessionError::Expired)) {
             self.expired = true;
             self.authorized.clear();
