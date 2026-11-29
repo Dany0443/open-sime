@@ -869,8 +869,6 @@ fn grade_badge(
     });
 }
 
-/// Returns true when the sheet should close, including when its subject
-/// disappears during a refresh.
 #[derive(Default)]
 pub struct DetailSources<'a> {
     pub overview: Option<&'a Overview>,
@@ -881,6 +879,13 @@ pub struct DetailSources<'a> {
     pub dashboard_grades: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetailEvent {
+    Showing,
+    ClosingForHomework,
+    Closed,
+}
+
 pub fn details(
     ctx: &egui::Context,
     student: &str,
@@ -888,12 +893,12 @@ pub fn details(
     book: &Gradebook,
     data: DetailSources<'_>,
     motion: &mut ModalMotion,
-) -> bool {
+) -> DetailEvent {
     let opening = motion.opening();
     let now = ctx.input(|input| input.time);
     let frame = motion.sample(now);
     if motion.closing() && frame.opacity < 0.002 {
-        return true;
+        return DetailEvent::Closed;
     }
     let locale = Locale::current(ctx);
     let mut reports = [None; 3];
@@ -904,11 +909,11 @@ pub fn details(
             .filter(|subject| subject.label == label);
         *output = matches.next();
         if matches.next().is_some() {
-            return true;
+            return DetailEvent::Closed;
         }
     }
     if reports.iter().all(Option::is_none) {
-        return true;
+        return DetailEvent::Closed;
     }
     let row = &SubjectRow {
         label,
@@ -936,7 +941,7 @@ pub fn details(
             .map(|[first, second, unknown]| [first, second, unknown]),
     };
     let Some(details) = sources.details(student, label) else {
-        return true;
+        return DetailEvent::Closed;
     };
     let bounds = ctx.content_rect();
     let width = bounds.width().min(560.0);
@@ -1007,6 +1012,7 @@ pub fn details(
             if opening {
                 scrolling = scrolling.vertical_scroll_offset(0.0);
             }
+            let mut open_homework = false;
             scrolling.show(ui, |ui| {
                 ui.add_space(12.0);
                 ui.label(RichText::new(locale.text(Message::SubjectCoverage)).color(p.muted));
@@ -1017,6 +1023,28 @@ pub fn details(
                     ui.label(
                         RichText::new(locale.text(Message::DashboardGradeReports)).color(p.muted),
                     );
+                }
+                if details
+                    .homework
+                    .as_ref()
+                    .is_some_and(|tasks| !tasks.is_empty())
+                {
+                    ui.add_space(4.0);
+                    let action = ui.add_enabled(
+                        !motion.closing(),
+                        appearance::pill(
+                            appearance::display(locale.text(Message::SubjectHomeworkOpen), 14.0)
+                                .color(p.on_secondary_container),
+                            p.secondary_container,
+                            24,
+                        )
+                        .stroke(p.control_border())
+                        .min_size(egui::vec2(256.0, 48.0)),
+                    );
+                    if action.gained_focus() && !ui.clip_rect().contains_rect(action.rect) {
+                        action.scroll_to_me(None);
+                    }
+                    open_homework = action.clicked();
                 }
                 ui.add_space(20.0);
                 section(ui, Message::SubjectProvisional, |ui| {
@@ -1102,14 +1130,18 @@ pub fn details(
                 });
                 subject_schedule(ui, details, &data, crate::today(), p);
             });
-            close
+            (close, open_homework)
         });
-    let close = modal.inner || modal.should_close();
-    if close {
+    let (close, homework) = modal.inner;
+    if close || homework || modal.should_close() {
         motion.close(now);
         ctx.request_repaint();
     }
-    false
+    if homework {
+        DetailEvent::ClosingForHomework
+    } else {
+        DetailEvent::Showing
+    }
 }
 
 fn known_absence_counts(ui: &mut egui::Ui, records: &[&Absence], locale: Locale, p: Palette) {
@@ -1549,14 +1581,17 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    assert!(!details(
-                        ctx,
-                        "synthetic",
-                        name,
-                        &book,
-                        DetailSources::default(),
-                        &mut motion
-                    ));
+                    assert_eq!(
+                        details(
+                            ctx,
+                            "synthetic",
+                            name,
+                            &book,
+                            DetailSources::default(),
+                            &mut motion
+                        ),
+                        DetailEvent::Showing
+                    );
                 },
             );
             if let Some(update) = output.platform_output.accesskit_update {
@@ -1577,6 +1612,96 @@ mod tests {
             }
         }
         assert!(close_found);
+    }
+
+    #[test]
+    fn subject_homework_action_requires_matching_assignments() {
+        use egui::accesskit::{Action, ActionRequest, Role};
+        use open_sime_native::portal::{client::OverviewDocuments, documents::Documents};
+        use open_sime_native::subject::Homework;
+
+        let mut overview = Documents
+            .overview(include_str!(
+                "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+            ))
+            .unwrap()
+            .data;
+        let current = "Synthetic Biology";
+        let book = Gradebook::new(
+            Ok(vec![subject(current, "Teacher", Period::First)]),
+            Ok(vec![]),
+        );
+        for (homework, visible) in [
+            (None, false),
+            (Some(vec![]), false),
+            (
+                Some(vec![Homework {
+                    subject: "Synthetic Chemistry".into(),
+                    description: "Read the worksheet.".into(),
+                    due: None,
+                }]),
+                false,
+            ),
+            (
+                Some(vec![Homework {
+                    subject: current.into(),
+                    description: "Sketch a diagram.".into(),
+                    due: None,
+                }]),
+                true,
+            ),
+        ] {
+            overview.homework = homework;
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            ctx.enable_accesskit();
+            let mut motion = ModalMotion::default();
+            let mut run = |time, events| {
+                let mut event = DetailEvent::Showing;
+                let output = ctx.run(
+                    egui::RawInput {
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        event = details(
+                            ctx,
+                            "synthetic",
+                            current,
+                            &book,
+                            DetailSources {
+                                overview: Some(&overview),
+                                ..Default::default()
+                            },
+                            &mut motion,
+                        );
+                    },
+                );
+                (event, output.platform_output.accesskit_update.unwrap())
+            };
+            run(0.0, vec![]);
+            let (_, tree) = run(0.3, vec![]);
+            let action = tree.nodes.iter().find(|(_, node)| {
+                node.role() == Role::Button
+                    && node.label() == Some(Locale::Ro.text(Message::SubjectHomeworkOpen))
+            });
+            assert_eq!(action.is_some(), visible);
+            if let Some((id, node)) = action {
+                assert!(node.bounds().unwrap().height() >= 48.0);
+                let (event, _) = run(
+                    0.4,
+                    vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                        action: Action::Click,
+                        target: *id,
+                        data: None,
+                    })],
+                );
+                assert_eq!(event, DetailEvent::ClosingForHomework);
+                assert_eq!(run(0.43, vec![]).0, DetailEvent::Showing);
+                assert_eq!(run(0.9, vec![]).0, DetailEvent::Closed);
+            }
+        }
     }
 
     #[test]
@@ -1626,7 +1751,11 @@ mod tests {
                         DetailSources::default(),
                         &mut motion,
                     ),
-                    closed
+                    if closed {
+                        DetailEvent::Closed
+                    } else {
+                        DetailEvent::Showing
+                    }
                 );
             });
             if !closed {
@@ -1947,17 +2076,20 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    assert!(!details(
-                        ctx,
-                        "synthetic",
-                        "Fizica",
-                        &book,
-                        DetailSources {
-                            timetable: Some(&timetable),
-                            ..Default::default()
-                        },
-                        &mut motion
-                    ));
+                    assert_eq!(
+                        details(
+                            ctx,
+                            "synthetic",
+                            "Fizica",
+                            &book,
+                            DetailSources {
+                                timetable: Some(&timetable),
+                                ..Default::default()
+                            },
+                            &mut motion
+                        ),
+                        DetailEvent::Showing
+                    );
                 },
             )
         };
@@ -2218,13 +2350,16 @@ mod tests {
                     .any(|label| label == Locale::Ro.text(Message::UnverifiedData))
             );
         }
-        assert!(details(
-            &egui::Context::default(),
-            "test-student",
-            "Matematică",
-            &book,
-            DetailSources::default(),
-            &mut ModalMotion::default(),
-        ));
+        assert_eq!(
+            details(
+                &egui::Context::default(),
+                "test-student",
+                "Matematică",
+                &book,
+                DetailSources::default(),
+                &mut ModalMotion::default(),
+            ),
+            DetailEvent::Closed
+        );
     }
 }

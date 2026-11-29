@@ -74,6 +74,19 @@ struct OpenSubject {
     label: String,
     trigger: egui::Id,
     motion: motion::ModalMotion,
+    open_homework: bool,
+}
+
+struct HomeworkFilter {
+    student: String,
+    subject: String,
+    focus: bool,
+}
+
+impl HomeworkFilter {
+    fn for_student(&mut self, student: &str) -> Option<(&str, bool)> {
+        (self.student == student).then(|| (self.subject.as_str(), std::mem::take(&mut self.focus)))
+    }
 }
 
 struct SectionEntrance {
@@ -101,6 +114,7 @@ struct Desktop {
     scroll_to_top: bool,
     timetable_day: Option<LocalDate>,
     attendance_period: Option<Period>,
+    homework_filter: Option<HomeworkFilter>,
     error: Option<Message>,
 }
 
@@ -126,6 +140,7 @@ impl Desktop {
             scroll_to_top: false,
             timetable_day: None,
             attendance_period: None,
+            homework_filter: None,
             error: None,
         }
     }
@@ -142,6 +157,7 @@ impl Desktop {
         } else {
             self.student_labels.clear();
             self.attendance_period = None;
+            self.homework_filter = None;
             self.scroll_to_top = false;
             self.section_entered = None;
         }
@@ -546,6 +562,7 @@ impl Desktop {
             self.student_labels.clear();
             self.attendance_period = None;
             self.agenda.logout();
+            self.homework_filter = None;
             self.username.clear();
             self.remember_session = false;
             self.restoring_session = false;
@@ -567,6 +584,7 @@ impl Desktop {
             && self.agenda.select_student(&next)
         {
             self.attendance_period = None;
+            self.homework_filter = None;
             self.section_entered = None;
             // The selector still shows the previous child in this pass.
             ui.ctx().request_repaint();
@@ -663,7 +681,10 @@ impl Desktop {
                     {
                         self.section = match destination {
                             home_view::Destination::Grades => Section::Grades,
-                            home_view::Destination::Homework => Section::Homework,
+                            home_view::Destination::Homework => {
+                                self.homework_filter = None;
+                                Section::Homework
+                            }
                         };
                         ui.ctx().request_repaint();
                     }
@@ -759,7 +780,15 @@ impl Desktop {
                             .inner
                         }
                         Section::Homework => {
-                            home_view::homework(ui, data.homework.as_deref(), now.day);
+                            let filter = self
+                                .homework_filter
+                                .as_mut()
+                                .and_then(|filter| filter.for_student(&student));
+                            if home_view::homework(ui, data.homework.as_deref(), now.day, filter) {
+                                self.homework_filter = None;
+                                self.scroll_to_top = true;
+                                ui.ctx().request_repaint();
+                            }
                             None
                         }
                         Section::Profile => {
@@ -798,6 +827,7 @@ impl Desktop {
                 label,
                 trigger,
                 motion: Default::default(),
+                open_homework: false,
             });
         }
     }
@@ -808,6 +838,7 @@ impl Desktop {
             label,
             trigger,
             motion,
+            open_homework,
         }) = &mut self.subject_details
         else {
             return;
@@ -846,16 +877,10 @@ impl Desktop {
         cached |= overview.is_some_and(|data| data.has_cached_sections);
         let fallback =
             overview.and_then(|overview| grade_view::subject_with_dashboard(overview, book, label));
-        let Some(book) = fallback
+        let book = fallback
             .as_ref()
             .or(book)
-            .filter(|book| grade_view::has_subject(book.subjects_by_period(), label))
-        else {
-            self.restore_subject_focus = Some(*trigger);
-            self.subject_details = None;
-            ctx.request_repaint();
-            return;
-        };
+            .filter(|book| grade_view::has_subject(book.subjects_by_period(), label));
         let mut timetable_pending = false;
         let timetable = week.and_then(|range| {
             let view = self.agenda.visible_data(&PortalQuery::Timetable(range));
@@ -874,10 +899,27 @@ impl Desktop {
             cached,
             dashboard_grades: fallback.is_some(),
         };
-        if grade_view::details(ctx, student, label, book, sources, motion) {
-            self.restore_subject_focus = Some(*trigger);
-            self.subject_details = None;
-            ctx.request_repaint();
+        let event = book.map_or(grade_view::DetailEvent::Closed, |book| {
+            grade_view::details(ctx, student, label, book, sources, motion)
+        });
+        match event {
+            grade_view::DetailEvent::Showing => {}
+            grade_view::DetailEvent::ClosingForHomework => *open_homework = true,
+            grade_view::DetailEvent::Closed => {
+                if *open_homework {
+                    self.homework_filter = Some(HomeworkFilter {
+                        student: student.clone(),
+                        subject: label.clone(),
+                        focus: true,
+                    });
+                    self.section = Section::Homework;
+                    self.scroll_to_top = true;
+                } else {
+                    self.restore_subject_focus = Some(*trigger);
+                }
+                self.subject_details = None;
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -1764,6 +1806,26 @@ fn homework_repaints_at_the_school_day_boundary() {
         school_clock_repaint_delay(Section::Homework, midnight),
         Some(Duration::from_secs(60))
     );
+}
+
+#[cfg(test)]
+#[test]
+fn homework_filter_retains_focus_only_for_its_own_student() {
+    let mut filter = HomeworkFilter {
+        student: "synthetic-a".into(),
+        subject: "Synthetic Biology".into(),
+        focus: true,
+    };
+    assert_eq!(filter.for_student("synthetic-b"), None);
+    assert_eq!(
+        filter.for_student("synthetic-a"),
+        Some(("Synthetic Biology", true))
+    );
+    assert_eq!(
+        filter.for_student("synthetic-a"),
+        Some(("Synthetic Biology", false))
+    );
+    assert_eq!(filter.for_student("synthetic-b"), None);
 }
 
 #[cfg(test)]

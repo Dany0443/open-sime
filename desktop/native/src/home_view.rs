@@ -938,45 +938,85 @@ pub fn task_row(ui: &mut egui::Ui, task: &Homework, today: LocalDate, p: Palette
         });
 }
 
-pub fn homework(ui: &mut egui::Ui, tasks: Option<&[Homework]>, today: LocalDate) {
+pub fn homework(
+    ui: &mut egui::Ui,
+    tasks: Option<&[Homework]>,
+    today: LocalDate,
+    filter: Option<(&str, bool)>,
+) -> bool {
     let p = Palette::current(ui.ctx());
     let locale = Locale::current(ui.ctx());
-    match tasks {
-        None => {
-            ui.label(RichText::new(locale.text(Message::HomeworkUnavailable)).color(p.muted));
+    let clear = filter.is_some_and(|(subject, focus)| {
+        let title = locale.format(
+            Message::HomeworkForSubject,
+            &[("subject", subject.to_owned())],
+        );
+        let action = ui
+            .horizontal_wrapped(|ui| {
+                appearance::heading(ui, &title, 20.0, 2);
+                ui.add(
+                    appearance::pill(
+                        appearance::display(locale.text(Message::AllHomework), 14.0)
+                            .color(p.on_secondary_container),
+                        p.secondary_container,
+                        24,
+                    )
+                    .stroke(p.control_border())
+                    .min_size(egui::vec2(120.0, 48.0)),
+                )
+            })
+            .inner;
+        if focus {
+            action.request_focus();
         }
-        Some([]) => panel(ui, p.low, 32, 20, |ui| {
+        ui.add_space(8.0);
+        action.clicked()
+    });
+    let Some(tasks) = tasks else {
+        ui.label(RichText::new(locale.text(Message::HomeworkUnavailable)).color(p.muted));
+        return clear;
+    };
+    let mut tasks: Vec<_> = tasks
+        .iter()
+        .filter(|task| filter.is_none_or(|(subject, _)| task.subject == subject))
+        .collect();
+    if tasks.is_empty() {
+        panel(ui, p.low, 32, 20, |ui| {
             empty(
                 ui,
                 locale.text(Message::NoHomeworkTitle),
-                locale.text(Message::NoHomeworkListSub),
+                locale.text(if filter.is_some() {
+                    Message::SubjectHomeworkEmpty
+                } else {
+                    Message::NoHomeworkListSub
+                }),
                 p,
             )
-        }),
-        Some(tasks) => {
-            let tasks = ordered_homework(tasks, today);
-            for (index, group) in tasks
-                .chunk_by(|left, right| left.due == right.due)
-                .enumerate()
-            {
-                if index > 0 {
-                    ui.add_space(16.0);
-                }
-                let title = match group[0].due {
-                    Some(due) => format!(
-                        "{}, {}",
-                        locale.relative_day(due, today),
-                        locale.long_date(due)
-                    ),
-                    None => locale.text(Message::NoDueDate).to_owned(),
-                };
-                appearance::heading(ui, &title, 15.0, 2);
-                for task in group {
-                    task_row(ui, task, today, p, false);
-                }
-            }
+        });
+        return clear;
+    }
+    sort_homework(&mut tasks, today);
+    for (index, group) in tasks
+        .chunk_by(|left, right| left.due == right.due)
+        .enumerate()
+    {
+        if index > 0 {
+            ui.add_space(16.0);
+        }
+        let title = match group[0].due {
+            Some(due) => format!(
+                "{}, {}",
+                locale.relative_day(due, today),
+                locale.long_date(due)
+            ),
+            None => locale.text(Message::NoDueDate).to_owned(),
+        };
+        appearance::heading(ui, &title, 15.0, 2);
+        for task in group {
+            task_row(ui, task, today, p, false);
         }
     }
+    clear
 }
 
 pub fn ordered_homework(tasks: &[Homework], today: LocalDate) -> Vec<&Homework> {
@@ -1486,7 +1526,8 @@ mod tests {
         ctx.enable_accesskit();
         let frame = |today| {
             ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| homework(ui, Some(&tasks), today));
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| homework(ui, Some(&tasks), today, None));
             })
             .platform_output
             .accesskit_update
@@ -1511,6 +1552,84 @@ mod tests {
             assert!(heading(&output, &title));
             assert!(heading(&output, locale.text(Message::NoDueDate)));
         }
+    }
+
+    #[test]
+    fn filtered_homework_shows_matching_assignments_and_an_accessible_clear_action() {
+        use egui::accesskit::{Action, ActionRequest, Role};
+
+        let today = date("2026-03-30");
+        let task = |subject: &str| Homework {
+            subject: subject.into(),
+            description: format!("Worksheet for {subject}"),
+            due: Some(today),
+        };
+        let tasks = [task("Synthetic Biology"), task("Synthetic Chemistry")];
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let mut filter = Some(("Synthetic Biology", true));
+        let mut frame = |source, events| {
+            let mut cleared = false;
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        cleared = homework(ui, source, today, filter);
+                        if cleared {
+                            filter = None;
+                        }
+                    });
+                },
+            );
+            (cleared, output)
+        };
+        let label = |output: &egui::FullOutput, value: &str| {
+            output.shapes.iter().any(|item| {
+                matches!(
+                    &item.shape, egui::Shape::Text(text) if text.galley.job.text == value
+                )
+            })
+        };
+        let (_, unavailable) = frame(None, vec![]);
+        assert!(label(
+            &unavailable,
+            Locale::Ro.text(Message::HomeworkUnavailable)
+        ));
+        assert!(!label(
+            &unavailable,
+            Locale::Ro.text(Message::NoHomeworkTitle)
+        ));
+        let (_, filtered) = frame(Some(tasks.as_slice()), vec![]);
+        assert!(label(&filtered, &tasks[0].description));
+        assert!(!label(&filtered, &tasks[1].description));
+        let tree = filtered.platform_output.accesskit_update.unwrap();
+        let (clear, _) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == Role::Button
+                    && node.label() == Some(Locale::Ro.text(Message::AllHomework))
+            })
+            .unwrap();
+        assert_eq!(tree.focus, *clear);
+        assert!(
+            frame(
+                Some(tasks.as_slice()),
+                vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                    action: Action::Click,
+                    target: *clear,
+                    data: None,
+                })]
+            )
+            .0
+        );
+        let (_, all) = frame(Some(tasks.as_slice()), vec![]);
+        assert!(label(&all, &tasks[0].description));
+        assert!(label(&all, &tasks[1].description));
     }
 
     #[test]
