@@ -21,6 +21,29 @@ function Assert-PackageRejected($source, $destination, $expectedError) {
     throw "Expected the packager to reject '$source' for '$destination'."
 }
 
+function Invoke-ExtractedCheck($program, $argument) {
+    $stdout = Join-Path $work 'exe-stdout.txt'
+    $stderr = Join-Path $work 'exe-stderr.txt'
+    $process = Start-Process -FilePath $program -ArgumentList $argument `
+        -WorkingDirectory (Split-Path -Parent $program) `
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    try {
+        if (!$process.WaitForExit(30000)) {
+            $process.Kill()
+            [void]$process.WaitForExit(5000)
+            throw "The extracted Windows executable timed out running $argument."
+        }
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) {
+            $details = [IO.File]::ReadAllText($stderr).Trim()
+            throw "The extracted Windows executable failed running $argument with exit code $($process.ExitCode).`n$details"
+        }
+        return [IO.File]::ReadAllText($stdout).Trim()
+    } finally {
+        $process.Dispose()
+    }
+}
+
 try {
     $zip = Join-Path $work 'Open SIME Native.zip'
     & $packager $binaryPath $zip
@@ -43,28 +66,14 @@ try {
 
     if ($IsWindows) {
         $program = Join-Path $unpacked 'Open SIME Native.exe'
-        $stdout = Join-Path $work 'version.txt'
-        $process = Start-Process -FilePath $program -ArgumentList '--version' `
-            -WorkingDirectory $unpacked -RedirectStandardOutput $stdout -PassThru
-        try {
-            if (!$process.WaitForExit(30000)) {
-                $process.Kill()
-                [void]$process.WaitForExit(5000)
-                throw 'The extracted Windows executable timed out while reporting its version.'
-            }
-            if ($process.ExitCode -ne 0) {
-                throw "The extracted Windows executable exited with code $($process.ExitCode)."
-            }
-        } finally {
-            $process.Dispose()
-        }
         $manifest = Join-Path $native 'Cargo.toml'
         $version = Select-String -LiteralPath $manifest -Pattern '^version = "([^"]+)"$'
         $expectedVersion = "Open SIME Native $($version.Matches[0].Groups[1].Value)"
-        if ([IO.File]::ReadAllText($stdout).Trim() -cne $expectedVersion) {
+        if ((Invoke-ExtractedCheck $program '--version') -cne $expectedVersion) {
             throw "Expected the extracted Windows executable to report '$expectedVersion'."
         }
-        Write-Output "Verified extracted Windows executable reports '$expectedVersion'."
+        [void](Invoke-ExtractedCheck $program '--smoke-test')
+        Write-Output "Verified '$expectedVersion' renders its sign-in window from the extracted ZIP."
     }
 
     $originalHash = (Get-FileHash -LiteralPath $zip).Hash

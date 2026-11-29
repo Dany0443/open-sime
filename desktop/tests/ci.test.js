@@ -62,6 +62,14 @@ print(json.dumps(data))
   assert.deepEqual(workflows["android-release.yml"].on.push.tags, ["android-v*"]);
   assert.equal(workflows["release.yml"].jobs.build.with.package, true);
   assert.equal(workflows["release.yml"].jobs.build.uses, "./.github/workflows/desktop-native.yml");
+  const desktopSteps = workflows["desktop-native.yml"].jobs.build.steps;
+  const windowsPackage = desktopSteps.find((step) => step.run?.includes("./tests/windows-package.ps1"));
+  const windowsCheck = fs.readFileSync(path.join(root, "desktop", "native", "tests", "windows-package.ps1"), "utf8");
+  assert.ok(windowsPackage);
+  assert.match(windowsCheck, /Invoke-ExtractedCheck\s+\$program\s+['"]--smoke-test['"]/);
+  const mountedMacApp = desktopSteps.find((step) => step.run?.includes("hdiutil attach"));
+  assert.match(mountedMacApp.run, /"\$bundle\/Contents\/MacOS\/open-sime-native"\s+--smoke-test/);
+  assert.ok(mountedMacApp["timeout-minutes"] > 0);
   assert.equal(workflows["android-release.yml"].jobs.draft.needs, "build");
   assert.ok(workflows["android-release.yml"].jobs.build.steps.some((step) =>
     step.run?.includes("assembleRelease bundleRelease")));

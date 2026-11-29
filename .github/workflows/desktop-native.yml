@@ -115,6 +115,7 @@ jobs:
           codesign --verify --strict "$bundle"
           test "$("$bundle/Contents/MacOS/open-sime-native" --version)" = \
             "$(target/release/open-sime-native --version)"
+          "$bundle/Contents/MacOS/open-sime-native" --smoke-test
 
       - name: Upload checked native package
         if: inputs.package
