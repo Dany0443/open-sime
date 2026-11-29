@@ -541,7 +541,7 @@ fn marks(
         };
         let mut tokens = vec![whole];
         if descriptor {
-            let group: Vec<_> = raw.split(", ").map(str::trim).collect();
+            let group: Vec<_> = raw.split(',').map(str::trim).collect();
             if group.len() > 1
                 && group
                     .iter()

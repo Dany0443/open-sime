@@ -4,7 +4,7 @@ use std::{cmp::Reverse, collections::HashSet};
 
 use crate::{
     attendance::{Absence, Attendance, Coverage, Status},
-    grades::{Estimate, Grade, Mark, Period, Scale, estimate_checked},
+    grades::{Estimate, Grade, Mark, Period, Scale, descriptor_subject, estimate_checked},
     timetable::{Lesson, LocalDate, Timetable},
 };
 
@@ -30,6 +30,10 @@ pub struct Subject {
 }
 
 impl Subject {
+    pub fn uses_descriptors(&self) -> bool {
+        matches!(self.scale, Scale::Descriptor) || descriptor_subject(&self.label)
+    }
+
     fn academic_marks(&self) -> impl ExactSizeIterator<Item = Mark<'_>> {
         self.marks.iter().map(|mark| Mark {
             id: &mark.id,
@@ -72,7 +76,7 @@ pub fn provisional_general_average(
             if !labels.insert(subject.label.as_str()) {
                 return None;
             }
-            if !matches!(subject.scale, Scale::Numeric) {
+            if subject.uses_descriptors() || !matches!(subject.scale, Scale::Numeric) {
                 continue;
             }
             if subject

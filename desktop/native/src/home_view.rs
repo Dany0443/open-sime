@@ -120,7 +120,7 @@ pub fn home(
                             }
                         }
                     }
-                    Some([]) => empty(
+                    Some(_) => empty(
                         ui,
                         locale.text(Message::NoGradesTitle),
                         locale.text(Message::NoGradesSub),
@@ -674,9 +674,7 @@ fn metrics(
                         });
                     }
                 } else {
-                    let message = if overview
-                        .is_some_and(|data| matches!(data.recent_grades.as_deref(), Some([])))
-                    {
+                    let message = if overview.is_some_and(|data| data.recent_grades.is_some()) {
                         locale.text(Message::NoGradesYetShort)
                     } else {
                         locale.text(Message::LastGradeUnavailable)
@@ -1193,6 +1191,7 @@ fn recent_marks<'a>(
         recent.extend(
             grades
                 .iter()
+                .filter(|grade| !grade.is_descriptor())
                 .map(|grade| (grade.subject.as_str(), &grade.mark)),
         );
     }
@@ -1200,7 +1199,12 @@ fn recent_marks<'a>(
     // widget yet. Keep the dashboard's records on overlapping dates, since the
     // two sources do not provide a shared mark identity.
     let newest_dashboard = recent.iter().filter_map(|(_, mark)| mark.date).max();
-    for subject in reports.into_iter().flatten().flatten() {
+    for subject in reports
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|subject| !subject.uses_descriptors())
+    {
         recent.extend(
             subject
                 .marks
@@ -2097,7 +2101,7 @@ mod tests {
     }
 
     #[test]
-    fn latest_grade_uses_report_marks_newer_than_the_dashboard() {
+    fn latest_grade_uses_newer_report_marks_and_omits_descriptors() {
         use open_sime_native::portal::{
             client::{GradeDocuments, OverviewDocuments},
             documents::Documents,
@@ -2115,7 +2119,6 @@ mod tests {
             dates,
             [
                 date("2026-11-15"),
-                date("2026-10-25"),
                 date("2026-10-22"),
                 date("2026-10-20"),
                 date("2026-10-19"),

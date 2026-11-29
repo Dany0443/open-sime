@@ -313,7 +313,12 @@ fn student_targets(
 ) -> impl Iterator<Item = (Student, PortalUrl)> + '_ {
     navigation.into_iter().filter_map(|link| {
         let id = identities.canonical(&link.student.id)?.to_owned();
-        let url = PortalUrl::parse(&link.href).ok()?;
+        let url = if link.href.starts_with("f?") {
+            PortalUrl::form_action(&link.href)
+        } else {
+            PortalUrl::parse(&link.href)
+        }
+        .ok()?;
         Some((
             Student {
                 id,

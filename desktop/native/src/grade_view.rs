@@ -82,7 +82,7 @@ impl SubjectRow<'_> {
                 .reports
                 .iter()
                 .flatten()
-                .any(|report| matches!(report.scale, Scale::Descriptor))
+                .any(|report| report.uses_descriptors())
     }
 
     fn teacher(&self) -> Option<&str> {
@@ -632,11 +632,15 @@ pub fn dashboard_grades(
                                     .wrap()
                                     .selectable(false),
                                 );
-                                ui.horizontal_wrapped(|ui| {
-                                    for mark in &subject.marks {
-                                        regular_badge(ui, mark, p, true);
-                                    }
-                                });
+                                if subject.uses_descriptors() {
+                                    descriptor_count(ui, subject.marks.len(), p);
+                                } else {
+                                    ui.horizontal_wrapped(|ui| {
+                                        for mark in &subject.marks {
+                                            regular_badge(ui, mark, p, true);
+                                        }
+                                    });
+                                }
                             }
                         });
                     if unique_across_reports {
@@ -658,7 +662,7 @@ pub fn dashboard_grades(
         && let Some(recent) = overview
             .recent_grades
             .as_ref()
-            .filter(|rows| !rows.is_empty())
+            .filter(|rows| rows.iter().any(|grade| !grade.is_descriptor()))
     {
         ui.label(appearance::display(
             locale.text(Message::RecentGrades),
@@ -668,7 +672,7 @@ pub fn dashboard_grades(
         if cached || overview.has_cached_sections {
             ui.label(locale.text(Message::SyncCached));
         }
-        for grade in recent {
+        for grade in recent.iter().filter(|grade| !grade.is_descriptor()) {
             ui.horizontal_wrapped(|ui| {
                 regular_badge(ui, &grade.mark, p, true);
                 ui.add(egui::Label::new(appearance::display(&grade.subject, 16.0)).wrap());
@@ -823,11 +827,24 @@ fn grade_pills<'a>(
                     egui::WidgetInfo::labeled(egui::WidgetType::Label, true, message)
                 });
             }
-            for mark in marks {
-                grade_badge(ui, mark, p, REGULAR_BADGE, dates, None, Some(badge_text));
+            if row.uses_descriptors() {
+                let count = marks.count();
+                if count > 0 {
+                    descriptor_count(ui, count, p);
+                }
+            } else {
+                for mark in marks {
+                    grade_badge(ui, mark, p, REGULAR_BADGE, dates, None, Some(badge_text));
+                }
             }
         },
     );
+}
+
+fn descriptor_count(ui: &mut egui::Ui, count: usize, p: Palette) {
+    let text =
+        Locale::current(ui.ctx()).format(Message::DescriptorCount, &[("count", count.to_string())]);
+    ui.label(appearance::display(text, 14.0).color(p.muted));
 }
 
 pub fn badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
@@ -1459,6 +1476,10 @@ pub fn details(
                     }
                     has_marks = true;
                     section(ui, title, p, |ui| {
+                        if details.subject.uses_descriptors() {
+                            descriptor_count(ui, marks.len(), p);
+                            return;
+                        }
                         if period != Period::Unknown
                             && let Some(average) = report.and_then(|report| report.reported_average)
                         {
@@ -2568,7 +2589,8 @@ mod tests {
         for width in [400.0, 1440.0] {
             let text = grade_text(&book, width);
             assert!(text.iter().any(|label| label == "Descriptori"));
-            assert!(text.iter().any(|label| label == "25"));
+            assert!(text.iter().any(|label| label == "Descriptori: 1"));
+            assert!(!text.iter().any(|label| label == "25"));
         }
         let rows = subject_rows(&book);
         assert!(matches!(rows[0].combined().scale, Scale::Descriptor));

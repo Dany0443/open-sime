@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     attendance::{Absence, Attendance, Coverage, ReportedTotals, Status},
-    grades::Period,
+    grades::{Period, descriptor_subject},
     subject::{Homework, RecordedMark, Subject},
     timetable::LocalDate,
 };
@@ -24,6 +24,12 @@ pub struct Profile {
 pub struct RecentGrade {
     pub subject: String,
     pub mark: RecordedMark,
+}
+
+impl RecentGrade {
+    pub fn is_descriptor(&self) -> bool {
+        descriptor_subject(&self.subject)
+    }
 }
 
 #[derive(Clone)]

@@ -484,8 +484,8 @@ fn timetable_and_grade_fixtures_retain_details() {
 fn descriptor_codes_stay_neutral_even_when_they_fit_the_numeric_scale() {
     let html = fixture!("report_sem1_marks_theses_qualifiers.html")
         .replace("Educație pentru societate", "EDUCAŢIA  PENTRU SOCIETATE")
-        .replace(">25</span>", ">7, 25</span>");
-    let report = Documents.report_rows(&html, Period::First).unwrap();
+        .replace(">25</span>", ">1,7,10,40</span>");
+    let mut report = Documents.report_rows(&html, Period::First).unwrap();
     let descriptors = &report[2];
     assert!(matches!(descriptors.scale, Scale::Descriptor));
     assert_eq!(
@@ -494,7 +494,7 @@ fn descriptor_codes_stay_neutral_even_when_they_fit_the_numeric_scale() {
             .iter()
             .map(|mark| mark.label.as_str())
             .collect::<Vec<_>>(),
-        ["7", "25"]
+        ["1", "7", "10", "40"]
     );
     assert!(
         descriptors
@@ -503,6 +503,17 @@ fn descriptor_codes_stay_neutral_even_when_they_fit_the_numeric_scale() {
             .all(|mark| matches!(mark.value, Grade::Other))
     );
     assert!(matches!(report[0].marks[0].value, Grade::Numeric(800)));
+    use open_sime_native::subject::{GeneralEstimate, provisional_general_average};
+    // Older data may already carry an incorrect numeric scale and value.
+    report[2].scale = Scale::Numeric;
+    report[2].marks[0].value = Grade::Numeric(100);
+    assert_eq!(
+        provisional_general_average(Period::First, [Some(&report), None, None]),
+        Some(GeneralEstimate {
+            hundredths: 900,
+            included_subjects: 1
+        })
+    );
 
     let dashboard = fixture!("dashboard_student_a_sanitized.html").replace(
         "Matematica:&lt;/span&gt;",
@@ -933,6 +944,13 @@ fn concrete_documents_load_reports_and_calendar_for_two_students() {
         .into_iter()
         .map(str::to_owned)
         .collect(),
+    );
+    // Use the rootless APEX navigation form also supported by the web client.
+    let http = Script(
+        http.0
+            .into_iter()
+            .map(|body| body.replace(r#"href="/ords/f?p=AGENDA:1:"#, r#"href="f?p=AGENDA:1:"#))
+            .collect(),
     );
     let client = PortalClient::new(http, Documents);
     let mut signed = sign_in(client, Role::Parent, "synthetic-user", "synthetic-password").unwrap();

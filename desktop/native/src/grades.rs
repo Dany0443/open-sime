@@ -98,7 +98,7 @@ pub enum Scale {
 }
 
 pub(crate) fn descriptor_subject(label: &str) -> bool {
-    let normalized = label.trim_end_matches(':').to_lowercase();
+    let normalized = label.trim().trim_end_matches(':').to_lowercase();
     let mut words = normalized.split_whitespace();
     matches!(
         words.next(),
@@ -135,6 +135,9 @@ pub(crate) fn estimate_checked<'a>(
     period: Period,
     marks: impl ExactSizeIterator<Item = Mark<'a>>,
 ) -> Result<Option<Estimate>, UnverifiedMarks> {
+    if descriptor_subject(subject) || matches!(scale, Scale::Descriptor) {
+        return Ok(None);
+    }
     if period == Period::Unknown || subject.trim().is_empty() {
         return Err(UnverifiedMarks);
     }
