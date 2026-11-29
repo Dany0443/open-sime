@@ -115,6 +115,7 @@ struct Desktop {
     timetable_day: Option<LocalDate>,
     attendance_period: Option<Period>,
     homework_filter: Option<HomeworkFilter>,
+    login_submit: Option<egui::Id>,
     error: Option<Message>,
 }
 
@@ -141,6 +142,7 @@ impl Desktop {
             timetable_day: None,
             attendance_period: None,
             homework_filter: None,
+            login_submit: None,
             error: None,
         }
     }
@@ -378,6 +380,7 @@ impl Desktop {
                     )
                 })
                 .inner;
+            self.login_submit = Some(submit.id);
             if submit.gained_focus() && !ui.clip_rect().contains_rect(submit.rect) {
                 submit.scroll_to_me(None);
             }
@@ -1308,31 +1311,71 @@ fn school_clock_repaint_delay(section: Section, seconds: u64) -> Option<Duration
 
 struct StartupSmoke {
     desktop: Desktop,
-    requested: bool,
-    rendered: Rc<Cell<bool>>,
+    stage: SmokeStage,
+    passed: Rc<Cell<bool>>,
+}
+
+enum SmokeStage {
+    Opening,
+    AwaitingScreenshot,
+    ActivateSubmit(egui::Id),
+    AwaitingValidation,
 }
 
 impl eframe::App for StartupSmoke {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        if let Some(painted) = ctx.input(|input| {
-            input.events.iter().find_map(|event| match event {
-                egui::Event::Screenshot { image, .. } => {
-                    Some(image.pixels.first().is_some_and(|background| {
-                        image.pixels.iter().any(|pixel| pixel != background)
-                    }))
-                }
-                _ => None,
-            })
-        }) {
-            self.rendered.set(painted);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        // Exercise the actual submit control with empty fields and no user input.
+        input
+            .events
+            .retain(|event| matches!(event, egui::Event::Screenshot { .. }));
+        if let SmokeStage::ActivateSubmit(id) = self.stage {
+            input.events.push(egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Click,
+                    target: egui::accesskit::NodeId(id.value()),
+                    data: None,
+                },
+            ));
+            self.stage = SmokeStage::AwaitingValidation;
         }
+    }
+
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.desktop.update(ctx, frame);
-        if !self.requested {
-            self.requested = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
-            ctx.request_repaint();
+        match self.stage {
+            SmokeStage::Opening => {
+                self.stage = SmokeStage::AwaitingScreenshot;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+                ctx.request_repaint();
+            }
+            SmokeStage::AwaitingScreenshot => {
+                let painted = ctx.input(|input| {
+                    input.events.iter().find_map(|event| match event {
+                        egui::Event::Screenshot { image, .. } => {
+                            Some(image.pixels.first().is_some_and(|background| {
+                                image.pixels.iter().any(|pixel| pixel != background)
+                            }))
+                        }
+                        _ => None,
+                    })
+                });
+                match (painted, self.desktop.login_submit) {
+                    (Some(true), Some(id)) => {
+                        self.stage = SmokeStage::ActivateSubmit(id);
+                        ctx.request_repaint();
+                    }
+                    (Some(_), _) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    (None, _) => {}
+                }
+            }
+            SmokeStage::ActivateSubmit(_) => {}
+            SmokeStage::AwaitingValidation => {
+                self.passed.set(
+                    self.desktop.error == Some(Message::AuthMissing)
+                        && self.desktop.agenda.account_state() == AccountState::SignedOut,
+                );
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
     }
 }
@@ -1344,8 +1387,8 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let smoke_test = argument.as_deref() == Some(std::ffi::OsStr::new("--smoke-test"));
-    let rendered = Rc::new(Cell::new(false));
-    let render_result = Rc::clone(&rendered);
+    let passed = Rc::new(Cell::new(false));
+    let smoke_result = Rc::clone(&passed);
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("md.sime.opensime.native")
         .with_inner_size([1216.0, 724.0])
@@ -1367,8 +1410,8 @@ fn main() -> eframe::Result {
                 let desktop = Desktop::new(settings::Settings::in_memory(&cc.egui_ctx), None);
                 return Ok(Box::new(StartupSmoke {
                     desktop,
-                    requested: false,
-                    rendered: render_result,
+                    stage: SmokeStage::Opening,
+                    passed: smoke_result,
                 }));
             }
             let mut desktop = Desktop::new(
@@ -1379,9 +1422,12 @@ fn main() -> eframe::Result {
             Ok(Box::new(desktop))
         }),
     )?;
-    if smoke_test && !rendered.get() {
+    if smoke_test && !passed.get() {
         return Err(eframe::Error::AppCreation(
-            std::io::Error::other("Startup smoke test did not render the sign-in window").into(),
+            std::io::Error::other(
+                "Startup smoke test failed to render or validate the sign-in form",
+            )
+            .into(),
         ));
     }
     Ok(())
