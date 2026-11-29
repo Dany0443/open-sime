@@ -387,16 +387,12 @@ pub fn grades(
             .stroke(Stroke::new(1.0_f32, p.divider))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                let columns = if ui.available_width() < 900.0 {
-                    [0.25, 0.25, 0.25, 0.25]
-                } else {
-                    let [first, second] = [Period::First, Period::Second]
-                        .map(|period| rows.iter().any(|row| row.marks(period).next().is_some()));
-                    match (first, second) {
-                        (true, false) => [0.35, 0.31, 0.16, 0.18],
-                        (false, true) => [0.35, 0.16, 0.31, 0.18],
-                        _ => [0.34, 0.24, 0.24, 0.18],
-                    }
+                let [first, second] = [Period::First, Period::Second]
+                    .map(|period| rows.iter().any(|row| row.marks(period).next().is_some()));
+                let columns = match (first, second) {
+                    (true, false) => [0.35, 0.31, 0.16, 0.18],
+                    (false, true) => [0.35, 0.16, 0.31, 0.18],
+                    _ => [0.34, 0.24, 0.24, 0.18],
                 };
                 let header = GradeTableHeader::reserve(ui, columns, locale, p);
                 let viewport = ui.clip_rect();
@@ -2840,6 +2836,41 @@ mod tests {
             first_column
                 .iter()
                 .all(|mark| mark.right() < second_column.left())
+        );
+    }
+
+    #[test]
+    fn narrow_desktop_table_uses_available_space_for_the_populated_semester() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let mut first = subject("Synthetic subject", "Synthetic teacher", Period::First);
+        first.marks = vec![first.marks[0].clone(); 4];
+        let book = Gradebook::new(Ok(vec![first]), Ok(vec![]));
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(640.0, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(640.0);
+                        grades(ui, &book, false);
+                    },
+                );
+            });
+        });
+        let positions: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) if text.galley.job.text == "9" => Some(text.pos),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(positions.len(), 4);
+        assert!(
+            positions
+                .windows(2)
+                .all(|pair| { pair[0].x < pair[1].x && (pair[0].y - pair[1].y).abs() < 0.5 })
         );
     }
 
