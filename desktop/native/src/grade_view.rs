@@ -1,6 +1,9 @@
 //! Native Grades view and Subject Details sheet, matching the web layout.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use crate::locale::{Locale, Message};
 use eframe::egui::{self, Color32, RichText, Stroke};
@@ -252,6 +255,7 @@ pub fn grades(
     let wide = ui.ctx().content_rect().width() >= 840.0;
     let actions = ui.make_persistent_id("grade-subject-actions");
     let mut selected = None;
+    let mut badge_text = BadgeText::new(ui.ctx());
     if wide {
         egui::Frame::new()
             .fill(p.low)
@@ -322,6 +326,7 @@ pub fn grades(
                                 missing_marks(book, period, row, using_preview),
                                 false,
                                 p,
+                                &mut badge_text,
                             );
                         }
                     });
@@ -365,6 +370,7 @@ pub fn grades(
                                 missing_marks(book, period, row, using_preview),
                                 true,
                                 p,
+                                &mut badge_text,
                             );
                         }
                     }
@@ -681,13 +687,14 @@ fn missing_marks(
     }
 }
 
-fn grade_pills(
+fn grade_pills<'a>(
     ui: &mut egui::Ui,
-    row: &SubjectRow<'_>,
+    row: &'a SubjectRow<'_>,
     period: Period,
     missing: Message,
     dates: bool,
     p: Palette,
+    badge_text: &mut BadgeText<'a>,
 ) {
     let locale = Locale::current(ui.ctx());
     ui.allocate_ui_with_layout(
@@ -710,7 +717,7 @@ fn grade_pills(
                 });
             }
             for mark in marks {
-                regular_badge(ui, mark, p, dates);
+                grade_badge(ui, mark, p, REGULAR_BADGE, dates, None, Some(badge_text));
             }
         },
     );
@@ -720,25 +727,58 @@ pub fn badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
     regular_badge(ui, mark, p, false);
 }
 
+const REGULAR_BADGE: (egui::Vec2, f32) = (egui::Vec2::splat(40.0), 18.0);
+const LARGE_BADGE: (egui::Vec2, f32) = (egui::vec2(64.0, 60.0), 34.0);
+
+/// Shared only within this render of one grade table. Geometry depends on
+/// the label, font size and column width, and paint supplies the badge color.
+struct BadgeText<'a> {
+    locale: Locale,
+    dark: bool,
+    grades: HashMap<(&'a str, u32, u32), Arc<egui::Galley>>,
+    thesis: Option<Arc<egui::Galley>>,
+    dates: HashMap<LocalDate, Arc<egui::Galley>>,
+}
+
+impl BadgeText<'_> {
+    fn new(ctx: &egui::Context) -> Self {
+        Self {
+            locale: Locale::current(ctx),
+            dark: ctx.theme() == egui::Theme::Dark,
+            grades: HashMap::new(),
+            thesis: None,
+            dates: HashMap::new(),
+        }
+    }
+}
+
 fn regular_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, with_date: bool) {
-    grade_badge(ui, mark, p, egui::Vec2::splat(40.0), 18.0, with_date, None);
+    grade_badge(ui, mark, p, REGULAR_BADGE, with_date, None, None);
 }
 
 pub fn large_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
-    grade_badge(ui, mark, p, egui::vec2(64.0, 60.0), 34.0, false, None);
+    grade_badge(ui, mark, p, LARGE_BADGE, false, None, None);
 }
 
-fn grade_badge(
+fn grade_badge<'a>(
     ui: &mut egui::Ui,
-    mark: &RecordedMark,
+    mark: &'a RecordedMark,
     p: Palette,
-    min_size: egui::Vec2,
-    font_size: f32,
+    size: (egui::Vec2, f32),
     with_date: bool,
     disclosure: Option<(egui::Id, bool)>,
+    mut badge_text: Option<&mut BadgeText<'a>>,
 ) -> bool {
-    let locale = Locale::current(ui.ctx());
-    let dark = ui.ctx().theme() == egui::Theme::Dark;
+    let (min_size, font_size) = size;
+    let (locale, dark) = badge_text.as_deref().map_or_else(
+        || {
+            (
+                Locale::current(ui.ctx()),
+                ui.ctx().theme() == egui::Theme::Dark,
+            )
+        },
+        |cache| (cache.locale, cache.dark),
+    );
     let color = |light: u32, night: u32| {
         let hex = if dark { night } else { light };
         Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -782,28 +822,51 @@ fn grade_badge(
     };
     let font = |size| egui::FontId::new(size, egui::FontFamily::Name("display".into()));
     let tag = mark.thesis.then(|| {
-        ui.painter().layout_no_wrap(
-            locale.text(Message::ThesisBadge).to_uppercase(),
-            font(10.4),
-            foreground,
-        )
+        let layout = || {
+            ui.painter().layout_no_wrap(
+                locale.text(Message::ThesisBadge).to_uppercase(),
+                font(10.4),
+                Color32::PLACEHOLDER,
+            )
+        };
+        match &mut badge_text {
+            Some(cache) => cache.thesis.get_or_insert_with(layout).clone(),
+            None => layout(),
+        }
     });
     let tag_width = tag.as_ref().map_or(0.0, |tag| tag.size().x + 5.0);
     let control_padding = if disclosure.is_some() { 8.0 } else { 0.0 };
-    let text = ui.painter().layout(
-        label.to_owned(),
-        font(font_size),
-        foreground,
-        (ui.max_rect().width() - 2.0 * padding - tag_width - control_padding).max(1.0),
-    );
+    let wrap = (ui.max_rect().width() - 2.0 * padding - tag_width - control_padding).max(1.0);
+    let layout = || {
+        ui.painter().layout(
+            label.to_owned(),
+            font(font_size),
+            Color32::PLACEHOLDER,
+            wrap,
+        )
+    };
+    let text = match &mut badge_text {
+        Some(cache) => cache
+            .grades
+            .entry((label, font_size.to_bits(), wrap.to_bits()))
+            .or_insert_with(layout)
+            .clone(),
+        None => layout(),
+    };
     let content_width = text.size().x + tag_width;
     let badge_size = egui::vec2(content_width + 2.0 * padding, text.size().y + 8.0).max(min_size);
     let date = mark.date.filter(|_| with_date).map(|day| {
-        ui.painter().layout_no_wrap(
-            locale.short_date(day),
-            egui::FontId::proportional(11.0),
-            p.muted,
-        )
+        let layout = || {
+            ui.painter().layout_no_wrap(
+                locale.short_date(day),
+                egui::FontId::proportional(11.0),
+                Color32::PLACEHOLDER,
+            )
+        };
+        match &mut badge_text {
+            Some(cache) => cache.dates.entry(day).or_insert_with(layout).clone(),
+            None => layout(),
+        }
     });
     let date_size = date.as_ref().map_or(egui::Vec2::ZERO, |date| date.size());
     let mut caption_size = date_size;
@@ -982,8 +1045,7 @@ fn assessment_marks(ui: &mut egui::Ui, id: egui::Id, marks: &[&RecordedMark], p:
                 for mark in marks {
                     let action = action_id(mark)
                         .map(|mark_id| (mark_id, state.open && state.mark == Some(mark_id)));
-                    let clicked =
-                        grade_badge(ui, mark, p, egui::vec2(40.0, 40.0), 18.0, true, action);
+                    let clicked = grade_badge(ui, mark, p, REGULAR_BADGE, true, action, None);
                     if clicked && let Some((mark_id, expanded)) = action {
                         state.open = !expanded;
                         if state.mark != Some(mark_id)
@@ -1500,6 +1562,59 @@ mod tests {
                 .iter()
                 .any(|(_, node)| { node.value() == Some("Grade 7, Tuesday, 24 November") })
         );
+    }
+
+    #[test]
+    fn cached_badge_text_wraps_to_each_columns_width() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let mark = RecordedMark {
+            id: "synthetic".into(),
+            value: Grade::Other,
+            label: "Synthetic descriptor text".into(),
+            date: None,
+            period: Period::First,
+            thesis: false,
+            assessment: None,
+        };
+        let mut badge_text = BadgeText::new(&ctx);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let p = Palette::current(ctx);
+                for width in [240.0, 96.0, 240.0] {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(width);
+                            grade_badge(
+                                ui,
+                                &mark,
+                                p,
+                                REGULAR_BADGE,
+                                false,
+                                None,
+                                Some(&mut badge_text),
+                            );
+                        },
+                    );
+                }
+            });
+        });
+        let rows: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == mark.label => {
+                    Some(text.galley.rows.len())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(badge_text.grades.len(), 2);
+        assert_eq!(rows[0], 1);
+        assert!(rows[1] > 1);
+        assert_eq!(rows[2], 1);
     }
 
     #[test]
