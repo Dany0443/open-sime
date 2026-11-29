@@ -169,7 +169,11 @@ impl Desktop {
 
     fn restore_session(&mut self, ctx: &egui::Context) {
         self.restore_retry_at = None;
-        let Some(path) = self.session_file.clone().filter(|path| path.is_file()) else {
+        let Some(path) = self
+            .session_file
+            .clone()
+            .filter(|path| !matches!(path.try_exists(), Ok(false)))
+        else {
             self.restoring_session = false;
             return;
         };

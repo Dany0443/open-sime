@@ -289,11 +289,8 @@ fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p:
                         } else {
                             locale.text(Message::FreeDayBadge)
                         };
-                        (
-                            state,
-                            locale.text(Message::NoLessonsTodayTitle),
-                            locale.text(Message::NoLessonsTodaySub).into(),
-                        )
+                        let (title, note) = schedule_view::free_day_copy(locale, now.day, now.day);
+                        (state, title, note.into())
                     };
                 chip(ui, state, p.highest, p.muted);
                 ui.label(appearance::display(title, hero_size));
@@ -2384,7 +2381,7 @@ mod tests {
         let data = PortalData::Timetable(
             Timetable::verify(CalendarRange::school_week(today).unwrap(), []).unwrap(),
         );
-        let empty = "Nicio oră în orar azi";
+        let empty = "Azi ai liber!";
         let text = live_text(
             &View::Loading {
                 previous: None,
@@ -2403,7 +2400,9 @@ mod tests {
         );
         assert!(text.contains("Orarul nu a putut fi actualizat"));
         assert!(!text.contains(empty));
-        assert!(live_text(&View::Ready(&data), today).contains(empty));
+        let free_day = live_text(&View::Ready(&data), today);
+        assert!(free_day.contains(empty));
+        assert!(free_day.contains("Bucură-te de ziua ta!"));
         assert!(!live_text(&View::Ready(&data), date("2026-01-12")).contains(empty));
         let text = live_text(
             &View::Unavailable {

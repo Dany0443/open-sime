@@ -420,6 +420,7 @@ pub fn timetable(
     notice(ui, &view, lessons.is_some());
     let selected = match lessons {
         Some([]) => {
+            let (title, note) = free_day_copy(locale, day, now.day);
             egui::Frame::new()
                 .fill(p.low)
                 .corner_radius(28)
@@ -427,11 +428,8 @@ pub fn timetable(
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.vertical_centered(|ui| {
-                        ui.label(appearance::display(
-                            locale.text(Message::NoLessonsTitle),
-                            17.0,
-                        ));
-                        ui.label(RichText::new(locale.text(Message::NoLessonsSub)).color(p.muted));
+                        ui.label(appearance::display(title, 20.0));
+                        ui.label(RichText::new(note).color(p.muted));
                     });
                 });
             None
@@ -442,6 +440,25 @@ pub fn timetable(
     follow_today
         .then_some(TimetableAction::FollowToday)
         .or(selected)
+}
+
+pub fn free_day_copy(
+    locale: Locale,
+    day: LocalDate,
+    today: LocalDate,
+) -> (&'static str, &'static str) {
+    if day != today {
+        return (
+            locale.text(Message::NoLessonsTitle),
+            locale.text(Message::NoLessonsSub),
+        );
+    }
+    let note = if day.days_since_monday() > 4 {
+        Message::NoLessonsWeekendSub
+    } else {
+        Message::NoLessonsTodaySub
+    };
+    (locale.text(Message::NoLessonsTodayTitle), locale.text(note))
 }
 
 pub fn day_lessons<'a>(view: &View<'a, PortalData>, day: LocalDate) -> Option<&'a [Lesson]> {
@@ -925,7 +942,7 @@ mod tests {
         )));
         assert!(!output.shapes.iter().any(|item| matches!(
             &item.shape, egui::Shape::Text(text)
-                if text.galley.job.text == Locale::Ro.text(Message::NoLessonsTitle)
+                if text.galley.job.text == Locale::Ro.text(Message::NoLessonsTodayTitle)
         )));
     }
 
@@ -1428,6 +1445,15 @@ mod tests {
     }
 
     fn visible_text(locale: Locale, view: View<'_, PortalData>, day: LocalDate) -> String {
+        visible_text_on(locale, view, day, day)
+    }
+
+    fn visible_text_on(
+        locale: Locale,
+        view: View<'_, PortalData>,
+        day: LocalDate,
+        today: LocalDate,
+    ) -> String {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
         locale.apply(&ctx);
@@ -1438,7 +1464,10 @@ mod tests {
                     ui,
                     view.take().unwrap(),
                     day,
-                    SchoolClock { day, minute: 0 },
+                    SchoolClock {
+                        day: today,
+                        minute: 0,
+                    },
                     None,
                 );
             });
@@ -1502,12 +1531,35 @@ mod tests {
     }
 
     #[test]
+    fn verified_free_days_use_weekend_wishes_only_for_today_on_a_weekend() {
+        let friday = date("2026-01-09");
+        let sunday = date("2026-01-11");
+        let range = CalendarRange::school_week(friday).unwrap();
+        let empty = PortalData::Timetable(Timetable::verify(range, []).unwrap());
+
+        let weekday = visible_text(Locale::Ro, View::Ready(&empty), friday);
+        assert!(weekday.contains("Azi ai liber!"));
+        assert!(weekday.contains("Bucură-te de ziua ta!"));
+        assert!(!weekday.contains("weekend"));
+
+        let weekend = visible_text(Locale::Ro, View::Ready(&empty), sunday);
+        assert!(weekend.contains("Azi ai liber!"));
+        assert!(weekend.contains("Bucură-te de weekend!"));
+
+        let browsing = visible_text_on(Locale::Ro, View::Ready(&empty), sunday, friday);
+        assert!(browsing.contains("Zi liberă"));
+        assert!(browsing.contains("Nu ai ore în această zi."));
+        assert!(!browsing.contains("Azi ai liber!"));
+        assert!(!browsing.contains("Bucură-te de weekend!"));
+    }
+
+    #[test]
     fn empty_copy_requires_verified_coverage_and_cached_status_is_visible() {
         let day = date("2026-01-05");
         let range = CalendarRange::school_week(day).unwrap();
         let empty = PortalData::Timetable(Timetable::verify(range, []).unwrap());
         for locale in [Locale::Ro, Locale::Ru, Locale::En] {
-            let empty_label = locale.text(Message::NoLessonsTitle);
+            let empty_label = locale.text(Message::NoLessonsTodayTitle);
             let visible = |view, day| visible_text(locale, view, day);
             let confirmed = visible(View::Ready(&empty), day);
             assert!(confirmed.contains(empty_label));

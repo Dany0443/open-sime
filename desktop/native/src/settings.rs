@@ -250,11 +250,11 @@ impl Settings {
                     choices(
                         ui,
                         &mut draft.locale,
+                        self.system_locale,
                         [
-                            (None, locale.text(Message::SystemSetting)),
-                            (Some(Locale::Ro), "Română"),
-                            (Some(Locale::Ru), "Русский"),
-                            (Some(Locale::En), "English"),
+                            (Locale::Ro, "Română"),
+                            (Locale::Ru, "Русский"),
+                            (Locale::En, "English"),
                         ],
                         p,
                     );
@@ -263,10 +263,10 @@ impl Settings {
                     choices(
                         ui,
                         &mut draft.dark,
+                        ctx.theme() == egui::Theme::Dark,
                         [
-                            (None, locale.text(Message::SystemSetting)),
-                            (Some(false), locale.text(Message::ThemeOptionLight)),
-                            (Some(true), locale.text(Message::ThemeOptionDark)),
+                            (false, locale.text(Message::ThemeOptionLight)),
+                            (true, locale.text(Message::ThemeOptionDark)),
                         ],
                         p,
                     );
@@ -356,7 +356,8 @@ fn heading(ui: &mut egui::Ui, title: &str, p: Palette) {
 
 fn choices<T: Copy + PartialEq, const N: usize>(
     ui: &mut egui::Ui,
-    selection: &mut T,
+    selection: &mut Option<T>,
+    detected: T,
     choices: [(T, &str); N],
     p: Palette,
 ) {
@@ -364,7 +365,7 @@ fn choices<T: Copy + PartialEq, const N: usize>(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         for (value, label) in choices {
-            let active = value == *selection;
+            let active = value == selection.unwrap_or(detected);
             let (fill, text) = if active {
                 (p.primary, p.on_primary)
             } else {
@@ -381,7 +382,7 @@ fn choices<T: Copy + PartialEq, const N: usize>(
                 egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, label)
             });
             if response.clicked() {
-                *selection = value;
+                *selection = Some(value);
             }
         }
     });
@@ -599,6 +600,80 @@ mod tests {
         settings.preferences.dark = None;
         settings.apply(&ctx);
         assert_eq!(ctx.theme(), egui::Theme::Dark);
+    }
+
+    #[test]
+    fn detected_choices_are_selected_and_can_be_saved_explicitly() {
+        use egui::accesskit::{Action, ActionRequest, Role, Toggled};
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let directory = env::temp_dir().join(format!(
+            "sime-choices-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = directory.join("preferences.json");
+        let mut settings = Settings::with_file(&ctx, Some(path.clone()), Locale::En);
+        settings.open(egui::Id::new("synthetic-settings"));
+        let mut frame = |time, events| {
+            ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    system_theme: Some(egui::Theme::Light),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| settings.show(ctx, None),
+            )
+            .platform_output
+            .accesskit_update
+            .unwrap()
+        };
+        frame(0.0, vec![]);
+        let tree = frame(0.3, vec![]);
+        let radios = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::RadioButton);
+        let mut choices = std::collections::HashMap::new();
+        for (id, node) in radios {
+            choices.insert(node.label().unwrap(), (*id, node.toggled()));
+        }
+        assert_eq!(choices.len(), 5);
+        assert!(!choices.contains_key("System"));
+        assert_eq!(choices["English"].1, Some(Toggled::True));
+        assert_eq!(choices["Light"].1, Some(Toggled::True));
+        assert!(!path.exists());
+
+        for (time, label) in [(0.4, "English"), (0.5, "Light")] {
+            frame(
+                time,
+                vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                    action: Action::Click,
+                    target: choices[label].0,
+                    data: None,
+                })],
+            );
+        }
+        let restored_ctx = egui::Context::default();
+        let restored = Settings::with_file(&restored_ctx, Some(path), Locale::Ru);
+        let _ = restored_ctx.run(
+            egui::RawInput {
+                system_theme: Some(egui::Theme::Dark),
+                ..Default::default()
+            },
+            |_| {},
+        );
+        assert_eq!(restored.preferences.locale, Some(Locale::En));
+        assert_eq!(Locale::current(&restored_ctx), Locale::En);
+        assert_eq!(restored.preferences.dark, Some(false));
+        assert_eq!(restored_ctx.theme(), egui::Theme::Light);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

@@ -93,17 +93,23 @@ pub fn save(path: &Path, signed: &SignedIn<Portal>) -> Result<(), SnapshotError>
 
 /// Rechecks the portal before exposing any account or student state.
 pub fn resume(path: &Path) -> Result<SignedIn<Portal>, LoginError> {
-    let source = File::open(path).map_err(|_| LoginError::Unavailable)?;
+    let source = File::open(path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => LoginError::SavedSessionExpired,
+        _ => LoginError::SavedSessionUnreachable,
+    })?;
     let mut bytes = Vec::new();
     source
         .take((MAX_SNAPSHOT + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|_| LoginError::Unavailable)?;
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::IsADirectory => LoginError::UnverifiedDashboard,
+            _ => LoginError::SavedSessionUnreachable,
+        })?;
     let restored = now()
         .and_then(|now| os_key(false).and_then(|key| open(&key, now, bytes)))
         .map_err(|error| match error {
             SnapshotError::Invalid => LoginError::UnverifiedDashboard,
-            SnapshotError::Unavailable => LoginError::Unavailable,
+            SnapshotError::Unavailable => LoginError::SavedSessionUnreachable,
         });
     restored.and_then(|restored| {
         let portal = PortalClient::new(Https::with_cookies(restored.cookies)?, Documents);
@@ -128,24 +134,41 @@ fn now() -> Result<u64, SnapshotError> {
 fn os_key(create: bool) -> Result<Zeroizing<[u8; KEY_LEN]>, SnapshotError> {
     let entry = keyring::Entry::new("md.sime.opensime.native", "portal-session-key-v1")
         .map_err(|_| SnapshotError::Unavailable)?;
-    match entry.get_secret() {
+    key_from_entry(&entry, create)
+}
+
+fn key_from_entry(
+    entry: &keyring::Entry,
+    create: bool,
+) -> Result<Zeroizing<[u8; KEY_LEN]>, SnapshotError> {
+    let key = match entry.get_secret() {
         Ok(bytes) => decode_os_key(Zeroizing::new(bytes)),
-        Err(keyring::Error::NoEntry) if create => {
-            let mut key = Zeroizing::new([0; KEY_LEN]);
-            SystemRandom::new()
-                .fill(key.as_mut())
-                .map_err(|_| SnapshotError::Unavailable)?;
-            // Secret Service labels a keyring entry as text/plain. KDE rejects
-            // binary data with that MIME type, so store the same key as ASCII.
-            let encoded = encode_os_key(&key);
-            entry
-                .set_secret(encoded.as_ref())
-                .map_err(|_| SnapshotError::Unavailable)?;
-            Ok(key)
-        }
         Err(keyring::Error::NoEntry) => Err(SnapshotError::Invalid),
         Err(_) => Err(SnapshotError::Unavailable),
+    };
+    if !matches!(key, Err(SnapshotError::Invalid)) || !create {
+        return key;
     }
+    // Older builds can leave an empty wallet entry. Only a verified, opted-in
+    // sign-in may replace an unusable key; restoration remains read-only.
+    let mut key = Zeroizing::new([0; KEY_LEN]);
+    SystemRandom::new()
+        .fill(key.as_mut())
+        .map_err(|_| SnapshotError::Unavailable)?;
+    // Secret Service labels a keyring entry as text/plain. KDE rejects
+    // binary data with that MIME type, so store the key as ASCII.
+    let encoded = encode_os_key(&key);
+    entry
+        .set_secret(encoded.as_ref())
+        .map_err(|_| SnapshotError::Unavailable)?;
+    let stored = entry
+        .get_secret()
+        .map(Zeroizing::new)
+        .map_err(|_| SnapshotError::Unavailable)?;
+    if stored.as_slice() != encoded.as_slice() {
+        return Err(SnapshotError::Unavailable);
+    }
+    Ok(key)
 }
 
 fn encode_os_key(key: &[u8; KEY_LEN]) -> Zeroizing<[u8; KEY_LEN * 2]> {
@@ -303,6 +326,36 @@ mod tests {
     };
 
     const HOME: &str = "https://agenda.sime.md/ords/r/agenda/main/main-page?session=12345";
+
+    #[test]
+    fn saving_repairs_empty_wallet_entry_without_rotating_a_valid_key() {
+        let entry =
+            keyring::Entry::new_with_credential(Box::<keyring::mock::MockCredential>::default());
+        entry.set_secret(b"").unwrap();
+        assert!(matches!(
+            key_from_entry(&entry, false),
+            Err(SnapshotError::Invalid)
+        ));
+        assert!(entry.get_secret().unwrap().is_empty());
+
+        let key = key_from_entry(&entry, true).unwrap();
+        assert_eq!(entry.get_secret().unwrap(), encode_os_key(&key).as_slice());
+        assert_eq!(*key_from_entry(&entry, false).unwrap(), *key);
+        assert_eq!(*key_from_entry(&entry, true).unwrap(), *key);
+
+        let mock = entry
+            .get_credential()
+            .downcast_ref::<keyring::mock::MockCredential>()
+            .unwrap();
+        mock.set_error(keyring::Error::NoStorageAccess(Box::new(io::Error::from(
+            io::ErrorKind::PermissionDenied,
+        ))));
+        assert!(matches!(
+            key_from_entry(&entry, true),
+            Err(SnapshotError::Unavailable)
+        ));
+        assert_eq!(*key_from_entry(&entry, false).unwrap(), *key);
+    }
 
     #[test]
     fn keyring_representation_is_ascii_and_reads_legacy_binary_keys() {
@@ -470,6 +523,32 @@ mod tests {
             ),
             Err(LoginError::SavedSessionUnreachable)
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn temporarily_unreadable_session_storage_can_be_retried() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = std::env::temp_dir().join(format!(
+            "sime-unreadable-snapshot-{}-{}",
+            std::process::id(),
+            now().unwrap()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("session.enc");
+        fs::write(&path, b"synthetic").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        // Privileged test runners can still read mode 000. A regular desktop
+        // process must retain the file and treat PermissionDenied as retryable.
+        let inaccessible = matches!(File::open(&path), Err(error) if error.kind() == io::ErrorKind::PermissionDenied);
+        if inaccessible {
+            assert!(matches!(
+                resume(&path),
+                Err(LoginError::SavedSessionUnreachable)
+            ));
+        }
+        fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
