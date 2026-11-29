@@ -73,7 +73,7 @@ try {
             throw "Expected the extracted Windows executable to report '$expectedVersion'."
         }
         [void](Invoke-ExtractedCheck $program '--smoke-test')
-        Write-Output "Verified '$expectedVersion' renders and validates sign-in from the extracted ZIP."
+        Write-Output "Verified '$expectedVersion' signs in with synthetic data and switches children from the extracted ZIP."
     }
 
     $originalHash = (Get-FileHash -LiteralPath $zip).Hash

@@ -297,7 +297,11 @@ fn open(key: &[u8; KEY_LEN], now: u64, sealed: Vec<u8>) -> Result<Restored, Snap
 fn write_snapshot(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(parent)?;
-    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut nonce = [0; 8];
+    SystemRandom::new()
+        .fill(&mut nonce)
+        .map_err(|_| io::Error::other("could not create a temporary session name"))?;
+    let temporary = path.with_extension(format!("{:016x}.tmp", u64::from_ne_bytes(nonce)));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -504,9 +508,12 @@ mod tests {
         let path = directory.join("session.enc");
         fs::write(&path, b"old ciphertext").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let stale = path.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&stale, b"interrupted ciphertext").unwrap();
         write_snapshot(&path, b"new ciphertext").unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         let contents = fs::read(&path).unwrap();
+        assert_eq!(fs::read(&stale).unwrap(), b"interrupted ciphertext");
         fs::remove_dir_all(&directory).unwrap();
         assert_eq!(contents, b"new ciphertext");
         assert_eq!(mode & 0o077, 0);

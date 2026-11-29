@@ -9,6 +9,7 @@ use std::{
 
 use crate::locale::{Locale, Message};
 use eframe::egui::{self, RichText};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -42,10 +43,12 @@ impl Settings {
         let system_locale = preferred_language(sys_locale::get_locales());
         let settings = Self::with_file(ctx, preferences_path(), system_locale);
         #[cfg(target_os = "linux")]
-        let settings = Self {
-            system_theme_updates: Some(crate::desktop_theme::watch(ctx.clone())),
-            ..settings
-        };
+        if settings.preferences.dark.is_none() {
+            return Self {
+                system_theme_updates: Some(crate::desktop_theme::watch(ctx.clone())),
+                ..settings
+            };
+        }
         settings
     }
 
@@ -246,9 +249,11 @@ impl Settings {
                 }
                 body.show(ui, |ui| {
                     ui.add_space(6.0);
-                    heading(ui, locale.text(Message::SettingsLangTitle), p);
+                    let language = locale.text(Message::SettingsLangTitle);
+                    heading(ui, language, p);
                     choices(
                         ui,
+                        language,
                         &mut draft.locale,
                         self.system_locale,
                         [
@@ -259,9 +264,11 @@ impl Settings {
                         p,
                     );
                     ui.add_space(12.0);
-                    heading(ui, locale.text(Message::SettingsThemeTitle), p);
+                    let theme = locale.text(Message::SettingsThemeTitle);
+                    heading(ui, theme, p);
                     choices(
                         ui,
+                        theme,
                         &mut draft.dark,
                         ctx.theme() == egui::Theme::Dark,
                         [
@@ -356,6 +363,7 @@ fn heading(ui: &mut egui::Ui, title: &str, p: Palette) {
 
 fn choices<T: Copy + PartialEq, const N: usize>(
     ui: &mut egui::Ui,
+    group: &str,
     selection: &mut Option<T>,
     detected: T,
     choices: [(T, &str); N],
@@ -364,7 +372,12 @@ fn choices<T: Copy + PartialEq, const N: usize>(
     let width = ((ui.available_width() - 6.0 * (N - 1) as f32 - 1.0) / N as f32).floor();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        for (value, label) in choices {
+        ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+            node.set_role(egui::accesskit::Role::RadioGroup);
+            node.set_label(group);
+            node.set_orientation(egui::accesskit::Orientation::Horizontal);
+        });
+        let buttons = choices.map(|(value, label)| {
             let active = value == selection.unwrap_or(detected);
             let (fill, text) = if active {
                 (p.primary, p.on_primary)
@@ -379,10 +392,40 @@ fn choices<T: Copy + PartialEq, const N: usize>(
                     .selected(active),
             );
             response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, label)
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::RadioButton,
+                    response.enabled(),
+                    active,
+                    label,
+                )
             });
-            if response.clicked() {
-                *selection = Some(value);
+            response
+        });
+        if let Some(index) = buttons.iter().position(egui::Response::clicked) {
+            *selection = Some(choices[index].0);
+        } else if let Some(index) = buttons
+            .iter()
+            .position(|button| button.enabled() && button.has_focus())
+        {
+            use egui::{Key, Modifiers};
+            let next = ui.input_mut(|input| {
+                if input.consume_key(Modifiers::NONE, Key::ArrowRight)
+                    || input.consume_key(Modifiers::NONE, Key::ArrowDown)
+                {
+                    Some((index + 1) % N)
+                } else if input.consume_key(Modifiers::NONE, Key::ArrowLeft)
+                    || input.consume_key(Modifiers::NONE, Key::ArrowUp)
+                {
+                    Some((index + N - 1) % N)
+                } else {
+                    None
+                }
+            });
+            if let Some(next) = next {
+                *selection = Some(choices[next].0);
+                ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                buttons[next].request_focus();
+                ui.ctx().request_repaint();
             }
         }
     });
@@ -526,7 +569,11 @@ fn write_preferences(path: &Path, preferences: &Preferences) -> io::Result<()> {
     let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(directory)?;
     let serialized = serde_json::to_vec(preferences).map_err(io::Error::other)?;
-    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut nonce = [0; 8];
+    SystemRandom::new()
+        .fill(&mut nonce)
+        .map_err(|_| io::Error::other("could not create a temporary preferences name"))?;
+    let temporary = path.with_extension(format!("{:016x}.tmp", u64::from_ne_bytes(nonce)));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -636,6 +683,11 @@ mod tests {
         };
         frame(0.0, vec![]);
         let tree = frame(0.3, vec![]);
+        for group in [Message::SettingsLangTitle, Message::SettingsThemeTitle] {
+            assert!(tree.nodes.iter().any(|(_, node)| {
+                node.role() == Role::RadioGroup && node.label() == Some(Locale::En.text(group))
+            }));
+        }
         let radios = tree
             .nodes
             .iter()
@@ -659,6 +711,32 @@ mod tests {
                     data: None,
                 })],
             );
+        }
+        let focused = frame(
+            0.6,
+            vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Focus,
+                target: choices["Light"].0,
+                data: None,
+            })],
+        );
+        assert_eq!(focused.focus, choices["Light"].0);
+        for (time, key, label, dark) in [
+            (0.7, egui::Key::ArrowRight, "Dark", true),
+            (0.8, egui::Key::ArrowLeft, "Light", false),
+        ] {
+            let tree = frame(
+                time,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            assert_eq!(tree.focus, choices[label].0);
+            assert_eq!(read_preferences(&path).dark, Some(dark));
         }
         let restored_ctx = egui::Context::default();
         let restored = Settings::with_file(&restored_ctx, Some(path), Locale::Ru);
@@ -886,8 +964,12 @@ mod tests {
             dark: Some(true),
             high_contrast: true,
         };
+        let stale = path.with_extension(format!("{}.tmp", std::process::id()));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&stale, b"interrupted preferences").unwrap();
         write_preferences(&path, &preferences).unwrap();
         assert!(read_preferences(&path) == preferences);
+        assert_eq!(fs::read(&stale).unwrap(), b"interrupted preferences");
         write_preferences(
             &path,
             &Preferences {

@@ -277,14 +277,10 @@ fn button(
     max_width: f32,
     p: Palette,
 ) -> egui::Response {
-    let (color, text) = if active {
-        (p.primary, p.on_primary)
-    } else {
-        (p.high, p.muted)
-    };
     let max_text_width = max_width - 62.0;
     let text_galley = |label: &str, font: FontId| {
-        let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, text);
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(label.to_owned(), font, Color32::PLACEHOLDER);
         job.wrap.max_width = max_text_width;
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
@@ -323,18 +319,27 @@ fn button(
         motion::FAST_SPATIAL,
     );
     let radius = motion::press_radius(ui.ctx(), &response, 24.0 - 8.0 * selected_shape, 8.0);
-    let background = if response.hovered() && !active {
+    let emphasis = motion::selection(
+        ui.ctx(),
+        response.id.with("selection-color"),
+        active,
+        motion::EFFECTS,
+    )
+    .clamp(0.0, 1.0);
+    let inactive = if response.hovered() {
         p.highest
     } else {
-        color
+        p.high
     };
+    let background = inactive.lerp_to_gamma(p.primary_container, emphasis);
+    let text = p.muted.lerp_to_gamma(p.on_primary_container, emphasis);
     ui.painter().rect_filled(rect, radius, background);
     if response.is_pointer_button_down_on() {
         ui.painter()
             .rect_filled(rect, radius, text.gamma_multiply(0.12));
     }
     let outline = if response.has_focus() {
-        egui::Stroke::new(2.0_f32, if active { p.on_primary } else { p.primary })
+        egui::Stroke::new(2.0_f32, p.primary)
     } else {
         p.control_border()
     };
@@ -342,30 +347,24 @@ fn button(
         .rect_stroke(rect, radius, outline, egui::StrokeKind::Inside);
     let avatar_center = rect.left_center() + egui::vec2(24.0, 0.0);
     let (avatar_fill, avatar_text) = if active {
-        (p.primary_container, p.on_primary_container)
+        (p.primary, p.on_primary)
     } else {
         (p.secondary_container, p.text)
     };
     appearance::scallop(ui.painter(), avatar_center, 16.0, avatar_fill);
-    let initials = if loading {
-        "…".into()
-    } else {
-        appearance::initials(name)
-    };
     ui.painter().text(
         avatar_center,
         egui::Align2::CENTER_CENTER,
-        initials,
+        appearance::initials(name),
         FontId::proportional(14.0),
         avatar_text,
     );
     let text_height = name_text.size().y + class_text.as_ref().map_or(0.0, |class| class.size().y);
     let text_top = egui::pos2(rect.left() + 48.0, rect.center().y - 0.5 * text_height);
     let next_line = text_top + egui::vec2(0.0, name_text.size().y);
-    ui.painter()
-        .galley(text_top, name_text, Color32::PLACEHOLDER);
+    ui.painter().galley(text_top, name_text, text);
     if let Some(class) = class_text {
-        ui.painter().galley(next_line, class, Color32::PLACEHOLDER);
+        ui.painter().galley(next_line, class, text);
     }
     if response.gained_focus() {
         response.scroll_to_me(None);
@@ -377,6 +376,49 @@ fn button(
 mod tests {
     use super::*;
     use egui::accesskit::{Action, ActionRequest};
+
+    #[test]
+    fn selection_animates_the_surface_and_keeps_the_busy_child_identifiable() {
+        for dark in [false, true] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            let p = Palette::at(dark);
+            let frame = |time, active, loading| {
+                let output = ctx.run(
+                    egui::RawInput {
+                        time: Some(time),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            button(ui, "Synthetic Learner", None, active, loading, 260.0, p);
+                        });
+                    },
+                );
+                assert!(output.shapes.iter().any(|clipped| {
+                    matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.job.text == "SL")
+                }));
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Rect(rect)
+                            if rect.rect.height() == 48.0 && rect.fill != Color32::TRANSPARENT =>
+                        {
+                            Some(rect.fill)
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            assert_eq!(frame(0.0, false, false), p.high);
+            assert_eq!(frame(0.1, true, true), p.high);
+            let color = frame(0.14, true, true);
+            assert_ne!(color, p.high);
+            assert_ne!(color, p.primary_container);
+            assert_eq!(frame(0.8, true, false), p.primary_container);
+        }
+    }
 
     #[test]
     fn wide_selector_browses_children_and_activates_only_on_enter() {

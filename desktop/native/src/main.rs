@@ -13,6 +13,7 @@ mod navigation;
 mod profile_view;
 mod schedule_view;
 mod settings;
+mod smoke;
 mod student_switcher;
 mod topbar;
 
@@ -28,10 +29,11 @@ use open_sime_native::{
         client::{PortalClient, PortalData, PortalQuery},
         documents::Documents,
         http::Https,
-        login::{LoginError, sign_in},
+        login::{LoginError, SignedIn, sign_in},
         remember,
     },
     timetable::{CalendarRange, LocalDate, school_time_at_unix_seconds},
+    worker::AgendaTransport,
 };
 use std::{
     cell::Cell,
@@ -46,7 +48,27 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-type Agenda = App<PortalClient<Https, Documents>>;
+type LivePortal = PortalClient<Https, Documents>;
+
+trait DesktopPortal: AgendaTransport<Query = PortalQuery, Data = PortalData> + Sized + 'static {
+    fn connect() -> Result<Self, LoginError>;
+    fn resume(path: &std::path::Path) -> Result<SignedIn<Self>, LoginError>;
+    fn save(path: &std::path::Path, signed: &SignedIn<Self>) -> bool;
+}
+
+impl DesktopPortal for LivePortal {
+    fn connect() -> Result<Self, LoginError> {
+        Ok(Self::new(Https::new()?, Documents))
+    }
+
+    fn resume(path: &std::path::Path) -> Result<SignedIn<Self>, LoginError> {
+        remember::resume(path)
+    }
+
+    fn save(path: &std::path::Path, signed: &SignedIn<Self>) -> bool {
+        remember::save(path, signed).is_ok()
+    }
+}
 
 #[derive(Clone, Copy, Hash, PartialEq)]
 enum Section {
@@ -96,8 +118,8 @@ struct SectionEntrance {
     springs: Option<[motion::Spring; 2]>,
 }
 
-struct Desktop {
-    agenda: Agenda,
+struct Desktop<T: DesktopPortal = LivePortal> {
+    agenda: App<T>,
     username: String,
     password: String,
     parent: bool,
@@ -117,14 +139,19 @@ struct Desktop {
     timetable_day: Option<LocalDate>,
     attendance_period: Option<Period>,
     homework_filter: Option<HomeworkFilter>,
-    login_submit: Option<egui::Id>,
     error: Option<Message>,
 }
 
 impl Desktop {
     fn new(settings: settings::Settings, session_file: Option<PathBuf>) -> Self {
+        Self::with_portal(settings, session_file)
+    }
+}
+
+impl<T: DesktopPortal> Desktop<T> {
+    fn with_portal(settings: settings::Settings, session_file: Option<PathBuf>) -> Self {
         Self {
-            agenda: Agenda::default(),
+            agenda: App::default(),
             username: String::new(),
             password: String::new(),
             parent: false,
@@ -144,7 +171,6 @@ impl Desktop {
             timetable_day: None,
             attendance_period: None,
             homework_filter: None,
-            login_submit: None,
             error: None,
         }
     }
@@ -181,10 +207,7 @@ impl Desktop {
         self.restoring_session = true;
         if self
             .agenda
-            .start_session(
-                move || remember::resume(&path),
-                move || ctx.request_repaint(),
-            )
+            .start_session(move || T::resume(&path), move || ctx.request_repaint())
             .is_err()
         {
             self.restoring_session = false;
@@ -388,7 +411,6 @@ impl Desktop {
                     )
                 })
                 .inner;
-            self.login_submit = Some(submit.id);
             if submit.gained_focus() && !ui.clip_rect().contains_rect(submit.rect) {
                 submit.scroll_to_me(None);
             }
@@ -430,15 +452,10 @@ impl Desktop {
                     .agenda
                     .start_session(
                         move || {
-                            let signed = sign_in(
-                                PortalClient::new(Https::new()?, Documents),
-                                role,
-                                &username,
-                                &password,
-                            )?;
+                            let signed = sign_in(T::connect()?, role, &username, &password)?;
                             drop(password);
                             if let Some(path) = path
-                                && remember::save(&path, &signed).is_err()
+                                && !T::save(&path, &signed)
                             {
                                 remember_failed.store(true, Ordering::Relaxed);
                             }
@@ -589,7 +606,11 @@ impl Desktop {
                 &student,
                 matches!(
                     self.agenda.visible_data(&self.query(now.day)),
-                    View::Idle | View::Loading { .. }
+                    View::Idle
+                        | View::Loading {
+                            previous: None,
+                            preview: None,
+                        }
                 ),
             )
             && self.agenda.select_student(&next)
@@ -640,15 +661,10 @@ impl Desktop {
         if self.section == Section::Profile {
             self.load_teacher_sources(teacher_calendar);
         }
-        let home_ready = self.section != Section::Home
-            || matches!(
-                verified(self.agenda.visible_data(&query)),
-                Some(PortalData::Overview(_))
-            );
         let (entering, opacity, offset) = view_entrance(
             ui.ctx(),
             self.section,
-            home_ready,
+            verified(self.agenda.visible_data(&query)).is_some(),
             &mut self.section_entered,
         );
         ui.spacing_mut().scroll = appearance::content_scroll_style();
@@ -677,6 +693,12 @@ impl Desktop {
                             previous: None,
                         } => {
                             ui.label(locale.text(Message::PortalBusy));
+                        }
+                        View::Unavailable {
+                            error: LoadError::StudentMismatch,
+                            previous: None,
+                        } => {
+                            ui.label(locale.text(Message::ErrStudentMismatch));
                         }
                         View::Unavailable { previous: None, .. } => {
                             ui.label(locale.text(Message::SyncFailed));
@@ -773,6 +795,7 @@ impl Desktop {
                         ui.label(locale.text(match (previous, error) {
                             (Some(_), _) => Message::SyncCached,
                             (None, LoadError::RateLimited { .. }) => Message::PortalBusy,
+                            (None, LoadError::StudentMismatch) => Message::ErrStudentMismatch,
                             _ => Message::FetchFailed,
                         }));
                         previous
@@ -1218,7 +1241,7 @@ fn password_toggle(ui: &mut egui::Ui, locale: Locale, p: Palette, visible: &mut 
     focused
 }
 
-fn verified(view: View<'_, PortalData>) -> Option<&PortalData> {
+fn verified<T>(view: View<'_, T>) -> Option<&T> {
     match view {
         View::Ready(data) => Some(data),
         View::Loading { previous, preview } => previous.or(preview),
@@ -1227,7 +1250,7 @@ fn verified(view: View<'_, PortalData>) -> Option<&PortalData> {
     }
 }
 
-impl eframe::App for Desktop {
+impl<T: DesktopPortal> eframe::App for Desktop<T> {
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         if self.agenda.account_state() == AccountState::SignedIn
             && self.subject_details.is_none()
@@ -1338,77 +1361,6 @@ fn school_clock_repaint_delay(section: Section, seconds: u64) -> Option<Duration
     .then(|| Duration::from_secs(60 - seconds % 60))
 }
 
-struct StartupSmoke {
-    desktop: Desktop,
-    stage: SmokeStage,
-    passed: Rc<Cell<bool>>,
-}
-
-enum SmokeStage {
-    Opening,
-    AwaitingScreenshot,
-    ActivateSubmit(egui::Id),
-    AwaitingValidation,
-}
-
-impl eframe::App for StartupSmoke {
-    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
-        // Exercise the actual submit control with empty fields and no user input.
-        input
-            .events
-            .retain(|event| matches!(event, egui::Event::Screenshot { .. }));
-        if let SmokeStage::ActivateSubmit(id) = self.stage {
-            input.events.push(egui::Event::AccessKitActionRequest(
-                egui::accesskit::ActionRequest {
-                    action: egui::accesskit::Action::Click,
-                    target: egui::accesskit::NodeId(id.value()),
-                    data: None,
-                },
-            ));
-            self.stage = SmokeStage::AwaitingValidation;
-        }
-    }
-
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.desktop.update(ctx, frame);
-        match self.stage {
-            SmokeStage::Opening => {
-                self.stage = SmokeStage::AwaitingScreenshot;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
-                ctx.request_repaint();
-            }
-            SmokeStage::AwaitingScreenshot => {
-                let painted = ctx.input(|input| {
-                    input.events.iter().find_map(|event| match event {
-                        egui::Event::Screenshot { image, .. } => {
-                            Some(image.pixels.first().is_some_and(|background| {
-                                image.pixels.iter().any(|pixel| pixel != background)
-                            }))
-                        }
-                        _ => None,
-                    })
-                });
-                match (painted, self.desktop.login_submit) {
-                    (Some(true), Some(id)) => {
-                        self.stage = SmokeStage::ActivateSubmit(id);
-                        ctx.request_repaint();
-                    }
-                    (Some(_), _) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                    (None, _) => {}
-                }
-            }
-            SmokeStage::ActivateSubmit(_) => {}
-            SmokeStage::AwaitingValidation => {
-                self.passed.set(
-                    self.desktop.error == Some(Message::AuthMissing)
-                        && self.desktop.agenda.account_state() == AccountState::SignedOut,
-                );
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-    }
-}
-
 fn main() -> eframe::Result {
     let argument = std::env::args_os().nth(1);
     if argument.as_deref() == Some(std::ffi::OsStr::new("--version")) {
@@ -1416,7 +1368,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let smoke_test = argument.as_deref() == Some(std::ffi::OsStr::new("--smoke-test"));
-    let passed = Rc::new(Cell::new(false));
+    let passed = Rc::new(Cell::new(Some("sign-in window")));
     let smoke_result = Rc::clone(&passed);
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("md.sime.opensime.native")
@@ -1436,12 +1388,10 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             appearance::apply(&cc.egui_ctx);
             if smoke_test {
-                let desktop = Desktop::new(settings::Settings::in_memory(&cc.egui_ctx), None);
-                return Ok(Box::new(StartupSmoke {
-                    desktop,
-                    stage: SmokeStage::Opening,
-                    passed: smoke_result,
-                }));
+                return Ok(Box::new(smoke::StartupSmoke::new(
+                    &cc.egui_ctx,
+                    smoke_result,
+                )));
             }
             let mut desktop = Desktop::new(
                 settings::Settings::load(&cc.egui_ctx),
@@ -1451,12 +1401,9 @@ fn main() -> eframe::Result {
             Ok(Box::new(desktop))
         }),
     )?;
-    if smoke_test && !passed.get() {
+    if smoke_test && let Some(stage) = passed.get() {
         return Err(eframe::Error::AppCreation(
-            std::io::Error::other(
-                "Startup smoke test failed to render or validate the sign-in form",
-            )
-            .into(),
+            std::io::Error::other(format!("Packaged smoke test failed at {stage}")).into(),
         ));
     }
     Ok(())
@@ -1843,7 +1790,8 @@ fn timetable_queries_use_only_the_selected_week_and_current_school_week() {
 fn view_entrance_reveals_ready_pages_with_a_short_slide() {
     let ctx = egui::Context::default();
     let mut entered = None;
-    let mut frame = |time, section, has_content| {
+    let mut frame = |time, section, view| {
+        let has_content = verified(view).is_some();
         let mut result = (false, -1.0, -1.0);
         let _ = ctx.run(
             egui::RawInput {
@@ -1854,19 +1802,37 @@ fn view_entrance_reveals_ready_pages_with_a_short_slide() {
         );
         result
     };
-    assert_eq!(frame(0.0, Section::Home, false), (true, 1.0, 0.0));
-    assert_eq!(frame(0.9, Section::Home, false), (false, 1.0, 0.0));
-    assert_eq!(frame(1.0, Section::Home, true), (false, 0.86, 8.0));
-    let (entering, halfway, offset) = frame(1.11, Section::Home, true);
+    let ready = || View::Ready(&());
+    let loading = || View::Loading {
+        previous: None,
+        preview: None,
+    };
+    assert_eq!(frame(0.0, Section::Home, View::Idle), (true, 1.0, 0.0));
+    assert_eq!(frame(0.9, Section::Home, loading()), (false, 1.0, 0.0));
+    assert_eq!(frame(1.0, Section::Home, ready()), (false, 0.86, 8.0));
+    let (entering, halfway, offset) = frame(1.11, Section::Home, ready());
     assert!(!entering);
     assert!((0.98..1.0).contains(&halfway));
     assert!((0.0..8.0).contains(&offset));
-    assert_eq!(frame(1.6, Section::Home, true), (false, 1.0, 0.0));
-    assert_eq!(frame(1.65, Section::Home, true), (false, 1.0, 0.0));
-    assert_eq!(frame(1.66, Section::Grades, true), (true, 0.86, 8.0));
+    assert_eq!(frame(1.6, Section::Home, ready()), (false, 1.0, 0.0));
+    assert_eq!(frame(1.66, Section::Grades, loading()), (true, 1.0, 0.0));
+    assert_eq!(frame(2.0, Section::Grades, ready()), (false, 0.86, 8.0));
 
-    assert_eq!(frame(1.67, Section::Home, false), (true, 1.0, 0.0));
-    assert_eq!(frame(1.68, Section::Home, true), (false, 0.86, 8.0));
+    let cached = || View::Unavailable {
+        error: LoadError::Network,
+        previous: Some(&()),
+    };
+    let unavailable = View::Unavailable {
+        error: LoadError::Network,
+        previous: None,
+    };
+    assert_eq!(
+        frame(2.1, Section::Timetable, unavailable),
+        (true, 1.0, 0.0)
+    );
+    assert_eq!(frame(2.2, Section::Timetable, cached()), (false, 0.86, 8.0));
+    assert_eq!(frame(2.8, Section::Timetable, ready()), (false, 1.0, 0.0));
+    assert_eq!(frame(2.9, Section::Timetable, cached()), (false, 1.0, 0.0));
 }
 
 #[cfg(test)]

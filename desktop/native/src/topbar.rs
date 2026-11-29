@@ -430,34 +430,49 @@ mod tests {
     }
 
     #[test]
-    fn loading_progress_uses_timed_repaints_without_delaying_input() {
+    fn loading_progress_pauses_when_minimized_without_delaying_input() {
         use std::time::Duration;
 
         let ctx = egui::Context::default();
-        let frame = |index, urgent| {
-            ctx.run(
-                egui::RawInput {
-                    time: Some(f64::from(index) / 60.0),
-                    ..Default::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        sync_progress(ui, true);
-                        appearance::spinner(ui);
-                    });
-                    if urgent {
-                        ctx.request_repaint();
-                    }
-                },
-            )
+        let frame = |index, urgent, minimized| {
+            let mut input = egui::RawInput {
+                time: Some(f64::from(index) / 60.0),
+                ..Default::default()
+            };
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .minimized = minimized;
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    sync_progress(ui, true);
+                    appearance::spinner(ui);
+                });
+                if urgent {
+                    ctx.request_repaint();
+                }
+            })
             .viewport_output[&egui::ViewportId::ROOT]
                 .repaint_delay
         };
         for index in 0..4 {
-            frame(index, false);
+            frame(index, false, None);
         }
-        assert!((Duration::from_millis(16)..Duration::from_millis(20)).contains(&frame(4, false)));
-        assert_eq!(frame(5, true), Duration::ZERO);
+        let frame_interval = Duration::from_millis(16)..Duration::from_millis(20);
+        assert!(frame_interval.contains(&frame(4, false, None)));
+        assert_eq!(frame(5, true, None), Duration::ZERO);
+
+        for index in 6..9 {
+            frame(index, false, Some(true));
+        }
+        assert_eq!(frame(9, false, Some(true)), Duration::MAX);
+        assert_eq!(frame(10, true, Some(true)), Duration::ZERO);
+
+        for index in 11..14 {
+            frame(index, false, Some(false));
+        }
+        assert!(frame_interval.contains(&frame(14, false, Some(false))));
     }
 
     #[test]

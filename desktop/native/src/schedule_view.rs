@@ -231,7 +231,8 @@ pub fn picker(ui: &mut egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDat
     let step = days[1].1.rect.left() - days[0].1.rect.left();
     let indicator = days[0].1.rect.translate(egui::vec2(step * position, 0.0));
     let radius = motion::press_radius(ui.ctx(), &days[index as usize].1, 18.0, 10.0);
-    ui.painter().rect_filled(indicator, radius, p.primary);
+    ui.painter()
+        .rect_filled(indicator, radius, p.primary_container);
     for ((day, response), label) in days.into_iter().zip(labels) {
         let active = day == selected;
         let is_today = day == today;
@@ -270,7 +271,7 @@ fn paint_day(
     p: Palette,
 ) {
     let pressed = response.is_pointer_button_down_on();
-    let foreground = p.muted.lerp_to_gamma(p.on_primary, emphasis);
+    let foreground = p.text;
     let radius = egui::lerp(24.0..=18.0, emphasis).round() as u8;
     let rect = response.rect;
     let paint = ui.painter().with_clip_rect(rect);
@@ -279,14 +280,7 @@ fn paint_day(
         paint.rect_filled(rect, radius, foreground.gamma_multiply(amount));
     }
     let outline = if response.has_focus() {
-        egui::Stroke::new(
-            2.0_f32,
-            if emphasis > 0.5 {
-                p.on_primary
-            } else {
-                p.primary
-            },
-        )
+        egui::Stroke::new(2.0_f32, p.primary)
     } else {
         p.control_border()
     };
@@ -307,11 +301,7 @@ fn paint_day(
         foreground,
     );
     if is_today {
-        paint.circle_filled(
-            rect.center_bottom() - egui::vec2(0.0, 5.0),
-            2.5,
-            p.primary.lerp_to_gamma(p.on_primary, emphasis),
-        );
+        paint.circle_filled(rect.center_bottom() - egui::vec2(0.0, 5.0), 2.5, p.primary);
     }
 }
 
@@ -492,9 +482,13 @@ pub fn notice(ui: &mut egui::Ui, view: &View<'_, PortalData>, verified: bool) {
                     error: LoadError::RateLimited { .. },
                     ..
                 } => locale.text(Message::PortalBusy),
+                View::Unavailable {
+                    error: LoadError::StudentMismatch,
+                    ..
+                } => locale.text(Message::ErrStudentMismatch),
                 View::Ready(_)
                 | View::Unavailable {
-                    error: LoadError::Incomplete | LoadError::StudentMismatch,
+                    error: LoadError::Incomplete,
                     ..
                 } => locale.text(Message::ScheduleIncomplete),
                 _ => locale.text(Message::ScheduleFailed),
@@ -1146,7 +1140,7 @@ mod tests {
     }
 
     #[test]
-    fn the_primary_indicator_slides_to_a_new_date() {
+    fn the_primary_indicator_slides_without_changing_weekday_ink() {
         let monday = date("2026-01-05");
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
@@ -1160,18 +1154,33 @@ mod tests {
                     egui::CentralPanel::default().show(ctx, |ui| picker(ui, &mut chosen, monday));
                 },
             );
-            let indicators: Vec<_> = output
+            let p = Palette::current(&ctx);
+            let indicator: Vec<_> = output
                 .shapes
                 .iter()
                 .filter_map(|item| match &item.shape {
-                    egui::Shape::Rect(rect) if rect.fill == Palette::current(&ctx).primary => {
+                    egui::Shape::Rect(rect) if rect.fill == p.primary_container => {
                         Some(rect.rect.left())
                     }
                     _ => None,
                 })
                 .collect();
-            assert_eq!(indicators.len(), 1);
-            indicators[0]
+            let weekday_labels = Locale::current(&ctx).weekdays_short();
+            let weekdays: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|item| match &item.shape {
+                    egui::Shape::Text(text)
+                        if weekday_labels.contains(&text.galley.job.text.as_str()) =>
+                    {
+                        Some(text.fallback_color)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(weekdays, vec![p.text; 7]);
+            assert_eq!(indicator.len(), 1);
+            indicator[0]
         };
         let start = indicator_left(0.0, None);
         let friday = monday.shift_days(4);
@@ -1584,6 +1593,15 @@ mod tests {
             );
             assert!(unavailable.contains(locale.text(Message::ScheduleIncomplete)));
             assert!(!unavailable.contains(empty_label));
+            let mismatched = visible(
+                View::Unavailable {
+                    error: LoadError::StudentMismatch,
+                    previous: None,
+                },
+                day,
+            );
+            assert!(mismatched.contains(locale.text(Message::ErrStudentMismatch)));
+            assert!(!mismatched.contains(empty_label));
             let rate_limited = visible(
                 View::Unavailable {
                     error: LoadError::RateLimited {

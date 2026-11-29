@@ -163,7 +163,11 @@ pub fn press_radius(
 
 pub fn repaint_loading(ctx: &egui::Context) {
     const FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
-    let predicted = ctx.input(|input| Duration::from_secs_f32(input.predicted_dt));
+    let predicted = ctx.input(|input| {
+        (input.viewport().minimized != Some(true))
+            .then(|| Duration::from_secs_f32(input.predicted_dt))
+    });
+    let Some(predicted) = predicted else { return };
     // egui subtracts the predicted frame time from repaint delays.
     ctx.request_repaint_after(FRAME_INTERVAL + predicted);
 }

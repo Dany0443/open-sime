@@ -305,6 +305,7 @@ strings! {
     EndedBadge => ["Încheiat", "Завершено", "Ended"],
     ErrInvalidCredentials => ["Numele de utilizator sau parola sunt incorecte.", "Неверное имя пользователя или пароль.", "Incorrect username or password."],
     ErrSessionExpired => ["Sesiunea a expirat. Autentifică-te din nou.", "Сессия истекла. Войдите снова.", "Your session has expired. Please sign in again."],
+    ErrStudentMismatch => ["Datele primite nu au putut fi verificate pentru elevul selectat.", "Не удалось подтвердить, что данные относятся к выбранному ученику.", "Could not verify the received data for the selected student."],
     FetchFailed => ["Date indisponibile momentan.", "Данные временно недоступны.", "Data is temporarily unavailable."],
     FirstLessonStartsIn => ["Prima oră începe în {time}", "Первый урок начнётся через {time}", "First lesson starts in {time}"],
     FreeDayBadge => ["Liber", "Свободный день", "Day off"],
