@@ -28,9 +28,8 @@ pub fn sync_progress(ui: &mut egui::Ui, running: bool) {
     );
     let response = ui.interact(track, id.with("indicator"), Sense::hover());
     let label = Locale::current(ui.ctx()).text(Message::SyncSyncing);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_role(egui::accesskit::Role::ProgressIndicator);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, label)
     });
     let painter = ui.painter().with_clip_rect(track);
     painter.rect_filled(track, 0, palette.highest);

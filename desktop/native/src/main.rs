@@ -31,7 +31,6 @@ use open_sime_native::{
     },
     timetable::{CalendarRange, LocalDate, school_time_at_unix_seconds},
 };
-use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -47,16 +46,13 @@ use zeroize::Zeroizing;
 
 type Agenda = App<PortalClient<Https, Documents>>;
 
-#[derive(Clone, Copy, Default, Deserialize, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Hash, PartialEq)]
 enum Section {
     Timetable,
     Grades,
     Attendance,
     Homework,
     Profile,
-    #[default]
-    #[serde(other)]
     Home,
 }
 
@@ -90,6 +86,11 @@ struct OpenSubject {
     motion: motion::ModalMotion,
 }
 
+struct SectionEntrance {
+    section: Section,
+    spring: Option<motion::Spring>,
+}
+
 struct Desktop {
     agenda: Agenda,
     username: String,
@@ -106,7 +107,7 @@ struct Desktop {
     subject_details: Option<OpenSubject>,
     restore_subject_focus: Option<egui::Id>,
     section: Section,
-    section_entered: Option<(Section, motion::Spring)>,
+    section_entered: Option<SectionEntrance>,
     scroll_to_top: bool,
     day: LocalDate,
     attendance_period: Option<Period>,
@@ -115,7 +116,6 @@ struct Desktop {
 
 impl Desktop {
     fn new(settings: settings::Settings, session_file: Option<PathBuf>) -> Self {
-        let section = settings.section();
         Self {
             agenda: Agenda::default(),
             username: String::new(),
@@ -131,12 +131,29 @@ impl Desktop {
             student_labels: HashMap::new(),
             subject_details: None,
             restore_subject_focus: None,
-            section,
+            section: Section::Home,
             section_entered: None,
             scroll_to_top: false,
             day: today(),
             attendance_period: None,
             error: None,
+        }
+    }
+
+    fn update_account_view(&mut self, previous: AccountState, current: AccountState) {
+        if current == AccountState::SignedIn {
+            self.restoring_session = false;
+            if previous != AccountState::SignedIn {
+                self.section = Section::Home;
+                self.section_entered = None;
+                self.scroll_to_top = true;
+                self.day = today();
+            }
+        } else {
+            self.student_labels.clear();
+            self.attendance_period = None;
+            self.scroll_to_top = false;
+            self.section_entered = None;
         }
     }
 
@@ -500,6 +517,11 @@ impl Desktop {
             None
         };
         let simple = appearance::options(ui.ctx()).simple;
+        let seconds = unix_seconds();
+        let now = school_clock(seconds);
+        let today_schedule = CalendarRange::school_week(now.day)
+            .ok()
+            .map(PortalQuery::Timetable);
         let offline = matches!(
             self.agenda.data(&PortalQuery::Overview),
             View::Unavailable {
@@ -507,9 +529,17 @@ impl Desktop {
                 ..
             }
         );
+        let home_schedule_loading = self.section == Section::Home
+            && today_schedule.is_some_and(|query| {
+                matches!(
+                    self.agenda.visible_data(&query),
+                    View::Loading { previous: None, .. }
+                )
+            });
         topbar::sync_progress(
             ui,
             self.agenda.sync_state() == SyncState::Running
+                || home_schedule_loading
                 || matches!(
                     self.agenda.data(&PortalQuery::Overview),
                     View::Loading { previous: None, .. }
@@ -565,8 +595,6 @@ impl Desktop {
         if self.error == Some(Message::AuthForgetFailed) {
             ui.label(locale.text(Message::AuthForgetFailed));
         }
-        let seconds = unix_seconds();
-        let now = school_clock(seconds);
         if self.section == Section::Timetable {
             self.day = schedule_view::selected_weekday(self.day, now.day);
         }
@@ -575,9 +603,6 @@ impl Desktop {
         }
         let query = self.query();
         self.agenda.prioritize_sync(&query);
-        let today_schedule = CalendarRange::school_week(now.day)
-            .ok()
-            .map(PortalQuery::Timetable);
         let viewed_day = (self.section == Section::Timetable).then_some(self.day);
         let sync_before = self.agenda.sync_state();
         if let Some(delay) = self.agenda.sync_automatically(
@@ -593,6 +618,7 @@ impl Desktop {
         let teacher_calendar = PortalQuery::teacher_calendar(now.day);
         for resource in visible_queries(self.section, query, today_schedule) {
             if self.agenda.load_if_idle(resource) {
+                ui.ctx().request_repaint();
                 break;
             }
         }
@@ -603,10 +629,17 @@ impl Desktop {
             schedule_view::picker(ui, &mut self.day, now.day);
             ui.add_space(8.0);
         }
-        let entering = !self
-            .section_entered
-            .is_some_and(|(section, _)| section == self.section);
-        let entrance = view_entrance(ui.ctx(), self.section, &mut self.section_entered);
+        let home_ready = self.section != Section::Home
+            || matches!(
+                verified(self.agenda.visible_data(&query)),
+                Some(PortalData::Overview(_))
+            );
+        let (entering, entrance) = view_entrance(
+            ui.ctx(),
+            self.section,
+            home_ready,
+            &mut self.section_entered,
+        );
         let mut scroll = egui::ScrollArea::vertical().id_salt((
             self.section,
             query,
@@ -618,19 +651,12 @@ impl Desktop {
         }
         let selected = scroll
             .show(ui, |ui| {
-                if entrance < 1.0 {
+                if self.section != Section::Home && entrance < 1.0 {
                     ui.multiply_opacity(entrance);
                 }
                 if self.section == Section::Home {
                     let overview = self.agenda.visible_data(&query);
                     match overview {
-                        View::Idle
-                        | View::Loading {
-                            previous: None,
-                            preview: None,
-                        } => {
-                            ui.label(locale.text(Message::SyncSyncing));
-                        }
                         View::Unavailable {
                             previous: Some(_), ..
                         } => {
@@ -653,7 +679,8 @@ impl Desktop {
                     };
                     let schedule =
                         today_schedule.map_or(View::Idle, |query| self.agenda.visible_data(&query));
-                    if let Some(destination) = home_view::home(ui, overview, schedule, grades, now)
+                    if let Some(destination) =
+                        home_view::home(ui, overview, schedule, grades, now, entrance)
                     {
                         self.section = match destination {
                             home_view::Destination::Grades => Section::Grades,
@@ -924,13 +951,27 @@ fn using_cached(view: &View<'_, PortalData>) -> bool {
 fn view_entrance(
     ctx: &egui::Context,
     section: Section,
-    entered: &mut Option<(Section, motion::Spring)>,
-) -> f32 {
-    let now = ctx.input(|input| input.time);
-    if !entered.is_some_and(|(previous, _)| previous == section) {
-        *entered = Some((section, motion::Spring::new(now, false)));
+    has_content: bool,
+    entered: &mut Option<SectionEntrance>,
+) -> (bool, f32) {
+    let entering = !entered
+        .as_ref()
+        .is_some_and(|previous| previous.section == section);
+    if entering {
+        *entered = Some(SectionEntrance {
+            section,
+            spring: None,
+        });
     }
-    let (_, spring) = entered.as_mut().expect("active section");
+    if !has_content {
+        return (entering, 1.0);
+    }
+    let now = ctx.input(|input| input.time);
+    let spring = entered
+        .as_mut()
+        .expect("active section")
+        .spring
+        .get_or_insert_with(|| motion::Spring::new(now, false));
     let progress = spring.sample(
         now,
         true,
@@ -940,7 +981,7 @@ fn view_entrance(
     if spring.moving() {
         ctx.request_repaint();
     }
-    egui::lerp(0.84..=1.0, progress.clamp(0.0, 1.0))
+    (entering, egui::lerp(0.84..=1.0, progress.clamp(0.0, 1.0)))
 }
 
 fn cubic_ease(progress: f32, x1: f32, x2: f32) -> f32 {
@@ -1153,17 +1194,9 @@ impl eframe::App for Desktop {
                 ctx.request_repaint();
             }
         }
-        let signed_in = self.agenda.account_state() == AccountState::SignedIn;
-        if signed_in {
-            self.restoring_session = false;
-        } else {
-            self.student_labels.clear();
-            self.attendance_period = None;
-            self.scroll_to_top = false;
-            if self.section_entered.take().is_some() {
-                self.day = today();
-            }
-        }
+        let current = self.agenda.account_state();
+        self.update_account_view(previous, current);
+        let signed_in = current == AccountState::SignedIn;
         if signed_in && navigation::show(ctx, &mut self.section, &mut self.settings) {
             self.scroll_to_top = true;
         }
@@ -1199,9 +1232,6 @@ impl eframe::App for Desktop {
             }
         }
         self.subject_sheet(ctx);
-        if self.agenda.account_state() == AccountState::SignedIn {
-            self.settings.remember_section(self.section);
-        }
         self.settings.show(ctx, self.agenda.last_complete_sync());
     }
 }
@@ -1630,6 +1660,31 @@ fn faster_wheel_scroll_only_applies_to_unmodified_lines_on_home_and_grades() {
 
 #[cfg(test)]
 #[test]
+fn successful_sign_in_starts_on_home_and_active_navigation_stays_put() {
+    let ctx = egui::Context::default();
+    let mut desktop = Desktop::new(settings::Settings::in_memory(&ctx), None);
+    assert!(desktop.section == Section::Home);
+
+    for restoring in [false, true] {
+        desktop.section = Section::Grades;
+        desktop.restoring_session = restoring;
+        desktop.scroll_to_top = false;
+        desktop.update_account_view(AccountState::SigningIn, AccountState::SignedIn);
+        assert!(desktop.section == Section::Home);
+        assert!(desktop.query() == PortalQuery::Overview);
+        assert!(!desktop.restoring_session);
+        assert!(desktop.scroll_to_top);
+
+        desktop.section = Section::Attendance;
+        desktop.scroll_to_top = false;
+        desktop.update_account_view(AccountState::SignedIn, AccountState::SignedIn);
+        assert!(desktop.section == Section::Attendance);
+        assert!(!desktop.scroll_to_top);
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn startup_prioritizes_the_open_page_and_includes_both_grade_reports() {
     let day = "2026-11-24".parse().unwrap();
     let calendar = PortalQuery::Timetable(CalendarRange::school_week(day).unwrap());
@@ -1651,23 +1706,26 @@ fn startup_prioritizes_the_open_page_and_includes_both_grade_reports() {
 fn view_entrance_runs_once_per_section_and_respects_reduced_motion() {
     let ctx = egui::Context::default();
     let mut entered = None;
-    let mut frame = |time, section| {
-        let mut opacity = -1.0;
+    let mut frame = |time, section, has_content| {
+        let mut result = (false, -1.0);
         let _ = ctx.run(
             egui::RawInput {
                 time: Some(time),
                 ..Default::default()
             },
-            |ctx| opacity = view_entrance(ctx, section, &mut entered),
+            |ctx| result = view_entrance(ctx, section, has_content, &mut entered),
         );
-        opacity
+        result
     };
-    assert_eq!(frame(1.0, Section::Home), 0.84);
-    let halfway = frame(1.11, Section::Home);
+    assert_eq!(frame(0.0, Section::Home, false), (true, 1.0));
+    assert_eq!(frame(0.9, Section::Home, false), (false, 1.0));
+    assert_eq!(frame(1.0, Section::Home, true), (false, 0.84));
+    let (entering, halfway) = frame(1.11, Section::Home, true);
+    assert!(!entering);
     assert!((0.98..1.0).contains(&halfway));
-    assert_eq!(frame(1.25, Section::Home), 1.0);
-    assert_eq!(frame(1.35, Section::Home), 1.0);
-    assert_eq!(frame(1.36, Section::Grades), 0.84);
+    assert_eq!(frame(1.25, Section::Home, true), (false, 1.0));
+    assert_eq!(frame(1.35, Section::Home, true), (false, 1.0));
+    assert_eq!(frame(1.36, Section::Grades, true), (true, 0.84));
 
     appearance::configure(
         &ctx,
@@ -1676,7 +1734,8 @@ fn view_entrance_runs_once_per_section_and_respects_reduced_motion() {
             ..Default::default()
         },
     );
-    assert_eq!(frame(1.37, Section::Timetable), 1.0);
+    assert_eq!(frame(1.37, Section::Home, false), (true, 1.0));
+    assert_eq!(frame(1.38, Section::Home, true), (false, 1.0));
 }
 
 #[cfg(test)]

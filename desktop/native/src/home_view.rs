@@ -31,6 +31,7 @@ pub fn home(
     schedule: View<'_, PortalData>,
     grades: Option<&Gradebook>,
     now: SchoolClock,
+    entrance: f32,
 ) -> Option<Destination> {
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
@@ -60,9 +61,13 @@ pub fn home(
     if pending && grades.is_none() {
         appearance::loading_surface(ui, 160.0);
     } else {
-        metrics(ui, overview, reports, recent.first().copied(), p);
+        ui.scope(|ui| {
+            ui.multiply_opacity(entrance);
+            metrics(ui, overview, reports, recent.first().copied(), p);
+        });
     }
     let previews = |ui: &mut egui::Ui| {
+        ui.multiply_opacity(entrance);
         let grades = if pending && recent.is_empty() {
             appearance::loading_surface(ui, 220.0);
             false
@@ -194,7 +199,11 @@ fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p:
             ui.add(egui::Label::new(date).wrap());
         }
         let Some(lessons) = schedule_view::day_lessons(schedule, now.day) else {
-            schedule_view::notice(ui, schedule, false);
+            if matches!(schedule, View::Idle | View::Loading { .. }) {
+                ui.label(RichText::new(locale.text(Message::ScheduleLoading)).color(p.muted));
+            } else {
+                schedule_view::notice(ui, schedule, false);
+            }
             return;
         };
         let next = schedule_view::next_index(lessons, now);
@@ -1144,6 +1153,7 @@ mod tests {
     fn home_reserves_preview_space_while_the_overview_loads() {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
+        ctx.enable_accesskit();
         Locale::En.apply(&ctx);
         let now = SchoolClock {
             day: "2026-11-24".parse().unwrap(),
@@ -1171,12 +1181,26 @@ mod tests {
                                 error: open_sime_native::LoadError::Network,
                             }
                         };
-                        home(ui, overview, View::Idle, None, now);
+                        crate::topbar::sync_progress(ui, loading);
+                        home(ui, overview, View::Idle, None, now, 1.0);
                     });
                 },
             )
         };
         let pending = draw(true);
+        use egui::accesskit::Role;
+        let access = pending.platform_output.accesskit_update.as_ref().unwrap();
+        let indicators: Vec<_> = access
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::ProgressIndicator)
+            .collect();
+        assert_eq!(indicators.len(), 1);
+        assert_eq!(
+            indicators[0].1.label(),
+            Some(Locale::En.text(Message::SyncSyncing))
+        );
+        assert_eq!(indicators[0].1.numeric_value(), None);
         let heights: Vec<_> = pending
             .shapes
             .iter()

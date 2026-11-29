@@ -7,7 +7,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::Section;
 use crate::locale::{Locale, Message};
 use eframe::egui::{self, RichText};
 use serde::{Deserialize, Serialize};
@@ -20,7 +19,6 @@ use crate::{
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Preferences {
-    section: Section,
     locale: Locale,
     dark: Option<bool>,
     high_contrast: bool,
@@ -63,17 +61,6 @@ impl Settings {
     pub fn open(&mut self, trigger: egui::Id) {
         self.trigger = Some(trigger);
         self.motion = ModalMotion::default();
-    }
-
-    pub fn section(&self) -> Section {
-        self.preferences.section
-    }
-
-    pub fn remember_section(&mut self, section: Section) {
-        if self.preferences.section != section {
-            self.preferences.section = section;
-            self.save();
-        }
     }
 
     pub fn toggle_theme(&mut self, ctx: &egui::Context) {
@@ -697,22 +684,19 @@ mod tests {
     }
 
     #[test]
-    fn saved_navigation_defaults_to_home_and_restores_the_last_page() {
-        let legacy: Preferences = serde_json::from_str(r#"{"reduce_motion":true}"#).unwrap();
-        assert!(legacy.reduce_motion);
-        assert!(legacy.section == Section::Home);
-
-        let mut prefs = legacy;
-        prefs.section = Section::Timetable;
-        let bytes = serde_json::to_vec(&prefs).unwrap();
-        let restored: Preferences = serde_json::from_slice(&bytes).unwrap();
-        assert!(restored.section == Section::Timetable);
-        assert!(restored.reduce_motion);
-
-        let future: Preferences =
-            serde_json::from_str(r#"{"section":"future_page","reduce_motion":true}"#).unwrap();
-        assert!(future.section == Section::Home);
-        assert!(future.reduce_motion);
+    fn legacy_navigation_is_ignored_while_other_preferences_load() {
+        for section in ["timetable", "future_page"] {
+            let preferences: Preferences = serde_json::from_value(serde_json::json!({
+                "section": section,
+                "locale": "ru",
+                "reduce_motion": true,
+            }))
+            .unwrap();
+            assert!(preferences.locale == Locale::Ru);
+            assert!(preferences.reduce_motion);
+            let saved = serde_json::to_value(preferences).unwrap();
+            assert!(saved.get("section").is_none());
+        }
     }
 
     #[test]
@@ -750,7 +734,6 @@ mod tests {
             .join("preferences.json");
         assert!(read_preferences(&path) == Preferences::default());
         let preferences = Preferences {
-            section: Section::Attendance,
             locale: Locale::Ru,
             dark: Some(true),
             high_contrast: true,
