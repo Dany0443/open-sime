@@ -109,7 +109,7 @@ struct Desktop {
     section: Section,
     section_entered: Option<SectionEntrance>,
     scroll_to_top: bool,
-    day: LocalDate,
+    timetable_day: Option<LocalDate>,
     attendance_period: Option<Period>,
     error: Option<Message>,
 }
@@ -134,7 +134,7 @@ impl Desktop {
             section: Section::Home,
             section_entered: None,
             scroll_to_top: false,
-            day: today(),
+            timetable_day: None,
             attendance_period: None,
             error: None,
         }
@@ -147,7 +147,7 @@ impl Desktop {
                 self.section = Section::Home;
                 self.section_entered = None;
                 self.scroll_to_top = true;
-                self.day = today();
+                self.timetable_day = None;
             }
         } else {
             self.student_labels.clear();
@@ -211,10 +211,10 @@ impl Desktop {
         !failed
     }
 
-    fn query(&self) -> PortalQuery {
+    fn query(&self, today: LocalDate) -> PortalQuery {
         match self.section {
             Section::Grades => PortalQuery::Grades,
-            Section::Timetable => CalendarRange::school_week(self.day)
+            Section::Timetable => CalendarRange::school_week(today)
                 .map_or(PortalQuery::Overview, PortalQuery::Timetable),
             _ => PortalQuery::Overview,
         }
@@ -575,7 +575,7 @@ impl Desktop {
                 &self.student_labels,
                 &student,
                 matches!(
-                    self.agenda.visible_data(&self.query()),
+                    self.agenda.visible_data(&self.query(now.day)),
                     View::Idle | View::Loading { .. }
                 ),
             )
@@ -595,15 +595,16 @@ impl Desktop {
         if self.error == Some(Message::AuthForgetFailed) {
             ui.label(locale.text(Message::AuthForgetFailed));
         }
-        if self.section == Section::Timetable {
-            self.day = schedule_view::selected_weekday(self.day, now.day);
-        }
         if let Some(delay) = school_clock_repaint_delay(self.section, seconds) {
             ui.ctx().request_repaint_after(delay);
         }
-        let query = self.query();
+        let viewed_day = (self.section == Section::Timetable).then(|| {
+            let day = schedule_view::picker(ui, &mut self.timetable_day, now.day);
+            ui.add_space(8.0);
+            day
+        });
+        let query = self.query(now.day);
         self.agenda.prioritize_sync(&query);
-        let viewed_day = (self.section == Section::Timetable).then_some(self.day);
         let sync_before = self.agenda.sync_state();
         if let Some(delay) = self.agenda.sync_automatically(
             Instant::now(),
@@ -625,10 +626,6 @@ impl Desktop {
         if self.section == Section::Profile {
             self.load_teacher_sources(teacher_calendar);
         }
-        if self.section == Section::Timetable {
-            schedule_view::picker(ui, &mut self.day, now.day);
-            ui.add_space(8.0);
-        }
         let home_ready = self.section != Section::Home
             || matches!(
                 verified(self.agenda.visible_data(&query)),
@@ -640,12 +637,8 @@ impl Desktop {
             home_ready,
             &mut self.section_entered,
         );
-        let mut scroll = egui::ScrollArea::vertical().id_salt((
-            self.section,
-            query,
-            &student,
-            (self.section == Section::Timetable).then_some(self.day),
-        ));
+        let mut scroll =
+            egui::ScrollArea::vertical().id_salt((self.section, query, &student, viewed_day));
         if std::mem::take(&mut self.scroll_to_top) || entering {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
@@ -690,8 +683,8 @@ impl Desktop {
                     }
                     return None;
                 }
-                if self.section == Section::Timetable {
-                    schedule_view::timetable(ui, self.agenda.visible_data(&query), self.day, now);
+                if let Some(day) = viewed_day {
+                    schedule_view::timetable(ui, self.agenda.visible_data(&query), day, now);
                     return None;
                 }
                 let view = self.agenda.visible_data(&query);
@@ -1669,11 +1662,13 @@ fn successful_sign_in_starts_on_home_and_active_navigation_stays_put() {
         desktop.section = Section::Grades;
         desktop.restoring_session = restoring;
         desktop.scroll_to_top = false;
+        desktop.timetable_day = Some("2026-01-05".parse().unwrap());
         desktop.update_account_view(AccountState::SigningIn, AccountState::SignedIn);
         assert!(desktop.section == Section::Home);
-        assert!(desktop.query() == PortalQuery::Overview);
+        assert!(desktop.query(today()) == PortalQuery::Overview);
         assert!(!desktop.restoring_session);
         assert!(desktop.scroll_to_top);
+        assert!(desktop.timetable_day.is_none());
 
         desktop.section = Section::Attendance;
         desktop.scroll_to_top = false;
