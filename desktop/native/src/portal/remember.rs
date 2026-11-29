@@ -129,27 +129,53 @@ fn os_key(create: bool) -> Result<Zeroizing<[u8; KEY_LEN]>, SnapshotError> {
     let entry = keyring::Entry::new("md.sime.opensime.native", "portal-session-key-v1")
         .map_err(|_| SnapshotError::Unavailable)?;
     match entry.get_secret() {
-        Ok(bytes) => {
-            let bytes = Zeroizing::new(bytes);
-            let key = bytes
-                .as_slice()
-                .try_into()
-                .map_err(|_| SnapshotError::Invalid)?;
-            Ok(Zeroizing::new(key))
-        }
+        Ok(bytes) => decode_os_key(Zeroizing::new(bytes)),
         Err(keyring::Error::NoEntry) if create => {
             let mut key = Zeroizing::new([0; KEY_LEN]);
             SystemRandom::new()
                 .fill(key.as_mut())
                 .map_err(|_| SnapshotError::Unavailable)?;
+            // Secret Service labels a keyring entry as text/plain. KDE rejects
+            // binary data with that MIME type, so store the same key as ASCII.
+            let encoded = encode_os_key(&key);
             entry
-                .set_secret(key.as_ref())
+                .set_secret(encoded.as_ref())
                 .map_err(|_| SnapshotError::Unavailable)?;
             Ok(key)
         }
         Err(keyring::Error::NoEntry) => Err(SnapshotError::Invalid),
         Err(_) => Err(SnapshotError::Unavailable),
     }
+}
+
+fn encode_os_key(key: &[u8; KEY_LEN]) -> Zeroizing<[u8; KEY_LEN * 2]> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = Zeroizing::new([0; KEY_LEN * 2]);
+    for (pair, &byte) in encoded.as_chunks_mut::<2>().0.iter_mut().zip(key) {
+        pair[0] = HEX[usize::from(byte >> 4)];
+        pair[1] = HEX[usize::from(byte & 0x0f)];
+    }
+    encoded
+}
+
+fn decode_os_key(bytes: Zeroizing<Vec<u8>>) -> Result<Zeroizing<[u8; KEY_LEN]>, SnapshotError> {
+    if let Ok(legacy) = bytes.as_slice().try_into() {
+        return Ok(Zeroizing::new(legacy));
+    }
+    if bytes.len() != KEY_LEN * 2 {
+        return Err(SnapshotError::Invalid);
+    }
+    let mut key = Zeroizing::new([0; KEY_LEN]);
+    let hex = |byte: u8| {
+        char::from(byte)
+            .to_digit(16)
+            .map(|digit| digit as u8)
+            .ok_or(SnapshotError::Invalid)
+    };
+    for (byte, pair) in key.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        *byte = hex(pair[0])? << 4 | hex(pair[1])?;
+    }
+    Ok(key)
 }
 
 fn resume_target(endpoint: &str) -> Result<(DashboardRedirect, Url), SnapshotError> {
@@ -273,6 +299,19 @@ mod tests {
     };
 
     const HOME: &str = "https://agenda.sime.md/ords/r/agenda/main/main-page?session=12345";
+
+    #[test]
+    fn keyring_representation_is_ascii_and_reads_legacy_binary_keys() {
+        let key = std::array::from_fn(|index| (index as u8).wrapping_mul(13));
+        assert!(std::str::from_utf8(&key).is_err());
+        let encoded = encode_os_key(&key);
+        assert!(encoded.iter().all(u8::is_ascii_hexdigit));
+        for stored in [encoded.to_vec(), key.to_vec()] {
+            assert_eq!(*decode_os_key(Zeroizing::new(stored)).unwrap(), key);
+        }
+        assert!(decode_os_key(Zeroizing::new(vec![b'x'; KEY_LEN * 2])).is_err());
+        assert!(decode_os_key(Zeroizing::new(vec![0; KEY_LEN - 1])).is_err());
+    }
 
     #[test]
     fn snapshot_preserves_cookie_scope_and_rejects_tampering() {
