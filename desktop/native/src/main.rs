@@ -459,7 +459,7 @@ impl Desktop {
         let Some(current) = self.agenda.selected_student() else {
             return;
         };
-        let mut student = current.to_owned();
+        let student = current.to_owned();
         if let Some(PortalData::Overview(data)) = verified(self.agenda.data(&PortalQuery::Overview))
         {
             let labels = match self.student_labels.get_mut(&student) {
@@ -549,15 +549,15 @@ impl Desktop {
                     View::Idle | View::Loading { .. }
                 ),
             )
+            && self.agenda.select_student(&next)
         {
-            student = next;
-        }
-        if self.agenda.selected_student() != Some(student.as_str()) {
             self.attendance_period = None;
             self.section_entered = None;
+            // The selector still shows the previous child in this pass.
             ui.ctx().request_repaint();
+            ui.separator();
+            return;
         }
-        self.agenda.select_student(&student);
         ui.separator();
         if self.remember_failed.load(Ordering::Relaxed) {
             ui.label(locale.text(Message::AuthRememberFailed));
