@@ -3,6 +3,7 @@ package md.sime.opensime.core.model
 import java.util.Locale
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.text.Normalizer
 import kotlin.math.roundToInt
 
 /**
@@ -217,6 +218,9 @@ data class SubjectMarksSummary(
     val portalSemesterAverageCandidates: Map<Int, Double> = emptyMap(),
     val portalAnnualAverageCandidate: Double? = null,
 ) {
+    internal val contributesToNumericAverage: Boolean
+        get() = scale == SubjectScale.NUMERIC && !isSocietyEducation(subject)
+
     /** Annual estimate only; old portal averages have no verified period or provenance. */
     fun resolveAverage(): AverageMetric? {
         val first = resolveSemesterAverage(1) ?: return null
@@ -226,7 +230,7 @@ data class SubjectMarksSummary(
 
     /** Local estimates require confirmed coverage and classification, never inferred portal metadata. */
     fun resolveSemesterAverage(targetSemester: Int): AverageMetric? {
-        if (scale != SubjectScale.NUMERIC || targetSemester !in 1..2) return null
+        if (!contributesToNumericAverage || targetSemester !in 1..2) return null
         if (marks.any { it.semester !in 1..2 }) return null
         val evidence = semesterEvidence[targetSemester] ?: return null
         if (!evidence.complete || !evidence.classificationsConfirmed || !evidence.deduplicated ||
@@ -259,7 +263,7 @@ data class SubjectMarksSummary(
      * Official/evidence-gated semester calculations remain separate above.
      */
     fun resolveProvisionalSemesterAverage(targetSemester: Int): AverageMetric? {
-        if (scale != SubjectScale.NUMERIC || targetSemester !in 1..2) return null
+        if (!contributesToNumericAverage || targetSemester !in 1..2) return null
         if (marks.any { it.semester !in 1..2 || it.subject != subject }) return null
         if (marks.map { it.id }.distinct().size != marks.size) return null
         if (semesterEvidence[targetSemester]?.thesisRequirement == ThesisRequirement.UNKNOWN) return null
@@ -302,7 +306,16 @@ data class SubjectMarksSummary(
         marks.filter { it.semester == targetSemester }.sortedBy { it.isoDate }
 
     companion object {
+        private val societyEducationName = Regex(
+            """\beduca[țţt]i[ea][\s\p{Z}]+pentru[\s\p{Z}]+societate\b""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        private fun isSocietyEducation(subject: String): Boolean =
+            societyEducationName.containsMatchIn(Normalizer.normalize(subject, Normalizer.Form.NFC))
+
         fun inferSubjectScale(subject: String, marks: List<MarkItem>): SubjectScale {
+            if (isSocietyEducation(subject)) return SubjectScale.DESCRIPTOR
             val normalized = subject.lowercase(Locale.ROOT)
                 .replace('ș', 's')
                 .replace('ş', 's')
@@ -311,9 +324,6 @@ data class SubjectMarksSummary(
                 .replace('ă', 'a')
                 .replace('â', 'a')
                 .replace('î', 'i')
-            if (normalized.contains("educatie pentru societate")) {
-                return SubjectScale.DESCRIPTOR
-            }
             if (
                 normalized.contains("educatie tehnologica") ||
                 normalized.contains("educatia tehnologica") ||
@@ -460,7 +470,7 @@ data class StudentAgendaSnapshot(
     /** Estimated annual general average only when all eligible subjects are covered. */
     fun resolveGeneralAverage(): AverageMetric? {
         if (!gradesCoverageComplete) return null
-        val subjects = subjectSummaries.filter { it.scale == SubjectScale.NUMERIC }
+        val subjects = subjectSummaries.filter { it.contributesToNumericAverage }
         if (subjects.isEmpty()) return null
         val values = subjects.map { it.resolveAverage()?.value ?: return null }
         return AverageMetric(decimalMean(values) ?: return null, isEstimated = true)
@@ -469,7 +479,7 @@ data class StudentAgendaSnapshot(
     /** Estimated semester general average only when all eligible subjects are covered. */
     fun resolveSemesterAverage(semester: Int): AverageMetric? {
         if (!gradesCoverageComplete || semester !in 1..2) return null
-        val subjects = subjectSummaries.filter { it.scale == SubjectScale.NUMERIC }
+        val subjects = subjectSummaries.filter { it.contributesToNumericAverage }
         if (subjects.isEmpty()) return null
         val values = subjects.map { it.resolveSemesterAverage(semester)?.value ?: return null }
         return AverageMetric(decimalMean(values) ?: return null, isEstimated = true)
@@ -479,7 +489,6 @@ data class StudentAgendaSnapshot(
     fun resolveProvisionalGeneralAverage(): AverageMetric? {
         val semester = student.currentSemester.takeIf { it in 1..2 } ?: return null
         val values = subjectSummaries
-            .filter { it.scale == SubjectScale.NUMERIC }
             .mapNotNull { it.resolveProvisionalSemesterAverage(semester)?.value }
         if (values.isEmpty()) return null
         return AverageMetric(

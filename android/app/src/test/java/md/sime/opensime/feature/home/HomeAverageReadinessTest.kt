@@ -5,6 +5,7 @@ import md.sime.opensime.core.model.MarkItem
 import md.sime.opensime.core.model.MarkValue
 import md.sime.opensime.core.model.QualifierCode
 import md.sime.opensime.core.model.SubjectMarksSummary
+import md.sime.opensime.core.model.SubjectScale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -68,5 +69,21 @@ class HomeAverageReadinessTest {
     @Test fun unresolvedSemesterDoesNotSilentlyExcludeSubject() {
         val uncertain = subject("B", 10).let { it.copy(marks = it.marks.map { mark -> mark.copy(semester = 0) }) }
         assertNull(readyHomeAverage(snapshot.copy(gradesCoverageComplete = true, subjectSummaries = listOf(subject("A", 8), uncertain))))
+    }
+
+    @Test fun societyEducationDescriptorsNeverContributeToTheHomeAverage() {
+        val fresh = subject("Educaţia  pentru societate", 10)
+        val cached = subject("Educație pentru societate", 1).copy(scale = SubjectScale.NUMERIC)
+        for (descriptors in listOf(fresh, cached)) {
+            val complete = snapshot.copy(
+                gradesCoverageComplete = true,
+                subjectSummaries = listOf(subject("Matematica", 8), descriptors),
+            )
+            val average = readyHomeAverage(complete)!!
+            assertEquals(8.0, average.value, 0.0)
+            assertEquals(1, average.includedSubjects)
+            assertNull(readyHomeAverage(complete.copy(subjectSummaries = listOf(descriptors))))
+        }
+        assertEquals(SubjectScale.DESCRIPTOR, fresh.scale)
     }
 }

@@ -75,7 +75,6 @@ import md.sime.opensime.core.model.LessonItem
 import md.sime.opensime.core.model.LessonStatus
 import md.sime.opensime.core.model.MarkItem
 import md.sime.opensime.core.model.StudentAgendaSnapshot
-import md.sime.opensime.core.model.SubjectScale
 import md.sime.opensime.core.model.AverageMetric
 import md.sime.opensime.core.model.parseHmToMinutes
 import java.time.Clock
@@ -841,7 +840,7 @@ private fun HomeMetricsSection(
 internal fun readyHomeAverage(snapshot: StudentAgendaSnapshot): AverageMetric? {
     if (!snapshot.gradesCoverageComplete && snapshot.successfulSyncMillis["grades"] == null) return null
     val semester = snapshot.student.currentSemester.takeIf { it in 1..2 } ?: return null
-    val subjects = snapshot.subjectSummaries.filter { it.scale == SubjectScale.NUMERIC }
+    val subjects = snapshot.subjectSummaries.filter { it.contributesToNumericAverage }
     if (subjects.isEmpty() || subjects.any { subject ->
             subject.marks.any { it.semester !in 1..2 || it.subject != subject.subject } ||
                 subject.marks.map { it.id }.distinct().size != subject.marks.size ||
