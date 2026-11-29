@@ -567,14 +567,6 @@ fn metrics(
                         };
                         metric_chip(ui, locale.text(semester), p.highest, p.muted);
                     });
-                    ui.label(
-                        RichText::new(locale.format(
-                            Message::AverageBasis,
-                            &[("count", value.included_subjects.to_string())],
-                        ))
-                        .color(p.on_primary_container)
-                        .size(13.0),
-                    );
                 } else {
                     ui.label(
                         RichText::new(locale.text(Message::AverageUnavailable))
@@ -2024,7 +2016,11 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(text.contains(&"7,00"));
         assert!(text.contains(&"Semestrul 2"));
-        assert!(text.contains(&"Discipline incluse: 1"));
+        assert!(
+            !text
+                .iter()
+                .any(|line| line.starts_with("Discipline incluse:"))
+        );
         assert!(!text.contains(&"9,00"));
         assert!(!text.contains(&"Sem. 1: 9,50"));
     }
@@ -2237,7 +2233,7 @@ mod tests {
             .join(" ");
         assert!(text.contains("9,00"));
         assert!(text.contains("Semestrul 1"));
-        assert!(text.contains("Discipline incluse: 1"));
+        assert!(!text.contains("Discipline incluse:"));
         assert!(!text.contains("Semestrul 2"));
     }
 

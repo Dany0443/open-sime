@@ -393,9 +393,7 @@ impl<T: DesktopPortal> Desktop<T> {
                         wait.is_zero(),
                         appearance::pill(
                             appearance::display(
-                                if busy && self.restoring_session {
-                                    locale.text(Message::AuthRestoring)
-                                } else if busy {
+                                if busy {
                                     locale.text(Message::LoginChecking)
                                 } else {
                                     locale.text(Message::LoginSubmit)
@@ -924,21 +922,9 @@ impl<T: DesktopPortal> Desktop<T> {
             self.subject_details = None;
             return;
         }
-        let today = today();
-        let day = if self.section == Section::Timetable {
-            schedule_view::selected_day(self.timetable_day, today)
-        } else {
-            today
-        };
-        let week = CalendarRange::school_week(day).ok();
         if !motion.closing() {
             self.agenda.load_if_idle(PortalQuery::Overview);
-            if let Some(range) = week {
-                self.agenda.load_if_idle(PortalQuery::Timetable(range));
-            }
         }
-        let pending =
-            |view: &View<'_, PortalData>| matches!(view, View::Idle | View::Loading { .. });
 
         let grades = self.agenda.data(&PortalQuery::Grades);
         let mut cached = using_cached(&grades);
@@ -948,7 +934,6 @@ impl<T: DesktopPortal> Desktop<T> {
         };
         cached |= book.is_some_and(|book| book.semester_cached(Period::Unknown));
         let overview = self.agenda.visible_data(&PortalQuery::Overview);
-        let overview_pending = pending(&overview);
         cached |= using_cached(&overview);
         let overview = match verified(overview) {
             Some(PortalData::Overview(data)) => Some(data.as_ref()),
@@ -961,21 +946,8 @@ impl<T: DesktopPortal> Desktop<T> {
             .as_ref()
             .or(book)
             .filter(|book| grade_view::has_subject(book.subjects_by_period(), label));
-        let mut timetable_pending = false;
-        let timetable = week.and_then(|range| {
-            let view = self.agenda.visible_data(&PortalQuery::Timetable(range));
-            timetable_pending = pending(&view);
-            cached |= using_cached(&view);
-            match verified(view) {
-                Some(PortalData::Timetable(data)) => Some(data),
-                _ => None,
-            }
-        });
         let sources = grade_view::DetailSources {
             overview,
-            timetable,
-            overview_pending,
-            timetable_pending,
             cached,
             dashboard_grades: fallback.is_some(),
         };
@@ -1283,7 +1255,10 @@ impl<T: DesktopPortal> eframe::App for Desktop<T> {
         let current = self.agenda.account_state();
         self.update_account_view(previous, current);
         let signed_in = current == AccountState::SignedIn;
-        if signed_in && navigation::show(ctx, &mut self.section, &mut self.settings) {
+        let resuming = self.restoring_session && current == AccountState::SigningIn;
+        if (signed_in || resuming)
+            && navigation::show(ctx, &mut self.section, &mut self.settings, signed_in)
+        {
             self.scroll_to_top = true;
         }
         let p = Palette::current(ctx);
@@ -1291,15 +1266,17 @@ impl<T: DesktopPortal> eframe::App for Desktop<T> {
             .frame(
                 egui::Frame::new()
                     .fill(p.surface)
-                    .inner_margin(if signed_in {
+                    .inner_margin(if signed_in || resuming {
                         egui::Margin::symmetric(24, 12)
                     } else {
                         egui::Margin::ZERO
                     }),
             )
             .show(ctx, |ui| {
-                if self.agenda.account_state() == AccountState::SignedIn {
+                if signed_in {
                     self.signed_in(ui, focused);
+                } else if resuming {
+                    restoring_home(ui);
                 } else {
                     self.login(ui);
                 }
@@ -1315,6 +1292,28 @@ impl<T: DesktopPortal> eframe::App for Desktop<T> {
         self.subject_sheet(ctx);
         self.settings.show(ctx, self.agenda.last_complete_sync());
     }
+}
+
+fn restoring_home(ui: &mut egui::Ui) {
+    let locale = Locale::current(ui.ctx());
+    topbar::sync_progress(ui, true);
+    ui.add_space(4.0);
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 48.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| appearance::heading(ui, locale.text(Message::TabHome), 26.0, 1),
+    );
+    ui.label(locale.text(Message::AuthRestoring));
+    ui.separator();
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        let _ = home_view::home(
+            ui,
+            View::Idle,
+            View::Idle,
+            None,
+            school_clock(unix_seconds()),
+        );
+    });
 }
 
 fn tune_wheel_scroll(section: Section, events: &mut [egui::Event]) {
@@ -1410,6 +1409,43 @@ fn main() -> eframe::Result {
 }
 
 const VERSION_LABEL: &str = concat!("Open SIME Native ", env!("CARGO_PKG_VERSION"));
+
+#[cfg(test)]
+#[test]
+fn restoring_session_shows_home_loading_without_credentials_or_student_data() {
+    let ctx = egui::Context::default();
+    appearance::apply(&ctx);
+    ctx.enable_accesskit();
+    let mut settings = settings::Settings::in_memory(&ctx);
+    Locale::En.apply(&ctx);
+    let mut section = Section::Home;
+    let output = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1216.0, 724.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            assert!(!navigation::show(ctx, &mut section, &mut settings, false));
+            egui::CentralPanel::default().show(ctx, restoring_home);
+        },
+    );
+    let tree = output.platform_output.accesskit_update.unwrap();
+    assert!(tree.nodes.iter().any(|(_, node)| {
+        node.role() == egui::accesskit::Role::Heading && node.label() == Some("Home")
+    }));
+    assert!(tree.nodes.iter().any(|(_, node)| {
+        node.role() == egui::accesskit::Role::Button
+            && node.label() == Some("Grades")
+            && node.is_disabled()
+    }));
+    assert!(!tree.nodes.iter().any(|(_, node)| {
+        node.role() == egui::accesskit::Role::TextInput
+            || node.value() == Some(Locale::En.text(Message::NoLessonsTodayTitle))
+    }));
+}
 
 #[cfg(test)]
 #[test]

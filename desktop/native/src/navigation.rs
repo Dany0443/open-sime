@@ -61,7 +61,12 @@ impl Item {
     }
 }
 
-pub fn show(ctx: &egui::Context, section: &mut Section, settings: &mut Settings) -> bool {
+pub fn show(
+    ctx: &egui::Context,
+    section: &mut Section,
+    settings: &mut Settings,
+    interactive: bool,
+) -> bool {
     let p = Palette::current(ctx);
     let width = (ctx.content_rect().width() * 0.23).clamp(216.0, 280.0);
     let (inset, top) = (12, 20);
@@ -74,6 +79,9 @@ pub fn show(ctx: &egui::Context, section: &mut Section, settings: &mut Settings)
                 .inner_margin(egui::Margin::symmetric(inset, top)),
         )
         .show(ctx, |ui| {
+            if !interactive {
+                ui.disable();
+            }
             let bounds = ui.max_rect();
             ui.painter().vline(
                 bounds.right() + f32::from(inset) - 0.5,
@@ -131,7 +139,8 @@ fn group(
     const HEIGHT: f32 = 56.0;
     let group_id = ui.id();
     let id = |item| group_id.with(item);
-    let can_navigate = !egui::Popup::is_any_open(ui.ctx())
+    let can_navigate = ui.is_enabled()
+        && !egui::Popup::is_any_open(ui.ctx())
         && ui.memory(|memory| memory.allows_interaction(ui.layer_id()));
     let shortcut = if can_navigate {
         ui.input_mut(|input| {
@@ -232,9 +241,9 @@ fn paint_button(
     let shortcut = ui.ctx().format_shortcut(&item.shortcut());
     response.widget_info(|| {
         if matches!(item, Item::Settings) {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
         } else {
-            egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, label)
+            egui::WidgetInfo::selected(egui::WidgetType::Button, response.enabled(), active, label)
         }
     });
     ui.ctx().accesskit_node_builder(response.id, |node| {
@@ -301,7 +310,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    show(ctx, &mut section, &mut settings);
+                    show(ctx, &mut section, &mut settings, true);
                 },
             );
             let indicators: Vec<_> = output
@@ -369,7 +378,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    activated = show(ctx, &mut section, &mut settings);
+                    activated = show(ctx, &mut section, &mut settings, true);
                     settings.show(ctx, None);
                 },
             );

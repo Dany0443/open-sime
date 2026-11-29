@@ -53,6 +53,7 @@ enum Stage {
     Timetable,
     ChildSwitch,
     SecondChildGrades,
+    SubjectSheet,
     SignedInScreenshot,
 }
 
@@ -62,6 +63,8 @@ struct SmokeControls {
     grades: Option<NodeId>,
     timetable: Option<NodeId>,
     next_child: Option<NodeId>,
+    subject_button: Option<NodeId>,
+    subject_sheet_open: bool,
     rendered_section: Option<Section>,
     first_subject: bool,
     second_subject: bool,
@@ -102,6 +105,12 @@ impl egui::Plugin for SmokeControls {
                 }
                 AccessibleRole::Button if name == Section::Timetable.title(Locale::En) => {
                     self.timetable = Some(*id);
+                }
+                AccessibleRole::Button if name == subject(SECOND) => {
+                    self.subject_button = Some(*id);
+                }
+                AccessibleRole::Button if name == Locale::En.text(Message::SubjectClose) => {
+                    self.subject_sheet_open = true;
                 }
                 AccessibleRole::ListBoxOption if name == label(SECOND) => {
                     self.next_child = Some(*id);
@@ -284,7 +293,13 @@ impl App for StartupSmoke {
                     && self.grades_have(SECOND, 900)
                     && controls.second_subject
                     && !controls.first_subject
+                    && self.activate(controls.subject_button)
                 {
+                    self.advance(ctx, Stage::SubjectSheet, "second child's subject sheet");
+                }
+            }
+            Stage::SubjectSheet => {
+                if controls.subject_sheet_open && self.desktop.subject_details.is_some() {
                     self.advance(ctx, Stage::SignedInScreenshot, "signed-in screenshot");
                     Self::screenshot(ctx);
                 }

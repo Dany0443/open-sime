@@ -12,8 +12,8 @@ use open_sime_native::{
     grades::{Estimate, Grade, Period, Qualifier, Scale},
     overview::Overview,
     portal::{SessionError, client::Gradebook},
-    subject::{RecordedMark, Subject, SubjectDetails, SubjectSources},
-    timetable::{LocalDate, Timetable},
+    subject::{RecordedMark, Subject, SubjectSources},
+    timetable::LocalDate,
 };
 
 use crate::{
@@ -414,9 +414,7 @@ pub fn grades(
                         .inner_margin(egui::Margin::symmetric(16, 12))
                         .begin(ui);
                     table_row(&mut surface.content_ui, columns, |cols| {
-                        if let Some(id) = subject_link(&mut cols[0], actions, row, false, p) {
-                            selected = Some((row.label.to_owned(), id));
-                        }
+                        subject_heading(&mut cols[0], row, 16.0, p);
                         for (col, (period, _)) in cols[1..].iter_mut().zip(PERIODS) {
                             grade_pills(
                                 col,
@@ -443,49 +441,69 @@ pub fn grades(
                         .into();
                         surface.paint(ui);
                     }
+                    if !row.ambiguous(Period::Unknown) {
+                        let target = ui.interact(
+                            response.rect,
+                            actions.with(row.label),
+                            egui::Sense::click(),
+                        );
+                        style_subject_action(ui, &target, row.label, p);
+                        if target.clicked() {
+                            selected = Some((row.label.to_owned(), target.id));
+                        }
+                    }
                 }
                 ui.set_clip_rect(viewport);
                 header.paint(ui, ui.min_rect().bottom(), p);
             });
     } else {
         for row in &rows {
-            egui::Frame::new()
+            let mut surface = egui::Frame::new()
                 .fill(p.low)
                 .corner_radius(32)
                 .stroke(p.control_border())
                 .inner_margin(20)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    if let Some(id) = subject_link(ui, actions, row, true, p) {
-                        selected = Some((row.label.to_owned(), id));
+                .begin(ui);
+            {
+                let ui = &mut surface.content_ui;
+                ui.set_width(ui.available_width());
+                subject_heading(ui, row, 20.0, p);
+                let mut has_marks = false;
+                for (period, title) in PERIODS {
+                    if row.marks(period).next().is_some() {
+                        has_marks = true;
+                        ui.label(appearance::display(locale.text(title), 13.0).color(p.muted));
+                        grade_pills(
+                            ui,
+                            row,
+                            period,
+                            missing_marks(book, period, row, using_preview),
+                            true,
+                            p,
+                            &mut badge_text,
+                        );
                     }
-                    let mut has_marks = false;
-                    for (period, title) in PERIODS {
-                        if row.marks(period).next().is_some() {
-                            has_marks = true;
-                            ui.label(appearance::display(locale.text(title), 13.0).color(p.muted));
-                            grade_pills(
-                                ui,
-                                row,
-                                period,
-                                missing_marks(book, period, row, using_preview),
-                                true,
-                                p,
-                                &mut badge_text,
-                            );
-                        }
-                    }
-                    if !has_marks && !row.ambiguous(Period::Unknown) {
-                        let message = if using_preview {
-                            Message::SyncSyncing
-                        } else if book.fresh() {
-                            empty_mark_text(row)
-                        } else {
-                            Message::DataUnavailable
-                        };
-                        ui.label(RichText::new(locale.text(message)).color(p.muted));
-                    }
-                });
+                }
+                if !has_marks && !row.ambiguous(Period::Unknown) {
+                    let message = if using_preview {
+                        Message::SyncSyncing
+                    } else if book.fresh() {
+                        empty_mark_text(row)
+                    } else {
+                        Message::DataUnavailable
+                    };
+                    ui.label(RichText::new(locale.text(message)).color(p.muted));
+                }
+            }
+            let response = surface.end(ui);
+            if !row.ambiguous(Period::Unknown) {
+                let target =
+                    ui.interact(response.rect, actions.with(row.label), egui::Sense::click());
+                style_subject_action(ui, &target, row.label, p);
+                if target.clicked() {
+                    selected = Some((row.label.to_owned(), target.id));
+                }
+            }
         }
     }
     selected
@@ -584,7 +602,7 @@ pub fn dashboard_grades(
                                 .nth(1)
                                 .is_none()
                         });
-                    egui::Frame::new()
+                    let card = egui::Frame::new()
                         .fill(p.low)
                         .corner_radius(20)
                         .inner_margin(12)
@@ -597,16 +615,18 @@ pub fn dashboard_grades(
                                         .color(p.muted),
                                 );
                             } else {
-                                if unique_across_reports {
-                                    let key = actions.with((index, &subject.label));
-                                    let candidate =
-                                        subject_button(ui, key, &subject.label, 16.0, p);
-                                    if candidate.clicked() {
-                                        selected = Some((subject.label.clone(), candidate.id));
-                                    }
+                                let text = if unique_across_reports {
+                                    p.primary
                                 } else {
-                                    ui.label(appearance::display(&subject.label, 16.0));
-                                }
+                                    p.text
+                                };
+                                ui.add(
+                                    egui::Label::new(
+                                        appearance::display(&subject.label, 16.0).color(text),
+                                    )
+                                    .wrap()
+                                    .selectable(false),
+                                );
                                 ui.horizontal_wrapped(|ui| {
                                     for mark in &subject.marks {
                                         regular_badge(ui, mark, p, true);
@@ -614,6 +634,17 @@ pub fn dashboard_grades(
                                 });
                             }
                         });
+                    if unique_across_reports {
+                        let target = ui.interact(
+                            card.response.rect,
+                            actions.with((index, &subject.label)),
+                            egui::Sense::click(),
+                        );
+                        style_subject_action(ui, &target, &subject.label, p);
+                        if target.clicked() {
+                            selected = Some((subject.label.clone(), target.id));
+                        }
+                    }
                 }
             }
         }
@@ -683,81 +714,51 @@ fn style_subject_action(ui: &egui::Ui, response: &egui::Response, label: &str, p
     });
 }
 
-fn subject_link(
-    ui: &mut egui::Ui,
-    actions: egui::Id,
-    row: &SubjectRow<'_>,
-    compact: bool,
-    p: Palette,
-) -> Option<egui::Id> {
+fn subject_heading(ui: &mut egui::Ui, row: &SubjectRow<'_>, size: f32, p: Palette) {
     let locale = Locale::current(ui.ctx());
-    let mut opened = None;
     if row.ambiguous(Period::Unknown) {
-        ui.label(appearance::display(row.label, 16.0));
+        ui.label(appearance::display(row.label, size));
         ui.label(RichText::new(locale.text(Message::UnverifiedData)).color(p.muted));
-    } else {
-        let key = actions.with(row.label);
-        let size = if compact { 20.0 } else { 16.0 };
-        let scale_label = if row.uses_descriptors() {
-            Some((Message::ScaleDescriptors, Message::ScaleDescriptorsAria))
-        } else if row.uses_qualifiers() {
-            Some((Message::ScaleQualifiers, Message::ScaleQualifiersAria))
-        } else {
-            None
-        };
-        let response = if let Some((name, hint)) = scale_label {
-            let action = ui
-                .scope_builder(
-                    egui::UiBuilder::new().id(key).sense(egui::Sense::click()),
-                    |ui| {
-                        ui.set_min_height(48.0);
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        ui.add(
-                            egui::Label::new(appearance::display(row.label, size).color(p.primary))
-                                .wrap()
-                                .selectable(false),
-                        );
-                        let text = ui.painter().layout_no_wrap(
-                            locale.text(name).to_owned(),
-                            egui::FontId::new(11.0, egui::FontFamily::Name("display".into())),
-                            p.muted,
-                        );
-                        let (rect, chip) = ui.allocate_exact_size(
-                            text.size() + egui::vec2(16.0, 4.0),
-                            egui::Sense::hover(),
-                        );
-                        ui.painter().rect(
-                            rect,
-                            12,
-                            p.high,
-                            Stroke::new(1.0_f32, p.divider),
-                            egui::StrokeKind::Inside,
-                        );
-                        ui.painter()
-                            .galley(rect.center() - text.size() * 0.5, text, p.muted);
-                        let hint = locale.text(hint);
-                        chip.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, hint)
-                        });
-                        chip.on_hover_text(hint);
-                    },
-                )
-                .response;
-            style_subject_action(ui, &action, row.label, p);
-            action
-        } else {
-            subject_button(ui, key, row.label, size, p)
-        };
-        if response.clicked() {
-            opened = Some(response.id);
-        }
+        return;
     }
-    if !row.ambiguous(Period::Unknown)
-        && let Some(teacher) = row.teacher()
-    {
+    ui.set_min_height(48.0);
+    ui.spacing_mut().item_spacing.y = 3.0;
+    ui.add(
+        egui::Label::new(appearance::display(row.label, size).color(p.primary))
+            .wrap()
+            .selectable(false),
+    );
+    let scale_label = if row.uses_descriptors() {
+        Some((Message::ScaleDescriptors, Message::ScaleDescriptorsAria))
+    } else if row.uses_qualifiers() {
+        Some((Message::ScaleQualifiers, Message::ScaleQualifiersAria))
+    } else {
+        None
+    };
+    if let Some((name, hint)) = scale_label {
+        let text = ui.painter().layout_no_wrap(
+            locale.text(name).to_owned(),
+            egui::FontId::new(11.0, egui::FontFamily::Name("display".into())),
+            p.muted,
+        );
+        let (rect, chip) =
+            ui.allocate_exact_size(text.size() + egui::vec2(16.0, 4.0), egui::Sense::hover());
+        ui.painter().rect(
+            rect,
+            12,
+            p.high,
+            Stroke::new(1.0_f32, p.divider),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter()
+            .galley(rect.center() - text.size() * 0.5, text, p.muted);
+        let hint = locale.text(hint);
+        chip.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, hint));
+        chip.on_hover_text(hint);
+    }
+    if let Some(teacher) = row.teacher() {
         ui.label(RichText::new(teacher).color(p.muted).size(14.0));
     }
-    opened
 }
 
 fn empty_mark_text(row: &SubjectRow<'_>) -> Message {
@@ -1245,9 +1246,6 @@ fn assessment_card(
 #[derive(Default)]
 pub struct DetailSources<'a> {
     pub overview: Option<&'a Overview>,
-    pub timetable: Option<&'a Timetable>,
-    pub overview_pending: bool,
-    pub timetable_pending: bool,
     pub cached: bool,
     pub dashboard_grades: bool,
 }
@@ -1308,7 +1306,7 @@ pub fn details(
             .map_or(Period::Unknown, |data| data.current_period),
         subjects: &subject,
         homework: data.overview.and_then(|data| data.homework.as_deref()),
-        timetable: data.timetable,
+        timetable: None,
         attendance: attendance
             .as_ref()
             .map(|[first, second, unknown]| [first, second, unknown]),
@@ -1317,7 +1315,8 @@ pub fn details(
         return DetailEvent::Closed;
     };
     let bounds = ctx.content_rect();
-    let width = bounds.width().min(560.0);
+    let width = bounds.width().min(640.0);
+    let height = (bounds.height() - 36.0).min(720.0);
     let padding = if bounds.width() < 600.0 { 16 } else { 24 };
     let p = Palette::current(ctx);
     let id = egui::Id::new(("subject-details", student, label));
@@ -1332,71 +1331,78 @@ pub fn details(
         ctx.request_repaint();
     }
     // Keep the surface connected to the window edge even at the spring's peak.
-    let offset = egui::vec2(
-        f32::from(padding) * (1.0 - frame.position).clamp(0.0, 1.0),
-        0.0,
-    );
+    let offset = egui::vec2(0.0, 32.0 * (1.0 - frame.position).clamp(0.0, 1.0));
     let modal = egui::Modal::new(id)
         .area(
             egui::Modal::default_area(id)
-                .default_size(egui::vec2(width, bounds.height()))
-                .anchor(egui::Align2::RIGHT_TOP, offset)
-                .constrain(offset.x == 0.0)
+                .default_size(egui::vec2(width, 240.0))
+                .anchor(egui::Align2::CENTER_BOTTOM, offset)
+                .constrain(offset.y == 0.0)
                 .fade_in(false),
         )
         .backdrop_color(Color32::from_black_alpha(82).gamma_multiply(frame.opacity))
         .frame(
             egui::Frame::new()
-                .fill(p.low.gamma_multiply(frame.opacity))
+                .fill(p.surface.gamma_multiply(frame.opacity))
+                .corner_radius(egui::CornerRadius {
+                    nw: 32,
+                    ne: 32,
+                    sw: 0,
+                    se: 0,
+                })
                 .inner_margin(padding),
         )
         .show(ctx, |ui| {
             ui.set_width(width - 2.0 * f32::from(padding));
-            ui.set_height(bounds.height() - 2.0 * f32::from(padding));
+            ui.set_max_height(height - 2.0 * f32::from(padding));
+            if motion.closing() {
+                ui.disable();
+            }
             ui.multiply_opacity(frame.opacity);
-            let close = ui
-                .horizontal_top(|ui| {
-                    let available = ui.available_width() - 48.0 - ui.spacing().item_spacing.x;
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(available, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.set_width(available);
-                            ui.label(locale.text(Message::SubjectDetails));
-                            ui.add(egui::Label::new(appearance::display(label, 28.0)).wrap());
-                            if let Some(teacher) = &details.subject.teacher {
-                                ui.add(
-                                    egui::Label::new(RichText::new(teacher).color(p.muted)).wrap(),
-                                );
-                            }
-                        },
-                    );
-                    let close_label = locale.text(Message::SubjectClose);
-                    let close = ui
-                        .add(
-                            egui::Button::new(RichText::new("×").size(24.0).color(p.muted))
-                                .frame(false)
-                                .min_size(egui::Vec2::splat(48.0)),
-                        )
-                        .on_hover_text(close_label);
-                    close.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, close_label)
-                    });
-                    if opening {
-                        close.request_focus();
-                    }
-                    close.clicked()
-                })
-                .inner;
+            let header = ui.horizontal_top(|ui| {
+                let available = ui.available_width() - 48.0 - ui.spacing().item_spacing.x;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(available, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(available);
+                        ui.add(egui::Label::new(appearance::display(label, 28.0)).wrap());
+                        if let Some(teacher) = &details.subject.teacher {
+                            ui.add(egui::Label::new(RichText::new(teacher).color(p.muted)).wrap());
+                        }
+                    },
+                );
+                let close_label = locale.text(Message::SubjectClose);
+                let close = ui
+                    .add(
+                        egui::Button::new(RichText::new("×").size(24.0).color(p.muted))
+                            .frame(false)
+                            .min_size(egui::Vec2::splat(48.0)),
+                    )
+                    .on_hover_text(close_label);
+                close.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, close_label)
+                });
+                if opening {
+                    close.request_focus();
+                }
+                close.clicked()
+            });
             ui.spacing_mut().scroll = appearance::content_scroll_style();
-            let mut scrolling = egui::ScrollArea::vertical();
+            let content_height = height
+                - 2.0 * f32::from(padding)
+                - header.response.rect.height()
+                - ui.spacing().item_spacing.y;
+            let mut scrolling = egui::ScrollArea::vertical()
+                .max_height(content_height.max(80.0))
+                .auto_shrink([false, true]);
             if opening {
                 scrolling = scrolling.vertical_scroll_offset(0.0);
             }
             let mut open_homework = false;
             scrolling.show(ui, |ui| {
-                ui.add_space(12.0);
-                ui.label(RichText::new(locale.text(Message::SubjectCoverage)).color(p.muted));
+                ui.spacing_mut().item_spacing.y = 12.0;
+                ui.add_space(6.0);
                 if data.cached {
                     ui.label(RichText::new(locale.text(Message::SubjectCached)).color(p.muted));
                 }
@@ -1405,14 +1411,94 @@ pub fn details(
                         RichText::new(locale.text(Message::DashboardGradeReports)).color(p.muted),
                     );
                 }
+                if let Some(estimate) = &details.provisional {
+                    let value = match estimate {
+                        Estimate::Numeric { hundredths, .. } => {
+                            locale.decimal(format!("{}.{:02}", hundredths / 100, hundredths % 100))
+                        }
+                        Estimate::Qualitative(qualifier) => match qualifier {
+                            Qualifier::VeryGood => "FB",
+                            Qualifier::Good => "B",
+                            Qualifier::Sufficient => "S",
+                            Qualifier::Insufficient => "I",
+                        }
+                        .into(),
+                    };
+                    egui::Frame::new()
+                        .fill(p.primary_container)
+                        .corner_radius(28)
+                        .inner_margin(20)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.label(
+                                appearance::display(locale.text(Message::SubjectProvisional), 15.0)
+                                    .color(p.on_primary_container),
+                            );
+                            ui.label(
+                                appearance::display(value, 48.0).color(p.on_primary_container),
+                            );
+                        });
+                }
+                let mut has_marks = false;
+                for ((period, title), report) in PERIODS.into_iter().zip(reports) {
+                    let marks: Vec<_> = details.marks(period).collect();
+                    if marks.is_empty() {
+                        continue;
+                    }
+                    has_marks = true;
+                    section(ui, title, p, |ui| {
+                        if period != Period::Unknown
+                            && let Some(average) = report.and_then(|report| report.reported_average)
+                        {
+                            let value =
+                                locale.decimal(format!("{}.{:02}", average / 100, average % 100));
+                            ui.label(
+                                RichText::new(
+                                    locale.format(
+                                        Message::SubjectReportedAverage,
+                                        &[("value", value)],
+                                    ),
+                                )
+                                .color(p.muted),
+                            );
+                        }
+                        assessment_marks(ui, id.with(period), &marks, p);
+                    });
+                }
+                if !has_marks {
+                    let message = if book.fresh() && !data.dashboard_grades {
+                        empty_mark_text(row)
+                    } else {
+                        Message::SubjectUnavailable
+                    };
+                    ui.label(RichText::new(locale.text(message)).color(p.muted));
+                }
+                let records = details.absences.as_deref().unwrap_or_default();
+                if !records.is_empty() {
+                    section(ui, Message::TabAbsences, p, |ui| {
+                        if let Some(counts) = &details.absence_counts {
+                            ui.label(locale.format(
+                                Message::AttendanceCounts,
+                                &[
+                                    ("excused", counts.excused.to_string()),
+                                    ("unexcused", counts.unexcused.to_string()),
+                                ],
+                            ));
+                        } else {
+                            known_absence_counts(ui, records, locale, p);
+                        }
+                        for record in records {
+                            crate::attendance_view::row(ui, record, p);
+                        }
+                    });
+                }
                 if details
                     .homework
                     .as_ref()
                     .is_some_and(|tasks| !tasks.is_empty())
                 {
-                    ui.add_space(4.0);
-                    let action = ui.add_enabled(
-                        !motion.closing(),
+                    let action = ui.add(
                         appearance::pill(
                             appearance::display(locale.text(Message::SubjectHomeworkOpen), 14.0)
                                 .color(p.on_secondary_container),
@@ -1427,75 +1513,8 @@ pub fn details(
                     }
                     open_homework = action.clicked();
                 }
-                ui.add_space(20.0);
-                section(ui, Message::SubjectProvisional, |ui| {
-                    let value = match details.provisional {
-                        Some(Estimate::Numeric { hundredths, .. }) => {
-                            locale.decimal(format!("{}.{:02}", hundredths / 100, hundredths % 100))
-                        }
-                        Some(Estimate::Qualitative(qualifier)) => match qualifier {
-                            Qualifier::VeryGood => "FB",
-                            Qualifier::Good => "B",
-                            Qualifier::Sufficient => "S",
-                            Qualifier::Insufficient => "I",
-                        }
-                        .into(),
-                        None => "—".into(),
-                    };
-                    ui.add_space(8.0);
-                    ui.label(appearance::display(value, 40.0).color(p.primary));
-                    if let Some(Estimate::Numeric { eligible, .. }) = details.provisional {
-                        ui.label(
-                            locale.format(
-                                Message::SubjectEligible,
-                                &[("count", eligible.to_string())],
-                            ),
-                        );
-                    }
-                    ui.label(
-                        RichText::new(locale.text(Message::SubjectEstimateNote)).color(p.muted),
-                    );
-                });
-                for ((period, title), report) in PERIODS.into_iter().zip(reports) {
-                    section(ui, title, |ui| {
-                        if period != Period::Unknown
-                            && let Some(average) = report.and_then(|report| report.reported_average)
-                        {
-                            let value =
-                                locale.decimal(format!("{}.{:02}", average / 100, average % 100));
-                            ui.label(
-                                locale.format(Message::SubjectReportedAverage, &[("value", value)]),
-                            );
-                        }
-                        let marks: Vec<_> = details.marks(period).collect();
-                        if marks.is_empty() {
-                            ui.label(locale.text(missing_marks(book, period, row, false)));
-                        }
-                        assessment_marks(ui, id.with(period), &marks, p);
-                    });
-                }
-                section(ui, Message::TabAbsences, |ui| {
-                    let records = details.absences.as_deref().unwrap_or_default();
-                    if let Some(counts) = &details.absence_counts {
-                        ui.label(locale.format(
-                            Message::AttendanceCounts,
-                            &[
-                                ("excused", counts.excused.to_string()),
-                                ("unexcused", counts.unexcused.to_string()),
-                            ],
-                        ));
-                    } else if records.is_empty() {
-                        ui.label(locale.text(overview_status(&data)));
-                    } else {
-                        known_absence_counts(ui, records, locale, p);
-                    }
-                    for record in records {
-                        crate::attendance_view::row(ui, record, p);
-                    }
-                });
-                subject_schedule(ui, details, &data, crate::today(), p);
             });
-            (close, open_homework)
+            (header.inner, open_homework)
         });
     let (close, homework) = modal.inner;
     if close || homework || modal.should_close() {
@@ -1529,88 +1548,18 @@ fn known_absence_counts(ui: &mut egui::Ui, records: &[&Absence], locale: Locale,
     ));
 }
 
-fn overview_status(data: &DetailSources<'_>) -> Message {
-    if data.overview_pending {
-        Message::SyncSyncing
-    } else {
-        Message::SubjectUnavailable
-    }
-}
-
-fn subject_schedule(
-    ui: &mut egui::Ui,
-    details: SubjectDetails<'_>,
-    data: &DetailSources<'_>,
-    today: LocalDate,
-    p: Palette,
-) {
-    let locale = Locale::current(ui.ctx());
-    section(ui, Message::TabHomework, |ui| match details.homework {
-        Some(tasks) if tasks.is_empty() => {
-            ui.label(locale.text(Message::SubjectHomeworkEmpty));
-        }
-        Some(mut tasks) => {
-            crate::home_view::sort_homework(&mut tasks, today);
-            for task in tasks {
-                crate::home_view::task_row(ui, task, today, p, false);
-            }
-        }
-        None => {
-            ui.label(locale.text(overview_status(data)));
-        }
-    });
-    section(ui, Message::TabTimetable, |ui| {
-        let (Some(timetable), Some(lessons)) = (data.timetable, details.lessons) else {
-            let status = if data.timetable_pending {
-                Message::ScheduleLoading
-            } else {
-                Message::SubjectUnavailable
-            };
-            ui.label(locale.text(status));
-            return;
-        };
-        let (start, end) = timetable.coverage().bounds();
-        ui.label(
-            RichText::new(locale.format(
-                Message::SubjectWeekCoverage,
-                &[
-                    ("start", locale.short_date(start)),
-                    ("end", locale.short_date(end)),
-                ],
-            ))
-            .color(p.muted),
-        );
-        if lessons.is_empty() {
-            ui.label(locale.text(Message::SubjectWeekEmpty));
-        }
-        for lesson in lessons {
-            ui.label(format!(
-                "{} · {}",
-                locale.long_date(lesson.day),
-                crate::schedule_view::hour(lesson.start_minute)
-            ));
-            if let Some(room) = &lesson.room {
-                ui.label(locale.format(Message::RoomPrefix, &[("room", room.clone())]));
-            }
-            if let Some(teacher) = &lesson.teacher {
-                ui.add(egui::Label::new(RichText::new(teacher).color(p.muted)).wrap());
-            }
-        }
-    });
-}
-
-fn section(ui: &mut egui::Ui, title: Message, content: impl FnOnce(&mut egui::Ui)) {
-    ui.label(appearance::display(
-        Locale::current(ui.ctx()).text(title),
-        16.0,
-    ));
-    ui.add_space(8.0);
-    content(ui);
-    if title != Message::TabTimetable {
-        ui.add_space(16.0);
-        ui.separator();
-        ui.add_space(16.0);
-    }
+fn section(ui: &mut egui::Ui, title: Message, p: Palette, content: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(p.low)
+        .stroke(p.control_border())
+        .corner_radius(24)
+        .inner_margin(16)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+            appearance::heading(ui, Locale::current(ui.ctx()).text(title), 17.0, 2);
+            content(ui);
+        });
 }
 
 #[cfg(test)]
@@ -2081,7 +2030,7 @@ mod tests {
     }
 
     #[test]
-    fn wide_grade_rows_highlight_under_the_pointer() {
+    fn wide_grade_rows_highlight_and_open_from_the_grade_column() {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
         let book = Gradebook::new(
@@ -2093,7 +2042,8 @@ mod tests {
             Ok(Vec::new()),
         );
         let draw = |time, events| {
-            ctx.run(
+            let mut selected = None;
+            let output = ctx.run(
                 egui::RawInput {
                     time: Some(time),
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -2104,26 +2054,36 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| grades(ui, &book, false));
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        selected = grades(ui, &book, false);
+                    });
                 },
-            )
+            );
+            (output, selected)
         };
-        let initial = draw(0.0, Vec::new());
-        let label_pos = initial
+        let initial = draw(0.0, Vec::new()).0;
+        let grade_pos = initial
             .shapes
             .iter()
             .find_map(|item| match &item.shape {
-                egui::Shape::Text(text) if text.galley.job.text == "Matematică" => Some(text.pos),
+                egui::Shape::Text(text) if text.galley.job.text == "9" => Some(text.pos),
                 _ => None,
             })
             .unwrap();
-        draw(0.1, vec![egui::Event::PointerMoved(label_pos)]);
-        let hovered = draw(0.4, Vec::new());
+        draw(0.1, vec![egui::Event::PointerMoved(grade_pos)]);
+        let hovered = draw(0.4, Vec::new()).0;
         assert!(hovered.shapes.iter().any(|item| matches!(
             &item.shape,
             egui::Shape::Rect(rect)
-                if rect.rect.contains(label_pos) && rect.fill == Palette::current(&ctx).high
+                if rect.rect.contains(grade_pos) && rect.fill == Palette::current(&ctx).high
         )));
+        let events = [true, false].map(|pressed| egui::Event::PointerButton {
+            pos: grade_pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        assert_eq!(draw(0.5, events.to_vec()).1.unwrap().0, "Matematică");
     }
 
     #[test]
@@ -2626,32 +2586,21 @@ mod tests {
     }
 
     #[test]
-    fn subject_details_show_portal_averages_and_matching_lesson_metadata() {
-        use open_sime_native::{
-            portal::{
-                client::{CalendarDocuments, GradeDocuments},
-                documents::Documents,
-            },
-            timetable::CalendarRange,
+    fn subject_details_show_grades_and_hide_empty_sections() {
+        use open_sime_native::portal::{
+            client::{GradeDocuments, OverviewDocuments},
+            documents::Documents,
         };
 
         let report = include_str!(
             "../../../android/app/src/test/resources/fixtures/portal/report_sem1_marks_theses_qualifiers.html"
         );
-        let mut book = Gradebook::new(
-            Documents.report_rows(report, Period::First),
-            Documents.report_rows(&report.replace("9,00", "8,25"), Period::Second),
-        );
-        let mut unknown = subject("Fizica", "Test", Period::Unknown);
-        unknown.reported_average = Some(650);
-        book.unassigned.push(unknown);
-        let calendar = Documents
-            .calendar_rows(include_str!(
-                "../../../android/app/src/test/resources/fixtures/portal/calendar_events_week_sanitized.json"
-            ))
-            .unwrap();
-        let week = CalendarRange::school_week("2026-10-24".parse().unwrap()).unwrap();
-        let timetable = Timetable::verify(week, calendar).unwrap();
+        let book = Gradebook::new(Documents.report_rows(report, Period::First), Ok(vec![]));
+        let mut overview = Documents.overview(include_str!(
+            "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+        )).unwrap().data;
+        overview.current_period = Period::First;
+        overview.attendance.rows = Some(Vec::new());
 
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
@@ -2675,7 +2624,7 @@ mod tests {
                             "Fizica",
                             &book,
                             DetailSources {
-                                timetable: Some(&timetable),
+                                overview: Some(&overview),
                                 ..Default::default()
                             },
                             &mut motion
@@ -2686,7 +2635,8 @@ mod tests {
             )
         };
         let _ = render(0.0);
-        let output = render(0.1);
+        let _ = render(0.3);
+        let output = render(0.7);
         let text: Vec<_> = output
             .shapes
             .iter()
@@ -2704,91 +2654,18 @@ mod tests {
             Locale::En.text(Message::SubjectProvisional),
             Locale::En.text(Message::Semester1),
             "Portal-reported average · 9.00",
-            Locale::En.text(Message::Semester2),
-            "Portal-reported average · 8.25",
-            Locale::En.text(Message::SubjectUnknownPeriod),
         ];
         assert!(
             order
                 .windows(2)
                 .all(|pair| position(pair[0]) < position(pair[1]))
         );
-        assert!(!text.contains(&"Portal-reported average · 6.50"));
-        assert!(text.contains(&"Profesor 2"), "{text:?}");
-        assert!(text.contains(&"Room 101"));
+        assert!(!text.contains(&Locale::En.text(Message::Semester2)));
+        assert!(!text.contains(&Locale::En.text(Message::SubjectUnknownPeriod)));
+        assert!(text.contains(&"Profesor 1"), "{text:?}");
+        assert!(!text.contains(&Locale::En.text(Message::TabAbsences)));
+        assert!(!text.contains(&Locale::En.text(Message::TabTimetable)));
         assert!(!text.contains(&"Profesor 3"));
-    }
-
-    #[test]
-    fn subject_schedule_only_confirms_empty_items_with_coverage() {
-        use open_sime_native::timetable::CalendarRange;
-        let today = "2026-10-12".parse().unwrap();
-        let week = CalendarRange::school_week(today).unwrap();
-        let timetable = Timetable::verify(week, []).unwrap();
-        let subjects = [subject("Matematică", "Profesor de test", Period::First)];
-        let locale = Locale::Ro;
-        for (ready, loading) in [(false, false), (false, true), (true, false)] {
-            let ctx = egui::Context::default();
-            appearance::apply(&ctx);
-            let source = SubjectSources {
-                student: "synthetic",
-                current_period: Period::First,
-                subjects: &subjects,
-                homework: ready.then_some(&[]),
-                timetable: ready.then_some(&timetable),
-                attendance: None,
-            };
-            let output = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    subject_schedule(
-                        ui,
-                        source.details("synthetic", "Matematică").unwrap(),
-                        &DetailSources {
-                            timetable: source.timetable,
-                            overview_pending: loading,
-                            timetable_pending: loading,
-                            ..Default::default()
-                        },
-                        today,
-                        Palette::current(ctx),
-                    );
-                });
-            });
-            let text = output
-                .shapes
-                .iter()
-                .filter_map(|item| match &item.shape {
-                    egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                text.contains(&locale.text(Message::SubjectHomeworkEmpty)),
-                ready
-            );
-            assert_eq!(
-                text.contains(&locale.text(Message::SubjectWeekEmpty)),
-                ready
-            );
-            assert_eq!(
-                text.contains(&locale.text(Message::SubjectUnavailable)),
-                !ready && !loading
-            );
-            assert_eq!(text.contains(&locale.text(Message::SyncSyncing)), loading);
-            assert_eq!(
-                text.contains(&locale.text(Message::ScheduleLoading)),
-                loading
-            );
-            let (start, end) = week.bounds();
-            let period = locale.format(
-                Message::SubjectWeekCoverage,
-                &[
-                    ("start", locale.short_date(start)),
-                    ("end", locale.short_date(end)),
-                ],
-            );
-            assert_eq!(text.contains(&period.as_str()), ready);
-        }
     }
 
     #[test]
