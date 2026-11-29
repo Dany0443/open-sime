@@ -181,15 +181,18 @@ fn subject_sort_key(label: &str) -> String {
         .collect()
 }
 
+fn column_widths(width: f32, gutter: f32, weights: [f32; 4]) -> [f32; 4] {
+    let cell_space = (width - 3.0 * gutter).max(0.0);
+    weights.map(|weight| cell_space * weight)
+}
+
 fn table_row(ui: &mut egui::Ui, weights: [f32; 4], add_cells: impl FnOnce(&mut [egui::Ui; 4])) {
     let spacing = ui.spacing().item_spacing.x;
     let width = ui.available_width();
-    let cell_space = (width - 3.0 * spacing).max(0.0);
     let start = ui.cursor().min;
     let bottom = ui.max_rect().bottom();
     let mut left = start.x;
-    let mut cells = weights.map(|weight| {
-        let cell_width = cell_space * weight;
+    let mut cells = column_widths(width, spacing, weights).map(|cell_width| {
         let rect = egui::Rect::from_min_max(
             egui::pos2(left, start.y),
             egui::pos2(left + cell_width, bottom),
@@ -209,6 +212,127 @@ fn table_row(ui: &mut egui::Ui, weights: [f32; 4], add_cells: impl FnOnce(&mut [
         .map(|cell| cell.min_size().y)
         .fold(0.0, f32::max);
     ui.advance_cursor_after_rect(egui::Rect::from_min_size(start, egui::vec2(width, height)));
+}
+
+struct GradeTableHeader {
+    id: egui::Id,
+    natural: egui::Rect,
+    cells: [(f32, Arc<egui::Galley>); 4],
+}
+
+impl GradeTableHeader {
+    const PADDING: egui::Vec2 = egui::vec2(16.0, 12.0);
+
+    fn reserve(ui: &mut egui::Ui, weights: [f32; 4], locale: Locale, p: Palette) -> Self {
+        let width = ui.available_width();
+        let gutter = ui.spacing().item_spacing.x;
+        let widths = column_widths(width - 2.0 * Self::PADDING.x, gutter, weights);
+        let mut left = Self::PADDING.x;
+        let mut height: f32 = 0.0;
+        let labels = [
+            Message::Discipline,
+            Message::Semester1Marks,
+            Message::Semester2Marks,
+            Message::SubjectUnknownPeriod,
+        ]
+        .map(|message| locale.text(message));
+        let cells = std::array::from_fn(|index| {
+            let width = widths[index];
+            let label = labels[index];
+            let galley = egui::WidgetText::from(appearance::display(label, 12.0).color(p.muted))
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Wrap),
+                    width,
+                    egui::TextStyle::Body,
+                );
+            let cell = (left, galley);
+            left += width + gutter;
+            height = height.max(cell.1.size().y);
+            cell
+        });
+        let (natural, response) = ui.allocate_exact_size(
+            egui::vec2(width, height + 2.0 * Self::PADDING.y),
+            egui::Sense::hover(),
+        );
+        let header = Self {
+            id: response.id,
+            natural,
+            cells,
+        };
+        for (index, (x, galley)) in header.cells.iter().enumerate() {
+            let position = natural.min + egui::vec2(*x, Self::PADDING.y);
+            let label = ui.interact(
+                egui::Rect::from_min_size(position, galley.size()),
+                header.id.with(index),
+                egui::Sense::hover(),
+            );
+            let name = galley.job.text.as_str();
+            label.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, name));
+            ui.ctx().accesskit_node_builder(label.id, |node| {
+                node.set_role(egui::accesskit::Role::ColumnHeader);
+                node.set_label(name);
+                node.clear_value();
+            });
+        }
+        header
+    }
+
+    fn row_clip(&self, mut viewport: egui::Rect) -> egui::Rect {
+        if self.natural.top() < viewport.top() {
+            viewport.min.y = (viewport.top() + self.natural.height()).min(viewport.bottom());
+        }
+        viewport
+    }
+
+    fn paint(self, ui: &egui::Ui, table_bottom: f32, p: Palette) {
+        let top = self
+            .natural
+            .top()
+            .max(ui.clip_rect().top())
+            .min(table_bottom - self.natural.height());
+        let rect = self
+            .natural
+            .translate(egui::vec2(0.0, top - self.natural.top()));
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let pinned = top > self.natural.top();
+        let rounding = if pinned {
+            egui::CornerRadius::ZERO
+        } else {
+            egui::CornerRadius {
+                nw: 23,
+                ne: 23,
+                sw: 0,
+                se: 0,
+            }
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, rounding, p.high);
+        if pinned {
+            painter.line_segment(
+                [rect.left_bottom(), rect.right_bottom()],
+                Stroke::new(1.0_f32, p.divider),
+            );
+        }
+        for (index, (x, galley)) in self.cells.into_iter().enumerate() {
+            let pos = rect.min + egui::vec2(x, Self::PADDING.y);
+            if pinned {
+                let bounds = egui::Rect::from_min_size(pos, galley.size());
+                ui.ctx()
+                    .accesskit_node_builder(self.id.with(index), |node| {
+                        node.set_bounds(egui::accesskit::Rect {
+                            x0: bounds.min.x.into(),
+                            y0: bounds.min.y.into(),
+                            x1: bounds.max.x.into(),
+                            y1: bounds.max.y.into(),
+                        });
+                    });
+            }
+            painter.galley(pos, galley, p.muted);
+        }
+    }
 }
 
 pub fn grades(
@@ -274,30 +398,9 @@ pub fn grades(
                         _ => [0.34, 0.24, 0.24, 0.18],
                     }
                 };
-                egui::Frame::new()
-                    .fill(p.high)
-                    .corner_radius(egui::CornerRadius {
-                        nw: 23,
-                        ne: 23,
-                        sw: 0,
-                        se: 0,
-                    })
-                    .inner_margin(egui::Margin::symmetric(16, 12))
-                    .show(ui, |ui| {
-                        table_row(ui, columns, |cols| {
-                            cols[0].label(
-                                appearance::display(locale.text(Message::Discipline), 12.0)
-                                    .color(p.muted),
-                            );
-                            for (col, title) in cols[1..].iter_mut().zip([
-                                locale.text(Message::Semester1Marks),
-                                locale.text(Message::Semester2Marks),
-                                locale.text(Message::SubjectUnknownPeriod),
-                            ]) {
-                                col.label(appearance::display(title, 12.0).color(p.muted));
-                            }
-                        });
-                    });
+                let header = GradeTableHeader::reserve(ui, columns, locale, p);
+                let viewport = ui.clip_rect();
+                ui.set_clip_rect(header.row_clip(viewport));
                 for (i, row) in rows.iter().enumerate() {
                     ui.add(egui::Separator::default().spacing(1.0));
                     let background = if i % 2 == 0 { p.low } else { p.container };
@@ -345,6 +448,8 @@ pub fn grades(
                         surface.paint(ui);
                     }
                 }
+                ui.set_clip_rect(viewport);
+                header.paint(ui, ui.min_rect().bottom(), p);
             });
     } else {
         for row in &rows {
@@ -1562,6 +1667,78 @@ mod tests {
                 .iter()
                 .any(|(_, node)| { node.value() == Some("Grade 7, Tuesday, 24 November") })
         );
+    }
+
+    #[test]
+    fn wide_grade_headers_stay_at_the_viewport_edge_until_the_table_ends() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        Locale::En.apply(&ctx);
+        ctx.enable_accesskit();
+        let book = Gradebook::new(
+            Ok((1..=12)
+                .map(|index| {
+                    subject(
+                        &format!("Synthetic subject {index:02}"),
+                        "Teacher",
+                        Period::First,
+                    )
+                })
+                .collect()),
+            Ok(vec![]),
+        );
+        let frame = |offset| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 318.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        egui::ScrollArea::vertical()
+                            .vertical_scroll_offset(offset)
+                            .show(ui, |ui| {
+                                grades(ui, &book, false);
+                                ui.add_space(1000.0);
+                            });
+                    });
+                },
+            )
+        };
+        let visible_header = |frame: &egui::FullOutput| {
+            frame.shapes.iter().find_map(|item| match &item.shape {
+                egui::Shape::Text(text)
+                    if text.galley.job.text == Locale::En.text(Message::Semester1Marks)
+                        && item.clip_rect.contains(text.pos) =>
+                {
+                    Some((text.pos, item.clip_rect.top()))
+                }
+                _ => None,
+            })
+        };
+        let (top, _) = visible_header(&frame(0.0)).unwrap();
+        let output = frame(245.0);
+        let (scrolled, clip_top) =
+            visible_header(&output).expect("semester heading must stay visible");
+        assert!((scrolled.x - top.x).abs() < 0.5);
+        assert!((scrolled.y - clip_top - 12.0).abs() < 0.5);
+        assert_eq!(visible_header(&frame(435.0)).unwrap().0, scrolled);
+        let tree = output.platform_output.accesskit_update.unwrap();
+        let headers: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == egui::accesskit::Role::ColumnHeader)
+            .collect();
+        assert_eq!(headers.len(), 4);
+        let (_, first) = headers
+            .iter()
+            .find(|(_, node)| node.label() == Some(Locale::En.text(Message::Semester1Marks)))
+            .unwrap();
+        assert!((first.bounds().unwrap().y0 - f64::from(scrolled.y)).abs() < 0.5);
+        assert!(visible_header(&frame(1230.0)).is_none());
     }
 
     #[test]
