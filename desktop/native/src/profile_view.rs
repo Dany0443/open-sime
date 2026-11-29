@@ -86,6 +86,10 @@ pub fn profile(
         .or(roster_name)
         .unwrap_or_else(|| locale.text(Message::RoleStudent));
     let name = title_case(name);
+    let birth = profile.birth_date.map(|date| {
+        let (month, day) = date.month_and_day();
+        format!("{day:02}.{month:02}.{:04}", date.year())
+    });
     card(ui, p.primary_container, 44, 28, p, |ui| {
         let title_size = (ui.ctx().content_rect().width() * 0.06).clamp(28.0, 40.0);
         let title = appearance::display(&name, title_size).color(p.on_primary_container);
@@ -117,6 +121,19 @@ pub fn profile(
                     }
                 });
             }
+            if let Some(birth) = &birth {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "{} · {birth}",
+                            locale.text(Message::BirthDateLabel)
+                        ))
+                        .size(14.0)
+                        .color(p.on_primary_container),
+                    )
+                    .wrap(),
+                );
+            }
         };
         if ui.available_width() >= 104.0 + 24.0 + title_width {
             ui.horizontal(|ui| {
@@ -131,15 +148,10 @@ pub fn profile(
         }
     });
 
-    let birth = profile.birth_date.map(|date| {
-        let (month, day) = date.month_and_day();
-        format!("{day:02}.{month:02}.{:04}", date.year())
-    });
     let fields: Vec<_> = [
         (Message::SchoolLabel, profile.school_name.as_deref()),
         (Message::ClassMasterLabel, profile.class_master.as_deref()),
         (Message::StudyYearLabel, profile.study_year.as_deref()),
-        (Message::BirthDateLabel, birth.as_deref()),
     ]
     .into_iter()
     .filter_map(|(label, value)| Some((label, value?)))
@@ -150,9 +162,11 @@ pub fn profile(
             ui.columns(columns, |cols| {
                 for (ui, &(label, value)) in cols.iter_mut().zip(row) {
                     card(ui, p.low, 16, egui::Margin::symmetric(18, 14), p, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(appearance::display(locale.text(label), 13.0).color(p.muted));
-                        ui.label(appearance::display(value, 15.0));
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(appearance::display(locale.text(label), 13.0).color(p.muted));
+                            ui.add(egui::Label::new(appearance::display(value, 15.0)).wrap());
+                        });
                     });
                 }
             });
@@ -231,16 +245,36 @@ pub fn profile(
                         });
                     });
                     if !teacher.subjects.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            for &subject in &teacher.subjects {
-                                chip(ui, subject, p.highest, p.muted);
-                            }
-                        });
+                        teacher_subjects(ui, &teacher.subjects, p);
                     }
                 });
             }
         });
     }
+}
+
+fn teacher_subjects(ui: &mut egui::Ui, subjects: &BTreeSet<&str>, p: Palette) {
+    // Measure each whole chip before placing it so the row wraps between chips.
+    let padding = egui::vec2(9.0, 4.0);
+    let max_width = (ui.available_width() - 2.0 * padding.x).max(1.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for &subject in subjects {
+            let text = egui::WidgetText::from(appearance::display(subject, 12.0).color(p.muted))
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Wrap),
+                    max_width,
+                    egui::TextStyle::Body,
+                );
+            let (rect, response) =
+                ui.allocate_exact_size(text.size() + 2.0 * padding, egui::Sense::hover());
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, subject));
+            ui.painter().rect_filled(rect, 13, p.highest);
+            ui.painter().galley(rect.min + padding, text, p.muted);
+        }
+    });
 }
 
 fn avatar(ui: &mut egui::Ui, name: &str, index: usize, size: f32, p: Palette) {
@@ -411,6 +445,86 @@ mod tests {
             assert!(visible(expected));
             assert!(!visible(superseded));
         }
+    }
+
+    #[test]
+    fn birthday_follows_class_and_school_name_wraps_without_justification() {
+        use open_sime_native::portal::{client::OverviewDocuments, documents::Documents};
+
+        let mut overview = Documents
+            .overview(include_str!(
+                "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+            ))
+            .unwrap()
+            .data;
+        overview.profile.class_name = Some("8Z".into());
+        overview.profile.birth_date = Some("2012-06-03".parse().unwrap());
+        let school = "Synthetic Technical School of Sciences and Arts";
+        overview.profile.school_name = Some(school.into());
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(680.0, 680.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    profile(ui, &overview, None, 0, View::Idle, View::Idle);
+                });
+            },
+        );
+        let text = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Text(text) if text.galley.job.text.ends_with(label) => Some(text),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let school = text(school);
+        assert!(!school.galley.job.justify);
+        assert!(school.galley.rows.len() > 1);
+        assert!(text("8Z").pos.y < text("03.06.2012").pos.y);
+        assert!(text("03.06.2012").pos.y < school.pos.y);
+    }
+
+    #[test]
+    fn teacher_subjects_wrap_as_whole_chips() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let subjects = BTreeSet::from([
+            "Applied Chemistry",
+            "Classroom Management",
+            "Environmental Sciences",
+        ]);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(250.0, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| teacher_subjects(ui, &subjects, Palette::current(ctx)),
+                );
+            });
+        });
+        let rows: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) if subjects.contains(text.galley.job.text.as_str()) => {
+                    assert_eq!(text.galley.rows.len(), 1);
+                    Some(text.pos.y)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[2] > rows[0]);
     }
 
     #[test]

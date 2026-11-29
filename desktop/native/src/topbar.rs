@@ -33,10 +33,6 @@ pub fn sync_progress(ui: &mut egui::Ui, running: bool) {
     });
     let painter = ui.painter().with_clip_rect(track);
     painter.rect_filled(track, 0, palette.highest);
-    if appearance::options(ui.ctx()).reduce_motion {
-        painter.rect_filled(track, 0, palette.primary.gamma_multiply(0.40));
-        return;
-    }
 
     let now = ui.input(|input| input.time);
     let started = ui
@@ -150,15 +146,13 @@ fn control(ui: &mut egui::Ui, label: &str, tonal: bool, p: Palette) -> Response 
     } else {
         Color32::TRANSPARENT
     };
-    let reduced = appearance::options(ui.ctx()).reduce_motion;
     let hover = motion::selection(
         ui.ctx(),
         response.id.with("hover"),
         response.hovered(),
         motion::EFFECTS,
-        reduced,
     );
-    let radius = motion::press_radius(ui.ctx(), &response, 24.0, 8.0, reduced);
+    let radius = motion::press_radius(ui.ctx(), &response, 24.0, 8.0);
     let border = if response.has_focus() {
         Stroke::new(2.0_f32, p.primary)
     } else {
@@ -201,14 +195,7 @@ fn account(ui: &mut egui::Ui, avatar: &str, locale: Locale, p: Palette) -> Optio
             .data_mut(|data| data.insert_temp(motion_id, motion::Spring::new(now, false)));
     }
     let gap = if opening || opened {
-        6.0 * motion::selection(
-            ui.ctx(),
-            motion_id,
-            true,
-            motion::FAST_SPATIAL,
-            appearance::options(ui.ctx()).reduce_motion,
-        )
-        .clamp(0.0, 1.0)
+        6.0 * motion::selection(ui.ctx(), motion_id, true, motion::FAST_SPATIAL).clamp(0.0, 1.0)
     } else {
         6.0
     };
@@ -315,7 +302,6 @@ fn menu_item(ui: &mut egui::Ui, label: &str, icon: Icon, p: Palette) -> Response
         response.id.with("highlight"),
         response.hovered() || response.has_focus(),
         motion::EFFECTS,
-        appearance::options(ui.ctx()).reduce_motion,
     )
     .clamp(0.0, 1.0);
     painter.rect(
@@ -475,65 +461,54 @@ mod tests {
     }
 
     #[test]
-    fn sync_indicator_is_indeterminate_and_respects_reduced_motion() {
-        for reduce_motion in [false, true] {
-            let ctx = egui::Context::default();
-            appearance::configure(
-                &ctx,
-                appearance::AppearanceOptions {
-                    reduce_motion,
+    fn sync_indicator_is_indeterminate() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let frame = |time, running| {
+            let mut track = None;
+            let output = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
                     ..Default::default()
                 },
-            );
-            ctx.enable_accesskit();
-            let frame = |time, running| {
-                let mut track = None;
-                let output = ctx.run(
-                    egui::RawInput {
-                        time: Some(time),
-                        ..Default::default()
-                    },
-                    |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
-                            let before = ui.cursor();
-                            if running {
-                                track = Some(Rect::from_min_size(
-                                    ui.available_rect_before_wrap().min,
-                                    vec2(ui.available_width(), 3.0),
-                                ));
-                            }
-                            sync_progress(ui, running);
-                            assert_eq!(ui.cursor(), before);
-                        });
-                    },
-                );
-                let node = output
-                    .platform_output
-                    .accesskit_update
-                    .unwrap()
-                    .nodes
-                    .into_iter()
-                    .find(|(_, node)| node.role() == egui::accesskit::Role::ProgressIndicator);
-                assert_eq!(node.is_some(), running);
-                if let Some((_, node)) = node {
-                    assert_eq!(node.numeric_value(), None);
-                }
-                output
-                    .shapes
-                    .into_iter()
-                    .filter_map(|item| match item.shape {
-                        egui::Shape::Rect(shape) if Some(item.clip_rect) == track => {
-                            Some(shape.rect)
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let before = ui.cursor();
+                        if running {
+                            track = Some(Rect::from_min_size(
+                                ui.available_rect_before_wrap().min,
+                                vec2(ui.available_width(), 3.0),
+                            ));
                         }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let initial = frame(1.0, true);
-            let next = frame(1.7, true);
-            assert!(!initial.is_empty());
-            assert_eq!(initial == next, reduce_motion);
-            assert!(frame(2.0, false).is_empty());
-        }
+                        sync_progress(ui, running);
+                        assert_eq!(ui.cursor(), before);
+                    });
+                },
+            );
+            let node = output
+                .platform_output
+                .accesskit_update
+                .unwrap()
+                .nodes
+                .into_iter()
+                .find(|(_, node)| node.role() == egui::accesskit::Role::ProgressIndicator);
+            assert_eq!(node.is_some(), running);
+            if let Some((_, node)) = node {
+                assert_eq!(node.numeric_value(), None);
+            }
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|item| match item.shape {
+                    egui::Shape::Rect(shape) if Some(item.clip_rect) == track => Some(shape.rect),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let initial = frame(1.0, true);
+        let next = frame(1.7, true);
+        assert!(!initial.is_empty());
+        assert_ne!(initial, next);
+        assert!(frame(2.0, false).is_empty());
     }
 }

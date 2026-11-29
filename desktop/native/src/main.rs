@@ -57,17 +57,7 @@ enum Section {
 }
 
 impl Section {
-    fn title(self, locale: Locale, simple: bool) -> &'static str {
-        if simple {
-            return locale.text(match self {
-                Self::Home => Message::TabHome,
-                Self::Timetable => Message::SimpleTabTimetable,
-                Self::Grades => Message::SimpleTabGrades,
-                Self::Attendance => Message::SimpleTabAttendance,
-                Self::Homework => Message::SimpleTabHomework,
-                Self::Profile => Message::SimpleTabProfile,
-            });
-        }
+    fn title(self, locale: Locale) -> &'static str {
         match self {
             Self::Home => locale.text(Message::TabHome),
             Self::Timetable => locale.text(Message::TabTimetable),
@@ -88,7 +78,7 @@ struct OpenSubject {
 
 struct SectionEntrance {
     section: Section,
-    spring: Option<motion::Spring>,
+    springs: Option<[motion::Spring; 2]>,
 }
 
 struct Desktop {
@@ -223,23 +213,20 @@ impl Desktop {
     fn login(&mut self, ui: &mut egui::Ui) {
         let p = Palette::current(ui.ctx());
         let bounds = ui.max_rect();
-        if !appearance::options(ui.ctx()).simple {
-            appearance::scallop(
-                ui.painter(),
-                bounds.left_top() + egui::vec2(80.0, 100.0),
-                272.0,
-                p.primary_container,
-            );
-            appearance::scallop(
-                ui.painter(),
-                bounds.right_bottom() - egui::vec2(70.0, 60.0),
-                224.0,
-                p.tertiary_container,
-            );
-        }
+        appearance::scallop(
+            ui.painter(),
+            bounds.left_top() + egui::vec2(80.0, 100.0),
+            272.0,
+            p.primary_container,
+        );
+        appearance::scallop(
+            ui.painter(),
+            bounds.right_bottom() - egui::vec2(70.0, 60.0),
+            224.0,
+            p.tertiary_container,
+        );
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .animated(!appearance::options(ui.ctx()).reduce_motion)
             .show(ui, |ui| {
                 ui.add_space(((bounds.height() - 514.0) * 0.5).max(20.0));
                 ui.vertical_centered(|ui| {
@@ -309,7 +296,6 @@ impl Desktop {
         ui.add_space(10.0);
         let busy = self.agenda.account_state() == AccountState::SigningIn;
         let wait = self.agenda.retry_after();
-        let simple = appearance::options(ui.ctx()).simple;
         ui.add_enabled_ui(!busy, |ui| {
             let width = ui.available_width();
             let missing = self.error == Some(Message::AuthMissing);
@@ -372,7 +358,7 @@ impl Desktop {
                             25,
                         )
                         .stroke(p.control_border())
-                        .min_size(egui::vec2(width, if simple { 64.0 } else { 50.0 })),
+                        .min_size(egui::vec2(width, 50.0)),
                     )
                 })
                 .inner;
@@ -516,7 +502,6 @@ impl Desktop {
         } else {
             None
         };
-        let simple = appearance::options(ui.ctx()).simple;
         let seconds = unix_seconds();
         let now = school_clock(seconds);
         let today_schedule = CalendarRange::school_week(now.day)
@@ -547,7 +532,7 @@ impl Desktop {
         );
         let action = topbar::show(
             ui,
-            self.section.title(locale, simple),
+            self.section.title(locale),
             subtitle.as_deref(),
             avatar,
             offline,
@@ -631,23 +616,23 @@ impl Desktop {
                 verified(self.agenda.visible_data(&query)),
                 Some(PortalData::Overview(_))
             );
-        let (entering, entrance) = view_entrance(
+        let (entering, opacity, offset) = view_entrance(
             ui.ctx(),
             self.section,
             home_ready,
             &mut self.section_entered,
         );
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt((self.section, query, &student, viewed_day))
-            .animated(!appearance::options(ui.ctx()).reduce_motion);
+        let mut scroll =
+            egui::ScrollArea::vertical().id_salt((self.section, query, &student, viewed_day));
         if std::mem::take(&mut self.scroll_to_top) || entering {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
         let selected = scroll
             .show(ui, |ui| {
-                if self.section != Section::Home && entrance < 1.0 {
-                    ui.multiply_opacity(entrance);
+                if opacity < 1.0 {
+                    ui.multiply_opacity(opacity);
                 }
+                ui.add_space(offset);
                 if self.section == Section::Home {
                     let overview = self.agenda.visible_data(&query);
                     match overview {
@@ -673,8 +658,7 @@ impl Desktop {
                     };
                     let schedule =
                         today_schedule.map_or(View::Idle, |query| self.agenda.visible_data(&query));
-                    if let Some(destination) =
-                        home_view::home(ui, overview, schedule, grades, now, entrance)
+                    if let Some(destination) = home_view::home(ui, overview, schedule, grades, now)
                     {
                         self.section = match destination {
                             home_view::Destination::Grades => Section::Grades,
@@ -951,35 +935,35 @@ fn view_entrance(
     section: Section,
     has_content: bool,
     entered: &mut Option<SectionEntrance>,
-) -> (bool, f32) {
+) -> (bool, f32, f32) {
     let entering = !entered
         .as_ref()
         .is_some_and(|previous| previous.section == section);
     if entering {
         *entered = Some(SectionEntrance {
             section,
-            spring: None,
+            springs: None,
         });
     }
     if !has_content {
-        return (entering, 1.0);
+        return (entering, 1.0, 0.0);
     }
     let now = ctx.input(|input| input.time);
-    let spring = entered
+    let [position, opacity] = entered
         .as_mut()
         .expect("active section")
-        .spring
-        .get_or_insert_with(|| motion::Spring::new(now, false));
-    let progress = spring.sample(
-        now,
-        true,
-        motion::EFFECTS,
-        appearance::options(ctx).reduce_motion,
-    );
-    if spring.moving() {
+        .springs
+        .get_or_insert_with(|| [motion::Spring::new(now, false); 2]);
+    let offset = position.sample(now, true, motion::SPATIAL);
+    let fade = opacity.sample(now, true, motion::EFFECTS);
+    if position.moving() || opacity.moving() {
         ctx.request_repaint();
     }
-    (entering, egui::lerp(0.84..=1.0, progress.clamp(0.0, 1.0)))
+    (
+        entering,
+        egui::lerp(0.86..=1.0, fade.clamp(0.0, 1.0)),
+        8.0 * (1.0 - offset.clamp(0.0, 1.0)),
+    )
 }
 
 fn focus_login_field(field: &egui::Response) {
@@ -1056,14 +1040,14 @@ fn login_field(
     );
     // Move the label clear of entered text even if typing starts mid-animation.
     let filled = !value.is_empty();
-    let lift = motion::selection(
+    let progress = motion::selection(
         ui.ctx(),
         input.id.with("label"),
         input.has_focus() || filled,
         motion::FAST_SPATIAL,
-        filled || appearance::options(ui.ctx()).reduce_motion,
     )
     .clamp(0.0, 1.0);
+    let lift = if filled { 1.0 } else { progress };
     let label_color = if invalid {
         p.error
     } else if focused {
@@ -1173,17 +1157,12 @@ impl eframe::App for Desktop {
             self.scroll_to_top = true;
         }
         let p = Palette::current(ctx);
-        let inset = if ctx.content_rect().width() < 600.0 {
-            12
-        } else {
-            24
-        };
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(p.surface)
                     .inner_margin(if signed_in {
-                        egui::Margin::symmetric(inset, 12)
+                        egui::Margin::symmetric(24, 12)
                     } else {
                         egui::Margin::ZERO
                     }),
@@ -1292,8 +1271,8 @@ fn main() -> eframe::Result {
     let render_result = Rc::clone(&rendered);
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("md.sime.opensime.native")
-        .with_inner_size([1000.0, 720.0])
-        .with_min_inner_size([380.0, 540.0]);
+        .with_inner_size([1216.0, 724.0])
+        .with_min_inner_size([960.0, 620.0]);
     let viewport =
         match eframe::icon_data::from_png_bytes(include_bytes!("../../src-tauri/icons/icon.png")) {
             Ok(icon) => viewport.with_icon(icon),
@@ -1429,17 +1408,11 @@ fn compact_sign_in_scrolls_a_focused_submit_button_into_view() {
         settings::Settings::in_memory(&ctx),
         Some(PathBuf::from("synthetic-session.enc")),
     );
-    appearance::configure(
-        &ctx,
-        appearance::AppearanceOptions {
-            reduce_motion: true,
-            ..Default::default()
-        },
-    );
     ctx.enable_accesskit();
-    let mut frame = |events| {
+    let mut frame = |time, events| {
         ctx.run(
             egui::RawInput {
+                time: Some(time),
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(380.0, 540.0),
@@ -1460,14 +1433,18 @@ fn compact_sign_in_scrolls_a_focused_submit_button_into_view() {
         let (id, node) = tree.nodes.iter().find(|(_, node)| is_submit(node)).unwrap();
         (*id, node.bounds().unwrap())
     };
-    let (id, initial) = submit(&frame(vec![]));
+    let (id, initial) = submit(&frame(0.0, vec![]));
     assert!(initial.y1 > 540.0);
-    frame(vec![egui::Event::AccessKitActionRequest(ActionRequest {
-        action: Action::Focus,
-        target: id,
-        data: None,
-    })]);
-    let scrolled = frame(vec![]);
+    frame(
+        0.1,
+        vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Focus,
+            target: id,
+            data: None,
+        })],
+    );
+    frame(0.3, vec![]);
+    let scrolled = frame(0.6, vec![]);
     assert_eq!(scrolled.focus, id);
     let bounds = submit(&scrolled).1;
     assert!(
@@ -1677,11 +1654,11 @@ fn startup_prioritizes_the_open_page_and_includes_both_grade_reports() {
 
 #[cfg(test)]
 #[test]
-fn view_entrance_runs_once_per_section_and_respects_reduced_motion() {
+fn view_entrance_reveals_ready_pages_with_a_short_slide() {
     let ctx = egui::Context::default();
     let mut entered = None;
     let mut frame = |time, section, has_content| {
-        let mut result = (false, -1.0);
+        let mut result = (false, -1.0, -1.0);
         let _ = ctx.run(
             egui::RawInput {
                 time: Some(time),
@@ -1691,25 +1668,19 @@ fn view_entrance_runs_once_per_section_and_respects_reduced_motion() {
         );
         result
     };
-    assert_eq!(frame(0.0, Section::Home, false), (true, 1.0));
-    assert_eq!(frame(0.9, Section::Home, false), (false, 1.0));
-    assert_eq!(frame(1.0, Section::Home, true), (false, 0.84));
-    let (entering, halfway) = frame(1.11, Section::Home, true);
+    assert_eq!(frame(0.0, Section::Home, false), (true, 1.0, 0.0));
+    assert_eq!(frame(0.9, Section::Home, false), (false, 1.0, 0.0));
+    assert_eq!(frame(1.0, Section::Home, true), (false, 0.86, 8.0));
+    let (entering, halfway, offset) = frame(1.11, Section::Home, true);
     assert!(!entering);
     assert!((0.98..1.0).contains(&halfway));
-    assert_eq!(frame(1.25, Section::Home, true), (false, 1.0));
-    assert_eq!(frame(1.35, Section::Home, true), (false, 1.0));
-    assert_eq!(frame(1.36, Section::Grades, true), (true, 0.84));
+    assert!((0.0..8.0).contains(&offset));
+    assert_eq!(frame(1.6, Section::Home, true), (false, 1.0, 0.0));
+    assert_eq!(frame(1.65, Section::Home, true), (false, 1.0, 0.0));
+    assert_eq!(frame(1.66, Section::Grades, true), (true, 0.86, 8.0));
 
-    appearance::configure(
-        &ctx,
-        appearance::AppearanceOptions {
-            reduce_motion: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(frame(1.37, Section::Home, false), (true, 1.0));
-    assert_eq!(frame(1.38, Section::Home, true), (false, 1.0));
+    assert_eq!(frame(1.67, Section::Home, false), (true, 1.0, 0.0));
+    assert_eq!(frame(1.68, Section::Home, true), (false, 0.86, 8.0));
 }
 
 #[cfg(test)]
@@ -1717,27 +1688,26 @@ fn view_entrance_runs_once_per_section_and_respects_reduced_motion() {
 fn sign_in_labels_remain_visible_above_entered_text() {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
-    appearance::configure(
-        &ctx,
-        appearance::AppearanceOptions {
-            reduce_motion: true,
-            ..Default::default()
-        },
-    );
     let label = "Nume de utilizator";
-    let render = |value: &mut String, request_focus| {
+    let render = |time, value: &mut String, request_focus| {
         let mut field = egui::Id::NULL;
         let mut top = 0.0;
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let response = login_field(ui, label, false, value, None);
-                field = response.id;
-                top = response.rect.top();
-                if request_focus {
-                    response.request_focus();
-                }
-            });
-        });
+        let output = ctx.run(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = login_field(ui, label, false, value, None);
+                    field = response.id;
+                    top = response.rect.top();
+                    if request_focus {
+                        response.request_focus();
+                    }
+                });
+            },
+        );
         (field, top, output)
     };
     let position = |output: &egui::FullOutput, content| {
@@ -1753,7 +1723,7 @@ fn sign_in_labels_remain_visible_above_entered_text() {
     };
 
     let mut value = String::new();
-    let (field, top, empty) = render(&mut value, true);
+    let (field, top, empty) = render(0.0, &mut value, true);
     assert_eq!(position(&empty, label) - top, 17.0);
     assert!(
         empty
@@ -1764,12 +1734,13 @@ fn sign_in_labels_remain_visible_above_entered_text() {
             .iter()
             .any(|(id, node)| id.0 == field.value() && node.label() == Some(label))
     );
-    let (field, top, focused) = render(&mut value, false);
+    render(0.05, &mut value, false);
+    let (field, top, focused) = render(0.6, &mut value, false);
     assert_eq!(position(&focused, label) - top, 6.0);
 
     ctx.memory_mut(|memory| memory.surrender_focus(field));
     value = "Elev Sintetic".into();
-    let (_, _, filled) = render(&mut value, false);
+    let (_, _, filled) = render(0.61, &mut value, false);
     assert!(position(&filled, label) < position(&filled, "Elev Sintetic"));
 }
 

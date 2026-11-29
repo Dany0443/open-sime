@@ -31,7 +31,6 @@ pub fn home(
     schedule: View<'_, PortalData>,
     grades: Option<&Gradebook>,
     now: SchoolClock,
-    entrance: f32,
 ) -> Option<Destination> {
     let locale = Locale::current(ui.ctx());
     let p = Palette::current(ui.ctx());
@@ -61,13 +60,9 @@ pub fn home(
     if pending && grades.is_none() {
         appearance::loading_surface(ui, 160.0);
     } else {
-        ui.scope(|ui| {
-            ui.multiply_opacity(entrance);
-            metrics(ui, overview, reports, recent.first().copied(), p);
-        });
+        metrics(ui, overview, reports, recent.first().copied(), p);
     }
     let previews = |ui: &mut egui::Ui| {
-        ui.multiply_opacity(entrance);
         let grades = if pending && recent.is_empty() {
             appearance::loading_surface(ui, 220.0);
             false
@@ -346,11 +341,7 @@ fn live(ui: &mut egui::Ui, schedule: &View<'_, PortalData>, now: SchoolClock, p:
                                 appearance::display(hour(lesson.start_minute), 15.0).color(text),
                             );
                             ui.add_space(8.0);
-                            if let Some(room) = lesson
-                                .room
-                                .as_ref()
-                                .filter(|_| !appearance::options(ui.ctx()).simple)
-                            {
+                            if let Some(room) = &lesson.room {
                                 let room_space = (ui.available_width() * 0.2).clamp(18.0, 56.0);
                                 let width = (ui.available_width() - room_space - 12.0).max(0.0);
                                 ui.allocate_ui_with_layout(
@@ -415,8 +406,7 @@ fn lesson_header(
 
 fn lesson_body(ui: &mut egui::Ui, lesson: &Lesson, size: f32, text: Color32) {
     ui.label(appearance::display(&lesson.subject, size).color(text));
-    if !appearance::options(ui.ctx()).simple && (lesson.room.is_some() || lesson.teacher.is_some())
-    {
+    if lesson.room.is_some() || lesson.teacher.is_some() {
         ui.horizontal_wrapped(|ui| {
             if let Some(room) = &lesson.room {
                 schedule_view::meta(ui, room, true, text);
@@ -480,11 +470,8 @@ fn metrics(
                 se: 44,
             },
             |ui| {
-                if !appearance::options(ui.ctx()).simple {
-                    // Static decoration keeps the dashboard at rest when idle.
-                    let at = ui.max_rect().right_top() + egui::vec2(-55.0, 47.0);
-                    appearance::scallop(ui.painter(), at, 55.0, p.primary.gamma_multiply(0.16));
-                }
+                let at = ui.max_rect().right_top() + egui::vec2(-55.0, 47.0);
+                appearance::scallop(ui.painter(), at, 55.0, p.primary.gamma_multiply(0.16));
                 ui.label(
                     appearance::display(locale.text(Message::GeneralAverageEstimated), 14.0)
                         .color(p.on_primary_container),
@@ -1182,7 +1169,7 @@ mod tests {
                             }
                         };
                         crate::topbar::sync_progress(ui, loading);
-                        home(ui, overview, View::Idle, None, now, 1.0);
+                        home(ui, overview, View::Idle, None, now);
                     });
                 },
             )

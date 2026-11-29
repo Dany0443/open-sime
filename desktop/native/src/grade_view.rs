@@ -327,11 +327,10 @@ pub fn grades(
                     });
                     let response = surface.allocate_space(ui);
                     if ui.is_rect_visible(response.rect) {
-                        let options = appearance::options(ui.ctx());
                         let amount = ui.ctx().animate_bool_with_time(
                             response.id,
                             ui.rect_contains_pointer(response.rect),
-                            if options.reduce_motion { 0.0 } else { 0.16 },
+                            0.16,
                         );
                         surface.frame.fill = egui::lerp(
                             egui::Rgba::from(background)..=egui::Rgba::from(p.high),
@@ -553,6 +552,14 @@ pub(crate) fn subject_button(
             )
         })
         .inner;
+    style_subject_action(ui, &response, label, p);
+    response
+}
+
+fn style_subject_action(ui: &egui::Ui, response: &egui::Response, label: &str, p: Palette) {
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
+    });
     if response.gained_focus() && !ui.clip_rect().contains_rect(response.rect) {
         response.scroll_to_me(None);
     }
@@ -567,7 +574,6 @@ pub(crate) fn subject_button(
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_has_popup(egui::accesskit::HasPopup::Dialog);
     });
-    response
 }
 
 fn subject_link(
@@ -583,46 +589,61 @@ fn subject_link(
         ui.label(appearance::display(row.label, 16.0));
         ui.label(RichText::new(locale.text(Message::UnverifiedData)).color(p.muted));
     } else {
-        ui.horizontal_wrapped(|ui| {
-            let response = subject_button(
-                ui,
-                actions.with(row.label),
-                row.label,
-                if compact { 20.0 } else { 16.0 },
-                p,
-            );
-            if response.clicked() {
-                opened = Some(response.id);
-            }
-            let scale_label = if row.uses_descriptors() {
-                Some((Message::ScaleDescriptors, Message::ScaleDescriptorsAria))
-            } else if row.uses_qualifiers() {
-                Some((Message::ScaleQualifiers, Message::ScaleQualifiersAria))
-            } else {
-                None
-            };
-            if let Some((name, hint)) = scale_label {
-                let text = ui.painter().layout_no_wrap(
-                    locale.text(name).to_owned(),
-                    egui::FontId::new(11.0, egui::FontFamily::Name("display".into())),
-                    p.muted,
-                );
-                let (rect, chip) = ui
-                    .allocate_exact_size(text.size() + egui::vec2(16.0, 4.0), egui::Sense::hover());
-                ui.painter().rect(
-                    rect,
-                    12,
-                    p.high,
-                    Stroke::new(1.0_f32, p.divider),
-                    egui::StrokeKind::Inside,
-                );
-                ui.painter()
-                    .galley(rect.center() - text.size() * 0.5, text, p.muted);
-                let hint = locale.text(hint);
-                chip.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, hint));
-                chip.on_hover_text(hint);
-            }
-        });
+        let key = actions.with(row.label);
+        let size = if compact { 20.0 } else { 16.0 };
+        let scale_label = if row.uses_descriptors() {
+            Some((Message::ScaleDescriptors, Message::ScaleDescriptorsAria))
+        } else if row.uses_qualifiers() {
+            Some((Message::ScaleQualifiers, Message::ScaleQualifiersAria))
+        } else {
+            None
+        };
+        let response = if let Some((name, hint)) = scale_label {
+            let action = ui
+                .scope_builder(
+                    egui::UiBuilder::new().id(key).sense(egui::Sense::click()),
+                    |ui| {
+                        ui.set_min_height(48.0);
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.add(
+                            egui::Label::new(appearance::display(row.label, size).color(p.primary))
+                                .wrap()
+                                .selectable(false),
+                        );
+                        let text = ui.painter().layout_no_wrap(
+                            locale.text(name).to_owned(),
+                            egui::FontId::new(11.0, egui::FontFamily::Name("display".into())),
+                            p.muted,
+                        );
+                        let (rect, chip) = ui.allocate_exact_size(
+                            text.size() + egui::vec2(16.0, 4.0),
+                            egui::Sense::hover(),
+                        );
+                        ui.painter().rect(
+                            rect,
+                            12,
+                            p.high,
+                            Stroke::new(1.0_f32, p.divider),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter()
+                            .galley(rect.center() - text.size() * 0.5, text, p.muted);
+                        let hint = locale.text(hint);
+                        chip.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, hint)
+                        });
+                        chip.on_hover_text(hint);
+                    },
+                )
+                .response;
+            style_subject_action(ui, &action, row.label, p);
+            action
+        } else {
+            subject_button(ui, key, row.label, size, p)
+        };
+        if response.clicked() {
+            opened = Some(response.id);
+        }
     }
     if !row.ambiguous(Period::Unknown)
         && let Some(teacher) = row.teacher()
@@ -700,12 +721,7 @@ pub fn badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette) {
 }
 
 fn regular_badge(ui: &mut egui::Ui, mark: &RecordedMark, p: Palette, with_date: bool) {
-    let (side, font) = if appearance::options(ui.ctx()).simple {
-        (48.0, 20.0)
-    } else {
-        (40.0, 18.0)
-    };
-    grade_badge(ui, mark, p, egui::Vec2::splat(side), font, with_date);
+    grade_badge(ui, mark, p, egui::Vec2::splat(40.0), 18.0, with_date);
 }
 
 pub const LARGE_BADGE_HEIGHT: f32 = 48.0;
@@ -875,8 +891,7 @@ pub fn details(
 ) -> bool {
     let opening = motion.opening();
     let now = ctx.input(|input| input.time);
-    let reduced = appearance::options(ctx).reduce_motion;
-    let frame = motion.sample(now, reduced);
+    let frame = motion.sample(now);
     if motion.closing() && frame.opacity < 0.002 {
         return true;
     }
@@ -1091,9 +1106,6 @@ pub fn details(
         });
     let close = modal.inner || modal.should_close();
     if close {
-        if reduced {
-            return true;
-        }
         motion.close(now);
         ctx.request_repaint();
     }
@@ -1445,16 +1457,9 @@ mod tests {
     }
 
     #[test]
-    fn wide_grade_rows_highlight_under_the_pointer_with_reduced_motion() {
+    fn wide_grade_rows_highlight_under_the_pointer() {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
-        appearance::configure(
-            &ctx,
-            appearance::AppearanceOptions {
-                reduce_motion: true,
-                ..Default::default()
-            },
-        );
         let book = Gradebook::new(
             Ok(vec![subject(
                 "Matematică",
@@ -1463,9 +1468,10 @@ mod tests {
             )]),
             Ok(Vec::new()),
         );
-        let draw = |events| {
+        let draw = |time, events| {
             ctx.run(
                 egui::RawInput {
+                    time: Some(time),
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
                         egui::vec2(1000.0, 600.0),
@@ -1478,7 +1484,7 @@ mod tests {
                 },
             )
         };
-        let initial = draw(Vec::new());
+        let initial = draw(0.0, Vec::new());
         let label_pos = initial
             .shapes
             .iter()
@@ -1487,7 +1493,8 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        let hovered = draw(vec![egui::Event::PointerMoved(label_pos)]);
+        draw(0.1, vec![egui::Event::PointerMoved(label_pos)]);
+        let hovered = draw(0.4, Vec::new());
         assert!(hovered.shapes.iter().any(|item| matches!(
             &item.shape,
             egui::Shape::Rect(rect)
@@ -1498,43 +1505,26 @@ mod tests {
     #[test]
     fn subject_sheet_motion_preserves_position_and_opacity_on_interrupted_open() {
         let mut motion = ModalMotion::default();
-        assert_eq!(motion.sample(0.0, false).opacity, 0.0);
-        let mid_open = motion.sample(0.08, false);
+        assert_eq!(motion.sample(0.0).opacity, 0.0);
+        let mid_open = motion.sample(0.08);
         assert!((0.0..1.0).contains(&mid_open.position));
         assert!((0.0..1.0).contains(&mid_open.opacity));
         motion.close(0.08);
-        let reversed = motion.sample(0.08, false);
+        let reversed = motion.sample(0.08);
         assert_eq!(reversed.position, mid_open.position);
         assert_eq!(reversed.opacity, mid_open.opacity);
-        let exit = motion.sample(0.16, false);
+        let exit = motion.sample(0.16);
         assert!(exit.position < mid_open.position);
         assert!(exit.opacity < mid_open.opacity);
-        let settled = motion.sample(0.7, false);
+        let settled = motion.sample(0.7);
         assert_eq!(settled.opacity, 0.0);
         assert!(!settled.moving);
-
-        let mut reduced = ModalMotion::default();
-        let snapped_open = reduced.sample(0.0, true);
-        assert_eq!(snapped_open.position, 1.0);
-        assert_eq!(snapped_open.opacity, 1.0);
-        reduced.close(0.01);
-        let snapped_closed = reduced.sample(0.01, true);
-        assert_eq!(snapped_closed.position, 0.0);
-        assert_eq!(snapped_closed.opacity, 0.0);
-        assert!(!snapped_closed.moving);
     }
 
     #[test]
     fn subject_sheet_close_is_named_and_fits_beside_long_titles() {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
-        appearance::configure(
-            &ctx,
-            appearance::AppearanceOptions {
-                reduce_motion: true,
-                ..Default::default()
-            },
-        );
         Locale::En.apply(&ctx);
         ctx.enable_accesskit();
         let name = "Synthetic subject with a long name that needs to wrap over several lines";
@@ -1689,6 +1679,38 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| grades(ui, book, false));
             },
         )
+    }
+
+    #[test]
+    fn grade_scales_sit_directly_below_the_subject_name() {
+        let mut descriptors = subject("Synthetic descriptor course", "Teacher", Period::First);
+        descriptors.scale = Scale::Descriptor;
+        let mut qualifiers = subject("Synthetic exercise", "Teacher", Period::First);
+        qualifiers.scale = Scale::Qualitative;
+        let book = Gradebook::new(Ok(vec![descriptors, qualifiers]), Ok(vec![]));
+        for width in [960.0, 1216.0] {
+            let output = render_grades(&book, width);
+            let text = |label| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|item| match &item.shape {
+                        egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            for (subject, scale) in [
+                ("Synthetic descriptor course", Message::ScaleDescriptors),
+                ("Synthetic exercise", Message::ScaleQualifiers),
+            ] {
+                let subject = text(subject);
+                let scale = text(Locale::Ro.text(scale));
+                let gap = scale.pos.y - subject.pos.y - subject.galley.size().y;
+                assert!((0.0..=9.0).contains(&gap), "gap {gap} at width {width}");
+                assert!(scale.pos.x - subject.pos.x < 12.0);
+            }
+        }
     }
 
     fn grade_focus_frame(
@@ -1912,13 +1934,6 @@ mod tests {
 
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
-        appearance::configure(
-            &ctx,
-            appearance::AppearanceOptions {
-                reduce_motion: true,
-                ..Default::default()
-            },
-        );
         Locale::En.apply(&ctx);
         let mut motion = ModalMotion::default();
         let mut render = |time| {

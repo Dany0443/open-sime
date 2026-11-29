@@ -22,8 +22,6 @@ struct Preferences {
     locale: Locale,
     dark: Option<bool>,
     high_contrast: bool,
-    reduce_motion: bool,
-    simple: bool,
 }
 
 pub struct Settings {
@@ -80,8 +78,6 @@ impl Settings {
             ctx,
             AppearanceOptions {
                 high_contrast: preferences.high_contrast,
-                reduce_motion: preferences.reduce_motion,
-                simple: preferences.simple,
             },
         );
     }
@@ -121,7 +117,7 @@ impl Settings {
         let opening = self.motion.opening();
         let closing = self.motion.closing();
         let now = ctx.input(|input| input.time);
-        let frame = self.motion.sample(now, draft.reduce_motion);
+        let frame = self.motion.sample(now);
         if closing && frame.opacity < 0.002 {
             self.finish_close(ctx);
             return;
@@ -249,25 +245,9 @@ impl Settings {
                     heading(ui, locale.text(Message::SettingsA11yTitle), p);
                     toggle(
                         ui,
-                        &mut draft.simple,
-                        locale.text(Message::SimpleModeTitle),
-                        locale.text(Message::SimpleModeDescription),
-                        p,
-                    );
-                    ui.add_space(4.0);
-                    toggle(
-                        ui,
                         &mut draft.high_contrast,
                         locale.text(Message::ContrastTitle),
                         locale.text(Message::ContrastDesc),
-                        p,
-                    );
-                    ui.add_space(4.0);
-                    toggle(
-                        ui,
-                        &mut draft.reduce_motion,
-                        locale.text(Message::ReduceMotionTitle),
-                        locale.text(Message::ReduceMotionDesc),
                         p,
                     );
                     ui.add_space(12.0);
@@ -303,12 +283,8 @@ impl Settings {
                 close
             });
         if modal.inner || modal.should_close() {
-            if draft.reduce_motion {
-                self.finish_close(ctx);
-            } else {
-                self.motion.close(now);
-                ctx.request_repaint();
-            }
+            self.motion.close(now);
+            ctx.request_repaint();
         }
         if draft != self.preferences {
             self.preferences = draft;
@@ -365,7 +341,6 @@ fn choices<T: Copy + PartialEq, const N: usize>(
 fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: Palette) {
     const PADDING: f32 = 12.0;
     const TRACK: egui::Vec2 = egui::vec2(52.0, 32.0);
-    let options = appearance::options(ui.ctx());
     let width = ui.available_width();
     let mut label = egui::text::LayoutJob::default();
     label.wrap.max_width = (width - 3.0 * PADDING - TRACK.x).max(1.0);
@@ -386,7 +361,7 @@ fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: P
     label.append("\n", 0.0, format(4.0, p.muted));
     label.append(detail, 0.0, format(13.0, p.muted));
     let label = ui.painter().layout_job(label);
-    let min_height: f32 = if options.simple { 56.0 } else { 48.0 };
+    let min_height = 48.0_f32;
     let size = egui::vec2(width, min_height.max(label.size().y + 16.0));
     let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
     if response.clicked() {
@@ -410,7 +385,7 @@ fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: P
         return;
     }
 
-    let radius = motion::press_radius(ui.ctx(), &response, 16.0, 12.0, options.reduce_motion);
+    let radius = motion::press_radius(ui.ctx(), &response, 16.0, 12.0);
     let painter = ui.painter();
     let surface = if response.hovered() {
         p.highest
@@ -432,7 +407,6 @@ fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: P
         response.id.with("thumb"),
         *checked,
         motion::FAST_SPATIAL,
-        options.reduce_motion,
     )
     .clamp(-0.1, 1.1);
     let color = motion::selection(
@@ -440,7 +414,6 @@ fn toggle(ui: &mut egui::Ui, checked: &mut bool, title: &str, detail: &str, p: P
         response.id.with("track"),
         *checked,
         motion::EFFECTS,
-        options.reduce_motion,
     )
     .clamp(0.0, 1.0);
     painter.rect(
@@ -632,13 +605,6 @@ mod tests {
         frame(&mut settings, 1.2, false);
         frame(&mut settings, 1.3, false);
         assert_eq!(ctx.memory(|memory| memory.focused()), Some(trigger));
-
-        settings.preferences.reduce_motion = true;
-        settings.apply(&ctx);
-        settings.open(trigger);
-        frame(&mut settings, 1.4, false);
-        frame(&mut settings, 1.5, true);
-        assert_eq!(settings.trigger, None);
     }
 
     #[test]
@@ -693,14 +659,14 @@ mod tests {
             }))
             .unwrap();
             assert!(preferences.locale == Locale::Ru);
-            assert!(preferences.reduce_motion);
             let saved = serde_json::to_value(preferences).unwrap();
             assert!(saved.get("section").is_none());
+            assert!(saved.get("reduce_motion").is_none());
         }
     }
 
     #[test]
-    fn legacy_text_size_is_ignored_in_both_modes() {
+    fn legacy_text_size_and_simplified_mode_are_ignored() {
         for simple in [false, true] {
             let ctx = egui::Context::default();
             let mut settings = Settings::in_memory(&ctx);
@@ -717,9 +683,9 @@ mod tests {
             assert_eq!(ctx.zoom_factor(), 1.0);
             assert_eq!(Locale::current(&ctx), Locale::En);
             assert!(appearance::options(&ctx).high_contrast);
-            assert_eq!(appearance::options(&ctx).simple, simple);
             let saved = serde_json::to_value(settings.preferences).unwrap();
             assert!(saved.get("text_size").is_none());
+            assert!(saved.get("simple").is_none());
         }
     }
 
@@ -737,20 +703,18 @@ mod tests {
             locale: Locale::Ru,
             dark: Some(true),
             high_contrast: true,
-            reduce_motion: true,
-            simple: true,
         };
         write_preferences(&path, &preferences).unwrap();
         assert!(read_preferences(&path) == preferences);
         write_preferences(
             &path,
             &Preferences {
-                simple: false,
+                high_contrast: false,
                 ..preferences
             },
         )
         .unwrap();
-        assert!(!read_preferences(&path).simple);
+        assert!(!read_preferences(&path).high_contrast);
         fs::write(&path, b"{").unwrap();
         assert!(read_preferences(&path) == Preferences::default());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -763,8 +727,6 @@ mod tests {
             &ctx,
             AppearanceOptions {
                 high_contrast: true,
-                reduce_motion: true,
-                simple: true,
             },
         );
         for mode in [egui::Theme::Light, egui::Theme::Dark] {
@@ -773,9 +735,7 @@ mod tests {
             assert_eq!(p.muted, p.text);
             assert_eq!(p.control_border().width, 2.0);
             let style = ctx.style();
-            assert_eq!(style.animation_time, 0.0);
-            assert_eq!(style.scroll_animation, egui::style::ScrollAnimation::none());
-            assert_eq!(style.spacing.interact_size.y, 48.0);
+            assert_eq!(style.spacing.interact_size.y, 40.0);
         }
     }
 }

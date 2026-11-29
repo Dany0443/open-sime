@@ -33,7 +33,10 @@ pub struct Spring {
 
 impl Spring {
     pub fn new(now: f64, selected: bool) -> Self {
-        let value = f64::from(u8::from(selected));
+        Self::at(now, f64::from(u8::from(selected)))
+    }
+
+    fn at(now: f64, value: f64) -> Self {
         Self {
             value,
             velocity: 0.0,
@@ -46,14 +49,13 @@ impl Spring {
         self.value != self.target || self.velocity != 0.0
     }
 
-    pub fn sample(&mut self, now: f64, selected: bool, spec: Spec, reduced: bool) -> f32 {
+    pub fn sample(&mut self, now: f64, selected: bool, spec: Spec) -> f32 {
+        self.sample_target(now, f64::from(u8::from(selected)), spec)
+    }
+
+    fn sample_target(&mut self, now: f64, target: f64, spec: Spec) -> f32 {
         let dt = (now - self.time).clamp(0.0, 1.0);
         self.time = now;
-        let target = f64::from(u8::from(selected));
-        if reduced {
-            *self = Self::new(now, selected);
-            return self.value as f32;
-        }
         if dt > 0.0 && self.moving() {
             // Sample the current trajectory before retargeting. This preserves
             // position and velocity when an animation is interrupted.
@@ -110,34 +112,33 @@ impl ModalMotion {
 
     pub fn close(&mut self, now: f64) {
         self.closing = true;
-        self.sample(now, false);
+        self.sample(now);
     }
 
-    pub fn sample(&mut self, now: f64, reduced: bool) -> ModalFrame {
+    pub fn sample(&mut self, now: f64) -> ModalFrame {
         let [position, opacity] = self
             .springs
             .get_or_insert_with(|| [Spring::new(now, false); 2]);
         ModalFrame {
-            position: position.sample(now, !self.closing, SPATIAL, reduced),
-            opacity: opacity
-                .sample(now, !self.closing, EFFECTS, reduced)
-                .clamp(0.0, 1.0),
+            position: position.sample(now, !self.closing, SPATIAL),
+            opacity: opacity.sample(now, !self.closing, EFFECTS).clamp(0.0, 1.0),
             moving: position.moving() || opacity.moving(),
         }
     }
 }
 
-pub fn selection(
-    ctx: &egui::Context,
-    id: egui::Id,
-    selected: bool,
-    spec: Spec,
-    reduced: bool,
-) -> f32 {
+pub fn selection(ctx: &egui::Context, id: egui::Id, selected: bool, spec: Spec) -> f32 {
+    position(ctx, id, Some(f32::from(u8::from(selected))), spec)
+}
+
+pub fn position(ctx: &egui::Context, id: egui::Id, target: Option<f32>, spec: Spec) -> f32 {
     let now = ctx.input(|input| input.time);
     let (value, moving) = ctx.data_mut(|data| {
-        let spring = data.get_temp_mut_or_insert_with(id, || Spring::new(now, selected));
-        (spring.sample(now, selected, spec, reduced), spring.moving())
+        let target = target.map(f64::from);
+        let spring =
+            data.get_temp_mut_or_insert_with(id, || Spring::at(now, target.unwrap_or(0.0)));
+        let value = spring.sample_target(now, target.unwrap_or(spring.target), spec);
+        (value, spring.moving())
     });
     if moving {
         ctx.request_repaint();
@@ -150,14 +151,12 @@ pub fn press_radius(
     response: &egui::Response,
     resting: f32,
     pressed: f32,
-    reduced: bool,
 ) -> u8 {
     let progress = selection(
         ctx,
         response.id.with("pressed-shape"),
         response.is_pointer_button_down_on(),
         FAST_SPATIAL,
-        reduced,
     );
     egui::lerp(resting..=pressed, progress).round() as u8
 }
@@ -179,7 +178,7 @@ mod tests {
             let position_at = |rate| {
                 let mut spring = Spring::new(0.0, false);
                 for frame in 0..=rate / 6 {
-                    spring.sample(f64::from(frame) / f64::from(rate), true, spec, false);
+                    spring.sample(f64::from(frame) / f64::from(rate), true, spec);
                 }
                 spring.value
             };
@@ -190,16 +189,14 @@ mod tests {
     #[test]
     fn retargeting_keeps_momentum_and_stops_redrawing_after_settling() {
         let mut spring = Spring::new(0.0, false);
-        spring.sample(0.0, true, SPATIAL, false);
-        let middle = spring.sample(0.08, true, SPATIAL, false);
+        spring.sample(0.0, true, SPATIAL);
+        let middle = spring.sample(0.08, true, SPATIAL);
         let velocity = spring.velocity;
         assert!((0.0..1.0).contains(&middle));
-        assert_eq!(spring.sample(0.08, false, SPATIAL, false), middle);
+        assert_eq!(spring.sample(0.08, false, SPATIAL), middle);
         assert_eq!(spring.velocity, velocity);
         assert!(spring.moving());
-        assert_eq!(spring.sample(0.8, false, SPATIAL, false), 0.0);
-        assert!(!spring.moving());
-        assert_eq!(spring.sample(0.81, true, SPATIAL, true), 1.0);
+        assert_eq!(spring.sample(0.8, false, SPATIAL), 0.0);
         assert!(!spring.moving());
     }
 }

@@ -103,8 +103,6 @@ impl Palette {
 #[derive(Clone, Copy, Default)]
 pub struct AppearanceOptions {
     pub high_contrast: bool,
-    pub reduce_motion: bool,
-    pub simple: bool,
 }
 
 pub fn options(ctx: &egui::Context) -> AppearanceOptions {
@@ -185,11 +183,7 @@ pub fn configure(ctx: &egui::Context, options: AppearanceOptions) {
             egui::Style::default()
         };
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        style.spacing.interact_size.y = if options.simple { 48.0 } else { 40.0 };
-        if options.reduce_motion {
-            style.animation_time = 0.0;
-            style.scroll_animation = egui::style::ScrollAnimation::none();
-        }
+        style.spacing.interact_size.y = 40.0;
         for (style_key, size) in [
             (egui::TextStyle::Body, 15.0),
             (egui::TextStyle::Button, 14.0),
@@ -331,7 +325,6 @@ pub fn segmented_pair(
         group.id.with("indicator"),
         selected == 1,
         motion::SPATIAL,
-        options.reduce_motion,
     )
     .clamp(0.0, 1.0);
     let painter = ui.painter();
@@ -364,7 +357,7 @@ pub fn segmented_pair(
                 title,
             )
         });
-        let radius = motion::press_radius(ui.ctx(), button, 24.0, 12.0, options.reduce_motion);
+        let radius = motion::press_radius(ui.ctx(), button, 24.0, 12.0);
         if button.hovered() || button.is_pointer_button_down_on() {
             let strength = if button.is_pointer_button_down_on() {
                 0.12
@@ -449,7 +442,6 @@ impl egui::Widget for Pill {
         let response = self.button.ui(ui);
         if ui.is_rect_visible(response.rect) {
             let p = Palette::current(ui.ctx());
-            let reduced = options(ui.ctx()).reduce_motion;
             let resting = f32::from(self.radius);
             let resting = self.selected.map_or(resting, |selected| {
                 let progress = motion::selection(
@@ -457,11 +449,10 @@ impl egui::Widget for Pill {
                     response.id.with("pill-selection"),
                     selected,
                     motion::FAST_SPATIAL,
-                    reduced,
                 );
                 egui::lerp(resting..=16.0, progress)
             });
-            let radius = motion::press_radius(ui.ctx(), &response, resting, 8.0, reduced);
+            let radius = motion::press_radius(ui.ctx(), &response, resting, 8.0);
             let primary = self.fill == p.primary;
             let border = if response.has_focus() {
                 Stroke::new(2.0_f32, if primary { p.on_primary } else { p.primary })
@@ -484,7 +475,6 @@ impl egui::Widget for Pill {
                 response.id.with("pill-hover"),
                 response.enabled() && response.hovered(),
                 motion::EFFECTS,
-                reduced,
             )
             .clamp(0.0, 1.0);
             let opacity = if response.is_pointer_button_down_on() {
@@ -540,13 +530,8 @@ pub fn spinner(ui: &mut egui::Ui) {
         return;
     }
 
-    let reduced = options(ui.ctx()).reduce_motion;
-    let phase = if reduced {
-        0.0
-    } else {
-        motion::repaint_loading(ui.ctx());
-        ui.input(|input| input.time.rem_euclid(1.3) as f32 / 1.3)
-    };
+    motion::repaint_loading(ui.ctx());
+    let phase = ui.input(|input| input.time.rem_euclid(1.3) as f32 / 1.3);
     let turn = phase * std::f32::consts::TAU;
     let start = turn - std::f32::consts::FRAC_PI_2;
     let sweep = (0.65 - 0.29 * turn.cos()) * std::f32::consts::TAU;
@@ -587,52 +572,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn segmented_selection_slides_or_snaps_with_reduced_motion() {
-        for reduce_motion in [false, true] {
-            let ctx = egui::Context::default();
-            apply(&ctx);
-            configure(
-                &ctx,
-                AppearanceOptions {
-                    reduce_motion,
+    fn segmented_selection_slides_to_the_new_choice() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let fill = Palette::current(&ctx).primary_container;
+        let frame = |time, selected| {
+            let output = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
                     ..Default::default()
                 },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        segmented_pair(ui, 288.0, selected, ["First", "Second"]);
+                    });
+                },
             );
-            let fill = Palette::current(&ctx).primary_container;
-            let frame = |time, selected| {
-                let output = ctx.run(
-                    egui::RawInput {
-                        time: Some(time),
-                        ..Default::default()
-                    },
-                    |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
-                            segmented_pair(ui, 288.0, selected, ["First", "Second"]);
-                        });
-                    },
-                );
-                output
-                    .shapes
-                    .iter()
-                    .find_map(|item| match &item.shape {
-                        egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect.left()),
-                        _ => None,
-                    })
-                    .unwrap()
-            };
-            let left = frame(0.0, false);
-            let start = frame(0.016, true);
-            let middle = frame(0.08, true);
-            let right = frame(0.8, true);
-            assert!(right > left);
-            if reduce_motion {
-                assert_eq!(start, right);
-                assert_eq!(middle, right);
-            } else {
-                assert_eq!(start, left);
-                assert!(left < middle && middle < right);
-            }
-        }
+            output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect.left()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let left = frame(0.0, false);
+        let start = frame(0.016, true);
+        let middle = frame(0.08, true);
+        let right = frame(0.8, true);
+        assert!(right > left);
+        assert_eq!(start, left);
+        assert!(left < middle && middle < right);
     }
 
     #[test]
@@ -684,16 +655,5 @@ mod tests {
         assert_eq!(held_bounds, target);
         assert!(frame(0.096, vec![pointer(false)]).2);
         assert_eq!(frame(0.8, Vec::new()).1, resting);
-
-        configure(
-            &ctx,
-            AppearanceOptions {
-                reduce_motion: true,
-                ..Default::default()
-            },
-        );
-        let (bounds, reduced, _) = frame(0.9, vec![pointer(true)]);
-        assert_eq!(bounds, target);
-        assert_eq!(reduced, 8);
     }
 }

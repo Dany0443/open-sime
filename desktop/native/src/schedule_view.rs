@@ -195,14 +195,11 @@ fn paint_day(
     is_today: bool,
     p: Palette,
 ) {
-    let options = appearance::options(ui.ctx());
-    let reduced = options.reduce_motion || options.high_contrast;
     let progress = motion::selection(
         ui.ctx(),
         response.id.with("selected-shape"),
         active,
         motion::FAST_SPATIAL,
-        reduced,
     );
     let pressed = response.is_pointer_button_down_on();
     let radius = motion::press_radius(
@@ -210,7 +207,6 @@ fn paint_day(
         response,
         egui::lerp(24.0..=16.0, progress),
         if active { 8.0 } else { 16.0 },
-        reduced,
     );
     let foreground = if active { p.on_primary } else { p.muted };
     let rect = response.rect;
@@ -531,9 +527,7 @@ fn lesson_card(
                             }
                         }
                     });
-                    if !appearance::options(ui.ctx()).simple
-                        && (lesson.room.is_some() || lesson.teacher.is_some())
-                    {
+                    if lesson.room.is_some() || lesson.teacher.is_some() {
                         ui.horizontal_wrapped(|ui| {
                             if let Some(room) = &lesson.room {
                                 meta(ui, room, true, subdued);

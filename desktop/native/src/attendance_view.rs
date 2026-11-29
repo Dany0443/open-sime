@@ -220,7 +220,6 @@ fn subject_groups(
     p: Palette,
 ) -> Option<Selection> {
     let locale = Locale::current(ui.ctx());
-    let reduced = appearance::options(ui.ctx()).reduce_motion;
     let mut grouped = std::collections::BTreeMap::<&str, Vec<&Absence>>::new();
     for &record in records {
         grouped.entry(&record.subject).or_default().push(record);
@@ -344,14 +343,8 @@ fn subject_groups(
             if header.gained_focus() && !ui.clip_rect().contains_rect(header.rect) {
                 header.scroll_to_me(None);
             }
-            let openness = motion::selection(
-                ui.ctx(),
-                id.with("openness"),
-                open,
-                motion::SPATIAL,
-                reduced,
-            )
-            .clamp(0.0, 1.0);
+            let openness = motion::selection(ui.ctx(), id.with("openness"), open, motion::SPATIAL)
+                .clamp(0.0, 1.0);
             if ui.is_rect_visible(header.rect) {
                 if header.has_focus() {
                     ui.painter().rect_stroke(
@@ -804,83 +797,69 @@ mod tests {
     fn absence_group_reveals_height_gradually_and_reports_expansion() {
         use egui::accesskit::{Action, ActionRequest, Role};
 
-        for reduce_motion in [false, true] {
-            let ctx = egui::Context::default();
-            appearance::apply(&ctx);
-            appearance::configure(
-                &ctx,
-                appearance::AppearanceOptions {
-                    reduce_motion,
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let record = Absence {
+            id: "synthetic".into(),
+            subject: "Synthetic course".into(),
+            date: "2026-10-01".parse().unwrap(),
+            lesson_number: Some(2),
+            lesson_time: None,
+            period: Period::First,
+            status: Status::Excused,
+        };
+        let frame = |time, events| {
+            let mut height = 0.0;
+            let output = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
                     ..Default::default()
                 },
+                |ctx| {
+                    height = egui::CentralPanel::default()
+                        .show(ctx, |ui| {
+                            let top = ui.cursor().top();
+                            subject_groups(ui, &[&record], [None; 3], Palette::current(ctx));
+                            ui.cursor().top() - top
+                        })
+                        .inner;
+                },
             );
-            ctx.enable_accesskit();
-            let record = Absence {
-                id: "synthetic".into(),
-                subject: "Synthetic course".into(),
-                date: "2026-10-01".parse().unwrap(),
-                lesson_number: Some(2),
-                lesson_time: None,
-                period: Period::First,
-                status: Status::Excused,
-            };
-            let frame = |time, events| {
-                let mut height = 0.0;
-                let output = ctx.run(
-                    egui::RawInput {
-                        time: Some(time),
-                        events,
-                        ..Default::default()
-                    },
-                    |ctx| {
-                        height = egui::CentralPanel::default()
-                            .show(ctx, |ui| {
-                                let top = ui.cursor().top();
-                                subject_groups(ui, &[&record], [None; 3], Palette::current(ctx));
-                                ui.cursor().top() - top
-                            })
-                            .inner;
-                    },
-                );
-                let tree = output.platform_output.accesskit_update.unwrap();
-                let (id, node) = tree
-                    .nodes
-                    .iter()
-                    .find(|(_, node)| {
-                        node.role() == Role::Button && node.label() == Some(&record.subject)
-                    })
-                    .unwrap();
-                (height, *id, node.is_expanded())
-            };
-            let (closed, header, initial_state) = frame(0.0, vec![]);
-            let toggle = || {
-                vec![egui::Event::AccessKitActionRequest(ActionRequest {
-                    action: Action::Click,
-                    target: header,
-                    data: None,
-                })]
-            };
-            let (opening, _, open_state) = frame(0.1, toggle());
-            let (expanding, _, _) = frame(0.16, vec![]);
-            let (open, _, _) = frame(0.6, vec![]);
-            let (closing, _, close_state) = frame(0.7, toggle());
-            let (collapsing, _, _) = frame(0.76, vec![]);
-            let (settled, _, _) = frame(1.2, vec![]);
-            assert!(open > closed);
-            assert_eq!(settled, closed);
-            if reduce_motion {
-                assert_eq!(opening, open);
-                assert_eq!(closing, closed);
-            } else {
-                assert_eq!(opening, closed);
-                assert!(closed < expanding && expanding < open);
-                assert_eq!(closing, open);
-                assert!(closed < collapsing && collapsing < open);
-            }
-            assert_eq!(initial_state, Some(false));
-            assert_eq!(open_state, Some(true));
-            assert_eq!(close_state, Some(false));
-        }
+            let tree = output.platform_output.accesskit_update.unwrap();
+            let (id, node) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == Role::Button && node.label() == Some(&record.subject)
+                })
+                .unwrap();
+            (height, *id, node.is_expanded())
+        };
+        let (closed, header, initial_state) = frame(0.0, vec![]);
+        let toggle = || {
+            vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Click,
+                target: header,
+                data: None,
+            })]
+        };
+        let (opening, _, open_state) = frame(0.1, toggle());
+        let (expanding, _, _) = frame(0.16, vec![]);
+        let (open, _, _) = frame(0.6, vec![]);
+        let (closing, _, close_state) = frame(0.7, toggle());
+        let (collapsing, _, _) = frame(0.76, vec![]);
+        let (settled, _, _) = frame(1.2, vec![]);
+        assert!(open > closed);
+        assert_eq!(settled, closed);
+        assert_eq!(opening, closed);
+        assert!(closed < expanding && expanding < open);
+        assert_eq!(closing, open);
+        assert!(closed < collapsing && collapsing < open);
+        assert_eq!(initial_state, Some(false));
+        assert_eq!(open_state, Some(true));
+        assert_eq!(close_state, Some(false));
     }
 
     #[test]

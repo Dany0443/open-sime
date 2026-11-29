@@ -264,13 +264,8 @@ fn button(
     let text_width = class_text.as_ref().map_or(name_text.size().x, |class| {
         class.size().x.max(name_text.size().x)
     });
-    let height = if appearance::options(ui.ctx()).simple {
-        56.0
-    } else {
-        48.0
-    };
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2((text_width + 62.0).clamp(116.0, max_width), height),
+        egui::vec2((text_width + 62.0).clamp(116.0, max_width), 48.0),
         egui::Sense::click(),
     );
     let label = class.map_or_else(|| name.to_owned(), |class| format!("{name}, {class}"));
@@ -279,21 +274,13 @@ fn button(
     if response.clicked() {
         response.request_focus();
     }
-    let reduced = appearance::options(ui.ctx()).reduce_motion;
     let selected_shape = motion::selection(
         ui.ctx(),
         response.id.with("selected-shape"),
         active,
         motion::FAST_SPATIAL,
-        reduced,
     );
-    let radius = motion::press_radius(
-        ui.ctx(),
-        &response,
-        24.0 - 8.0 * selected_shape,
-        8.0,
-        reduced,
-    );
+    let radius = motion::press_radius(ui.ctx(), &response, 24.0 - 8.0 * selected_shape, 8.0);
     let background = if response.hovered() && !active {
         p.highest
     } else {
@@ -353,13 +340,6 @@ mod tests {
     fn compact_selector_browses_children_without_switching_until_enter() {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
-        appearance::configure(
-            &ctx,
-            appearance::AppearanceOptions {
-                reduce_motion: true,
-                ..Default::default()
-            },
-        );
         ctx.enable_accesskit();
         let students: [Student; 8] = std::array::from_fn(|i| Student {
             id: format!("id-{i}"),
