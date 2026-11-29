@@ -377,8 +377,6 @@ strings! {
     ScheduleIncomplete => ["Orarul primit este incomplet sau nu poate fi verificat.", "Расписание неполное или не может быть проверено.", "The timetable is incomplete or cannot be verified."],
     ScheduleLoading => ["Se încarcă orarul…", "Загрузка расписания…", "Loading timetable…"],
     SchoolLabel => ["Școala", "Школа", "School"],
-    Sem1Short => ["Sem. 1: {avg}", "Сем. 1: {avg}", "Sem. 1: {avg}"],
-    Sem2Short => ["Sem. 2: {avg}", "Сем. 2: {avg}", "Sem. 2: {avg}"],
     Semester1 => ["Semestrul 1", "Семестр 1", "Semester 1"],
     Semester1Marks => ["Semestrul 1: Note", "Семестр 1: Оценки", "Semester 1: Grades"],
     Semester2 => ["Semestrul 2", "Семестр 2", "Semester 2"],
@@ -475,7 +473,8 @@ strings! {
     NoTeachersSub => ["Profesorii apar după ce orarul și notele sunt încărcate.", "Учителя появятся после загрузки расписания и оценок.", "Teachers will appear after schedule and grades are loaded."],
     ClassPrefix => ["Clasa ", "Класс ", "Class "],
     TeacherListPartial => ["Lista profesorilor poate fi incompletă.", "Список учителей может быть неполным.", "The teacher list may be incomplete."],
-    AveragePartial => ["Estimare din rapoartele disponibile.", "Расчёт по доступным отчётам.", "Estimated from available reports."],
+    AverageBasis => ["Discipline incluse: {count}", "Учтено предметов: {count}", "Subjects included: {count}"],
+    AverageUnavailable => ["Estimarea nu este disponibilă momentan.", "Расчёт пока недоступен.", "An estimate is currently unavailable."],
 }
 
 #[cfg(test)]

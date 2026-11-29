@@ -121,15 +121,29 @@ pub fn estimate(
     period: Period,
     marks: &[Mark<'_>],
 ) -> Option<Estimate> {
+    estimate_checked(subject, scale, period, marks.iter().copied())
+        .ok()
+        .flatten()
+}
+
+pub(crate) struct UnverifiedMarks;
+
+/// Distinguishes an empty eligible set from marks that cannot safely be used.
+pub(crate) fn estimate_checked<'a>(
+    subject: &str,
+    scale: Scale,
+    period: Period,
+    marks: impl ExactSizeIterator<Item = Mark<'a>>,
+) -> Result<Option<Estimate>, UnverifiedMarks> {
     if period == Period::Unknown || subject.trim().is_empty() {
-        return None;
+        return Err(UnverifiedMarks);
     }
     let mut ids = HashSet::with_capacity(marks.len());
     let mut total = 0;
     let mut eligible = 0;
     for mark in marks {
         if mark.period == Period::Unknown || mark.subject != subject || !ids.insert(mark.id) {
-            return None;
+            return Err(UnverifiedMarks);
         }
         if mark.period != period || mark.thesis {
             continue;
@@ -138,15 +152,15 @@ pub fn estimate(
             (Scale::Numeric, Grade::Numeric(score @ 100..=1000)) => usize::from(score),
             (Scale::Numeric, _) => continue,
             (Scale::Qualitative, Grade::Qualitative(qualifier)) => qualifier as usize,
-            _ => return None,
+            _ => return Err(UnverifiedMarks),
         };
         total += score;
         eligible += 1;
     }
     if eligible == 0 {
-        return None;
+        return Ok(None);
     }
-    match scale {
+    Ok(match scale {
         Scale::Numeric => Some(Estimate::Numeric {
             hundredths: (total / eligible) as u16,
             eligible,
@@ -162,7 +176,7 @@ pub fn estimate(
             Some(Estimate::Qualitative(qualifier))
         }
         Scale::Descriptor => None,
-    }
+    })
 }
 
 /// Set only when the subject's semester coverage, marking scale, assessment

@@ -1,16 +1,16 @@
 //! The web Home dashboard rendered with native widgets.
 
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::cmp::Reverse;
 
 use crate::locale::{Locale, Message};
 use eframe::egui::{self, Color32, RichText};
 use open_sime_native::{
     View,
     attendance::ReportedTotals,
-    grades::Grade,
+    grades::{Grade, Period},
     overview::Overview,
     portal::client::{Gradebook, PortalData},
-    subject::{Homework, RecordedMark, Subject},
+    subject::{Homework, RecordedMark, Subject, provisional_general_average},
     timetable::{Lesson, LocalDate},
 };
 
@@ -511,8 +511,8 @@ fn metrics(
     let viewport_width = ui.ctx().content_rect().width();
     let wide = viewport_width >= 600.0;
     let metric = |ui: &mut egui::Ui| {
-        let semesters = [reports[0], reports[1]];
-        let values = grade_averages(semesters);
+        let period = overview.map_or(Period::Unknown, |overview| overview.current_period);
+        let estimate = provisional_general_average(period, reports);
         metric_card(
             ui,
             p.primary_container,
@@ -529,9 +529,9 @@ fn metrics(
                     appearance::display(locale.text(Message::GeneralAverageEstimated), 14.0)
                         .color(p.on_primary_container),
                 );
-                let number = values
-                    .and_then(|avg| avg[0])
-                    .map_or("—".into(), |value| format_average(locale, value));
+                let number = estimate.as_ref().map_or("—".into(), |value| {
+                    format_average(locale, value.hundredths)
+                });
                 ui.label(
                     appearance::display(
                         number,
@@ -543,66 +543,44 @@ fn metrics(
                     )
                     .color(p.on_primary_container),
                 );
-                if let Some([general, sem1, sem2]) = values {
+                if let Some(value) = estimate {
                     ui.horizontal_wrapped(|ui| {
-                        if let Some(value) = general {
-                            let (label, fill, text) = if value >= 900.0 {
-                                (
-                                    locale.text(Message::BandTop),
-                                    p.success_container,
-                                    p.on_success_container,
-                                )
-                            } else if value >= 700.0 {
-                                (
-                                    locale.text(Message::BandGood),
-                                    p.success_container,
-                                    p.on_success_container,
-                                )
-                            } else if value >= 500.0 {
-                                (
-                                    locale.text(Message::BandOk),
-                                    p.warning_container,
-                                    p.on_warning_container,
-                                )
-                            } else {
-                                (
-                                    locale.text(Message::BandLow),
-                                    p.error_container,
-                                    p.on_error_container,
-                                )
-                            };
-                            metric_chip(ui, label, fill, text);
-                        }
-                        if let Some(value) = sem1 {
-                            metric_chip(
-                                ui,
-                                locale.format(
-                                    Message::Sem1Short,
-                                    &[("avg", format_average(locale, value))],
-                                ),
-                                p.highest,
-                                p.muted,
-                            );
-                        }
-                        if let Some(value) = sem2 {
-                            metric_chip(
-                                ui,
-                                locale.format(
-                                    Message::Sem2Short,
-                                    &[("avg", format_average(locale, value))],
-                                ),
-                                p.highest,
-                                p.muted,
-                            );
-                        }
+                        let (label, fill, text) = match value.hundredths {
+                            900.. => (
+                                Message::BandTop,
+                                p.success_container,
+                                p.on_success_container,
+                            ),
+                            700.. => (
+                                Message::BandGood,
+                                p.success_container,
+                                p.on_success_container,
+                            ),
+                            500.. => (Message::BandOk, p.warning_container, p.on_warning_container),
+                            _ => (Message::BandLow, p.error_container, p.on_error_container),
+                        };
+                        metric_chip(ui, locale.text(label), fill, text);
+                        let semester = if period == Period::First {
+                            Message::Semester1
+                        } else {
+                            Message::Semester2
+                        };
+                        metric_chip(ui, locale.text(semester), p.highest, p.muted);
                     });
-                    if general.is_some() && semesters.iter().any(Option::is_none) {
-                        ui.label(
-                            RichText::new(locale.text(Message::AveragePartial))
-                                .color(p.on_primary_container)
-                                .size(13.0),
-                        );
-                    }
+                    ui.label(
+                        RichText::new(locale.format(
+                            Message::AverageBasis,
+                            &[("count", value.included_subjects.to_string())],
+                        ))
+                        .color(p.on_primary_container)
+                        .size(13.0),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(locale.text(Message::AverageUnavailable))
+                            .color(p.on_primary_container)
+                            .size(13.0),
+                    );
                 }
             },
         )
@@ -1210,9 +1188,8 @@ pub fn sort_homework(tasks: &mut [&Homework], today: LocalDate) {
 fn available_reports<'a>(
     overview: Option<&'a Overview>,
     book: Option<&'a Gradebook>,
-) -> [Option<&'a [Subject]>; 2] {
-    let [first, second, _] = grade_view::available_reports(overview, book);
-    [first, second]
+) -> [Option<&'a [Subject]>; 3] {
+    grade_view::available_reports(overview, book)
 }
 
 fn recent_marks<'a>(
@@ -1273,75 +1250,8 @@ fn yearly_attendance(overview: &Overview) -> Option<ReportedTotals> {
     })
 }
 
-#[derive(Clone, Copy, Default)]
-struct SubjectScores {
-    sum: u64,
-    count: u64,
-    reported: Option<u16>,
-}
-
-impl SubjectScores {
-    fn semester_average(self) -> Option<f64> {
-        self.reported
-            .map(f64::from)
-            .or_else(|| mean(self.sum, self.count))
-    }
-}
-
-fn mean(sum: u64, count: u64) -> Option<f64> {
-    (count > 0).then(|| sum as f64 / count as f64)
-}
-
-fn grade_averages(reports: [Option<&[Subject]>; 2]) -> Option<[Option<f64>; 3]> {
-    if reports.iter().all(Option::is_none) {
-        return None;
-    }
-    let mut grouped = BTreeMap::<&str, [Option<SubjectScores>; 2]>::new();
-    for (index, report) in reports.into_iter().enumerate() {
-        for subject in report.unwrap_or_default() {
-            let slot = &mut grouped.entry(&subject.label).or_default()[index];
-            if slot.is_some() {
-                return None;
-            }
-            let mut scores = SubjectScores::default();
-            if matches!(subject.scale, open_sime_native::grades::Scale::Numeric) {
-                scores.reported = subject.reported_average;
-                for mark in &subject.marks {
-                    if let Grade::Numeric(value) = mark.value {
-                        scores.sum += u64::from(value);
-                        scores.count += 1;
-                    }
-                }
-            }
-            *slot = Some(scores);
-        }
-    }
-    let mut totals = [(0.0, 0); 3];
-    for [first, second] in grouped.into_values() {
-        let first = first.unwrap_or_default();
-        let second = second.unwrap_or_default();
-        let general = mean(first.sum + second.sum, first.count + second.count).or_else(|| {
-            match (first.reported, second.reported) {
-                (Some(a), Some(b)) => mean(u64::from(a) + u64::from(b), 2),
-                (a, b) => a.or(b).map(f64::from),
-            }
-        });
-        for ((total, subjects), value) in
-            totals
-                .iter_mut()
-                .zip([general, first.semester_average(), second.semester_average()])
-        {
-            if let Some(avg) = value {
-                *total += avg;
-                *subjects += 1;
-            }
-        }
-    }
-    Some(totals.map(|(sum, count)| (count != 0).then(|| sum / f64::from(count))))
-}
-
-fn format_average(locale: Locale, hundredths: f64) -> String {
-    locale.decimal(format!("{:.2}", hundredths / 100.0))
+fn format_average(locale: Locale, hundredths: u16) -> String {
+    locale.decimal(format!("{}.{:02}", hundredths / 100, hundredths % 100))
 }
 
 #[cfg(test)]
@@ -1587,8 +1497,9 @@ mod tests {
     }
     use open_sime_native::{
         LoadError,
-        grades::{Period, Qualifier, Scale},
+        grades::{Qualifier, Scale},
         portal::SessionError,
+        subject::GeneralEstimate,
         timetable::{CalendarRange, Timetable},
     };
 
@@ -1596,14 +1507,33 @@ mod tests {
         value.parse().unwrap()
     }
 
+    fn overview_fixture() -> Overview {
+        use open_sime_native::portal::{client::OverviewDocuments, documents::Documents};
+        Documents
+            .overview(include_str!(
+                "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+            ))
+            .unwrap()
+            .data
+    }
+
     #[test]
-    fn semester_average_chips_wrap_as_whole_labels() {
+    fn current_semester_chip_wraps_as_a_whole_label() {
+        let overview = overview_fixture();
         let subjects = [Subject {
             label: "Synthetic mathematics".into(),
             teacher: None,
             scale: Scale::Numeric,
-            reported_average: Some(900),
-            marks: Vec::new(),
+            reported_average: None,
+            marks: vec![RecordedMark {
+                id: "synthetic-1".into(),
+                value: Grade::Numeric(900),
+                label: "9".into(),
+                date: None,
+                period: Period::First,
+                thesis: false,
+                assessment: None,
+            }],
         }];
         for locale in [Locale::Ro, Locale::Ru, Locale::En] {
             let ctx = egui::Context::default();
@@ -1622,7 +1552,7 @@ mod tests {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
                         column(ui, 672.0, |ui| {
-                            metrics(ui, None, [Some(&subjects), Some(&subjects), None], None, p)
+                            metrics(ui, Some(&overview), [Some(&subjects), None, None], None, p)
                         });
                     });
                 },
@@ -1635,21 +1565,17 @@ mod tests {
                     _ => None,
                 })
                 .unwrap();
-            for key in [Message::Sem1Short, Message::Sem2Short] {
-                let label = locale.format(key, &[("avg", format_average(locale, 900.0))]);
-                let text = output
-                    .shapes
-                    .iter()
-                    .find_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
-                        _ => None,
-                    })
-                    .unwrap();
-                assert_eq!(text.galley.rows.len(), 1);
-                assert!(
-                    card.contains_rect(egui::Rect::from_min_size(text.pos, text.galley.size()))
-                );
-            }
+            let label = locale.text(Message::Semester1);
+            let text = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(text.galley.rows.len(), 1);
+            assert!(card.contains_rect(egui::Rect::from_min_size(text.pos, text.galley.size())));
         }
     }
 
@@ -2051,8 +1977,61 @@ mod tests {
     }
 
     #[test]
+    fn home_estimate_names_the_current_semester_and_uses_ordinary_marks() {
+        let mut data = overview_fixture();
+        data.current_period = Period::Second;
+        let subject = |period, marks: &[u16]| Subject {
+            label: "Synthetic mathematics".into(),
+            teacher: None,
+            scale: Scale::Numeric,
+            reported_average: Some(950),
+            marks: marks
+                .iter()
+                .enumerate()
+                .map(|(index, &value)| RecordedMark {
+                    id: index.to_string(),
+                    value: Grade::Numeric(value),
+                    label: value.to_string(),
+                    date: None,
+                    period,
+                    thesis: index == 1,
+                    assessment: None,
+                })
+                .collect(),
+        };
+        let first = [subject(Period::First, &[1000])];
+        let second = [subject(Period::Second, &[700, 1000])];
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                metrics(
+                    ui,
+                    Some(&data),
+                    [Some(&first), Some(&second), None],
+                    None,
+                    Palette::current(ctx),
+                );
+            });
+        });
+        let text = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(text.contains(&"7,00"));
+        assert!(text.contains(&"Semestrul 2"));
+        assert!(text.contains(&"Discipline incluse: 1"));
+        assert!(!text.contains(&"9,00"));
+        assert!(!text.contains(&"Sem. 1: 9,50"));
+    }
+
+    #[test]
     fn averages_weight_subjects_equally_and_exclude_qualifiers() {
-        let subject = |label: &str, values: &[Grade]| Subject {
+        let subject = |label: &str, period, values: &[Grade]| Subject {
             label: label.into(),
             teacher: None,
             scale: Scale::Numeric,
@@ -2065,7 +2044,7 @@ mod tests {
                     value,
                     label: "test".into(),
                     date: None,
-                    period: Period::First,
+                    period,
                     thesis: false,
                     assessment: None,
                 })
@@ -2073,22 +2052,52 @@ mod tests {
         };
         let mut book = Gradebook::new(
             Ok(vec![
-                subject("Fizică", &[Grade::Numeric(600), Grade::Numeric(800)]),
-                subject("Matematică", &[Grade::Numeric(1000)]),
-                subject("Muzică", &[Grade::Qualitative(Qualifier::VeryGood)]),
+                subject(
+                    "Fizică",
+                    Period::First,
+                    &[Grade::Numeric(600), Grade::Numeric(800)],
+                ),
+                subject("Matematică", Period::First, &[Grade::Numeric(999)]),
+                subject(
+                    "Muzică",
+                    Period::First,
+                    &[Grade::Qualitative(Qualifier::VeryGood)],
+                ),
             ]),
-            Ok(vec![subject("Fizică", &[Grade::Numeric(1000)])]),
+            Ok(vec![subject(
+                "Fizică",
+                Period::Second,
+                &[Grade::Numeric(1000)],
+            )]),
+        );
+        let first = Some(GeneralEstimate {
+            hundredths: 849,
+            included_subjects: 2,
+        });
+        assert_eq!(
+            provisional_general_average(Period::First, available_reports(None, Some(&book))),
+            first,
         );
         assert_eq!(
-            grade_averages(available_reports(None, Some(&book))),
-            Some([Some(900.0), Some(850.0), Some(1000.0)])
+            provisional_general_average(Period::Second, available_reports(None, Some(&book))),
+            Some(GeneralEstimate {
+                hundredths: 1000,
+                included_subjects: 1
+            }),
         );
         book.second = Err(SessionError::IncompleteDashboard);
         assert_eq!(
-            grade_averages(available_reports(None, Some(&book))),
-            Some([Some(850.0), Some(850.0), None]),
+            provisional_general_average(Period::First, available_reports(None, Some(&book))),
+            first,
         );
-        assert_eq!(grade_averages([None, None]), None);
+        assert_eq!(
+            provisional_general_average(Period::Second, available_reports(None, Some(&book))),
+            None,
+        );
+        assert_eq!(
+            provisional_general_average(Period::Unknown, available_reports(None, Some(&book))),
+            None,
+        );
     }
 
     #[test]
@@ -2181,15 +2190,15 @@ mod tests {
 
     #[test]
     fn home_renders_verified_inline_grades_before_opening_the_gradebook() {
-        use open_sime_native::portal::{client::OverviewDocuments, documents::Documents};
-
-        let data = Documents.overview(include_str!(
-            "../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
-        )).unwrap().data;
+        let data = overview_fixture();
         let reports = available_reports(Some(&data), None);
+        let expected = Some(GeneralEstimate {
+            hundredths: 900,
+            included_subjects: 1,
+        });
         assert_eq!(
-            grade_averages(reports),
-            Some([Some(900.0), Some(900.0), None])
+            provisional_general_average(data.current_period, reports),
+            expected
         );
 
         let latest = Gradebook::new(
@@ -2203,21 +2212,18 @@ mod tests {
             }]),
         );
         assert_eq!(
-            grade_averages(available_reports(Some(&data), Some(&latest))),
-            Some([Some(850.0), Some(900.0), Some(800.0)]),
+            provisional_general_average(
+                data.current_period,
+                available_reports(Some(&data), Some(&latest)),
+            ),
+            expected,
         );
 
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                metrics(
-                    ui,
-                    Some(&data),
-                    [reports[0], reports[1], None],
-                    None,
-                    Palette::current(ctx),
-                );
+                metrics(ui, Some(&data), reports, None, Palette::current(ctx));
             });
         });
         let text = output
@@ -2229,13 +2235,14 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(" ");
-        assert!(text.contains("Sem. 1: 9,00"));
-        assert!(text.contains("Estimare din rapoartele disponibile."));
-        assert!(!text.contains("Sem. 2"));
+        assert!(text.contains("9,00"));
+        assert!(text.contains("Semestrul 1"));
+        assert!(text.contains("Discipline incluse: 1"));
+        assert!(!text.contains("Semestrul 2"));
     }
 
     #[test]
-    fn semester_average_uses_the_reported_value_and_ignores_non_numeric_scales() {
+    fn provisional_average_uses_regular_marks_even_when_portal_means_are_available() {
         let rows = [
             Subject {
                 label: "Synthetic math".into(),
@@ -2268,8 +2275,50 @@ mod tests {
             },
         ];
         assert_eq!(
-            grade_averages([Some(&rows), None]),
-            Some([Some(700.0), Some(850.0), None]),
+            provisional_general_average(Period::First, [Some(&rows), None, None]),
+            Some(GeneralEstimate {
+                hundredths: 700,
+                included_subjects: 1
+            }),
+        );
+        let mut reported_only = rows[0].clone();
+        reported_only.marks.clear();
+        assert_eq!(
+            provisional_general_average(Period::First, [Some(&[reported_only]), None, None]),
+            None,
+        );
+    }
+
+    #[test]
+    fn unassigned_marks_and_duplicate_rows_make_the_estimate_unavailable() {
+        let data = overview_fixture();
+        let first = data.inline_grades[0].as_deref().unwrap();
+        let mut unassigned = first.to_vec();
+        unassigned[0].marks[0].period = Period::Unknown;
+        assert_eq!(
+            provisional_general_average(Period::First, [Some(&unassigned), None, None]),
+            None,
+        );
+        let mut unresolved = first[0].clone();
+        for mark in &mut unresolved.marks {
+            mark.period = Period::Unknown;
+        }
+        assert_eq!(
+            provisional_general_average(Period::First, [Some(first), None, Some(&[unresolved])]),
+            None,
+        );
+        let mut duplicate = first.to_vec();
+        duplicate.push(first[0].clone());
+        assert_eq!(
+            provisional_general_average(Period::First, [Some(&duplicate), None, None]),
+            None,
+        );
+        let mut repeated_id = first.to_vec();
+        let mark = repeated_id[0].marks[0].clone();
+        repeated_id[0].marks.push(mark);
+        assert_eq!(
+            provisional_general_average(Period::First, [Some(&repeated_id), None, None]),
+            None,
         );
     }
 

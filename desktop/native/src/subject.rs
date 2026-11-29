@@ -1,10 +1,10 @@
 //! Combines the selected student's data for Subject Details.
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashSet};
 
 use crate::{
     attendance::{Absence, Attendance, Coverage, Status},
-    grades::{Estimate, Grade, Mark, Period, Scale, estimate},
+    grades::{Estimate, Grade, Mark, Period, Scale, estimate_checked},
     timetable::{Lesson, LocalDate, Timetable},
 };
 
@@ -27,6 +27,78 @@ pub struct Subject {
     /// The semester average reported by the portal, in hundredths.
     pub reported_average: Option<u16>,
     pub marks: Vec<RecordedMark>,
+}
+
+impl Subject {
+    fn academic_marks(&self) -> impl ExactSizeIterator<Item = Mark<'_>> {
+        self.marks.iter().map(|mark| Mark {
+            id: &mark.id,
+            subject: &self.label,
+            grade: mark.value,
+            period: mark.period,
+            thesis: mark.thesis,
+        })
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct GeneralEstimate {
+    pub hundredths: u16,
+    pub included_subjects: usize,
+}
+
+/// Current-semester progress from available verified reports, giving each
+/// eligible subject equal weight. A portal-reported mean alone provides no
+/// evidence about the ordinary grades that go into this estimate.
+pub fn provisional_general_average(
+    period: Period,
+    reports: [Option<&[Subject]>; 3],
+) -> Option<GeneralEstimate> {
+    let current = match period {
+        Period::First => 0,
+        Period::Second => 1,
+        Period::Unknown => return None,
+    };
+    reports[current]?;
+    let mut total = 0;
+    let mut included_subjects = 0;
+    for (report_period, report) in [Period::First, Period::Second, Period::Unknown]
+        .into_iter()
+        .zip(reports)
+    {
+        let subjects = report.unwrap_or_default();
+        let mut labels = HashSet::with_capacity(subjects.len());
+        for subject in subjects {
+            if !labels.insert(subject.label.as_str()) {
+                return None;
+            }
+            if !matches!(subject.scale, Scale::Numeric) {
+                continue;
+            }
+            if subject
+                .marks
+                .iter()
+                .any(|mark| mark.period != report_period)
+            {
+                return None;
+            }
+            let estimate = estimate_checked(
+                &subject.label,
+                subject.scale,
+                period,
+                subject.academic_marks(),
+            )
+            .ok()?;
+            if let Some(Estimate::Numeric { hundredths, .. }) = estimate {
+                total += usize::from(hundredths);
+                included_subjects += 1;
+            }
+        }
+    }
+    Some(GeneralEstimate {
+        hundredths: total.checked_div(included_subjects)? as u16,
+        included_subjects,
+    })
 }
 
 #[derive(Clone)]
@@ -83,18 +155,6 @@ impl<'a> SubjectSources<'a> {
         if matches.next().is_some() {
             return None;
         }
-        let marks: Vec<_> = subject
-            .marks
-            .iter()
-            .map(|mark| Mark {
-                id: &mark.id,
-                subject: &subject.label,
-                grade: mark.value,
-                period: mark.period,
-                thesis: mark.thesis,
-            })
-            .collect();
-
         let mut absences = None;
         let mut absence_counts = None;
         if let Some([first, second, unknown]) = self.attendance
@@ -129,7 +189,14 @@ impl<'a> SubjectSources<'a> {
 
         Some(SubjectDetails {
             subject,
-            provisional: estimate(label, subject.scale, self.current_period, &marks),
+            provisional: estimate_checked(
+                label,
+                subject.scale,
+                self.current_period,
+                subject.academic_marks(),
+            )
+            .ok()
+            .flatten(),
             absence_counts,
             absences,
             homework: self
