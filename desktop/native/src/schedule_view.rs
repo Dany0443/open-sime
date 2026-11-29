@@ -32,11 +32,8 @@ struct SchoolWeek {
 
 impl SchoolWeek {
     fn current(day: LocalDate) -> Option<Self> {
-        let first = CalendarRange::school_week(day).ok()?.bounds().0;
-        Some(Self {
-            first,
-            last: first.shift_days(4)?,
-        })
+        let (first, last) = CalendarRange::school_week(day).ok()?.bounds();
+        Some(Self { first, last })
     }
 
     fn contains(&self, day: LocalDate) -> bool {
@@ -44,18 +41,22 @@ impl SchoolWeek {
     }
 
     fn selected(&self, chosen: Option<LocalDate>, today: LocalDate) -> LocalDate {
-        if let Some(day) = chosen.filter(|day| self.contains(*day)) {
-            day
-        } else if self.contains(today) {
-            today
-        } else {
-            self.first
-        }
+        chosen.filter(|day| self.contains(*day)).unwrap_or(today)
     }
 
     fn step(&self, day: LocalDate, delta: i8) -> Option<LocalDate> {
         day.shift_days(delta).filter(|day| self.contains(*day))
     }
+}
+
+fn picker_id(ui: &egui::Ui) -> egui::Id {
+    ui.make_persistent_id("timetable-weekdays")
+}
+
+pub fn follow_today(ui: &egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDate) {
+    *chosen = None;
+    ui.memory_mut(|memory| memory.request_focus(picker_id(ui).with(today)));
+    ui.ctx().request_repaint();
 }
 
 pub fn picker(ui: &mut egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDate) -> LocalDate {
@@ -68,8 +69,8 @@ pub fn picker(ui: &mut egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDat
     };
     *chosen = chosen.filter(|day| week.contains(*day));
     let current = week.selected(*chosen, today);
-    let picker_id = ui.make_persistent_id("timetable-weekdays");
-    let day_id = |day| picker_id.with(day);
+    let picker = picker_id(ui);
+    let day_id = |day| picker.with(day);
     let focus = ui.memory(|memory| {
         memory
             .focused()
@@ -77,7 +78,7 @@ pub fn picker(ui: &mut egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDat
     });
     let mut next = None;
     if let Some(focus) = focus
-        && let Some(day) = (0..5)
+        && let Some(day) = (0..7)
             .filter_map(|index| week.first.shift_days(index))
             .find(|day| day_id(*day) == focus)
     {
@@ -100,11 +101,11 @@ pub fn picker(ui: &mut egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDat
 
     let p = Palette::current(ui.ctx());
     let width = ui.available_width();
-    let arrows_inline = width >= 7.0 * 48.0;
+    let arrows_inline = width >= 9.0 * 48.0;
     let day_space = if arrows_inline { width - 96.0 } else { width };
-    let gaps = if arrows_inline { 6.0 } else { 4.0 };
-    let gap = ((day_space - 5.0 * 48.0) / gaps).clamp(0.0, 6.0);
-    let width_of_day = (day_space - gaps * gap) / 5.0;
+    let gaps = if arrows_inline { 8.0 } else { 6.0 };
+    let gap = ((day_space - 7.0 * 48.0) / gaps).clamp(0.0, 6.0);
+    let width_of_day = (day_space - gaps * gap).max(7.0 * 48.0) / 7.0;
     let step = |ui: &mut egui::Ui, next: &mut Option<LocalDate>, delta| {
         let target = week.step(next.unwrap_or(current), delta);
         let (icon, title) = if delta < 0 {
@@ -117,7 +118,7 @@ pub fn picker(ui: &mut egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDat
         }
     };
     let labels = locale.weekdays_short();
-    let days: [(LocalDate, egui::Response); 5] = ui
+    let days: [(LocalDate, egui::Response); 7] = ui
         .allocate_ui_with_layout(
             egui::vec2(width, 62.0),
             egui::Layout::left_to_right(egui::Align::Center),
@@ -155,11 +156,26 @@ pub fn picker(ui: &mut egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDat
     }
 
     if let Some(day) = next {
-        *chosen = (day != week.selected(None, today)).then_some(day);
+        *chosen = (day != today).then_some(day);
         ui.memory_mut(|memory| memory.request_focus(day_id(day)));
         ui.ctx().request_repaint();
     }
     let selected = next.unwrap_or(current);
+    let index = selected.days_since_monday();
+    let position = motion::position(
+        ui.ctx(),
+        picker.with(("indicator", week.first)),
+        Some(f32::from(index)),
+        motion::SPATIAL,
+    )
+    .clamp(0.0, 6.0);
+    for (_, response) in &days {
+        ui.painter().rect_filled(response.rect, 24, p.high);
+    }
+    let step = days[1].1.rect.left() - days[0].1.rect.left();
+    let indicator = days[0].1.rect.translate(egui::vec2(step * position, 0.0));
+    let radius = motion::press_radius(ui.ctx(), &days[index as usize].1, 18.0, 10.0);
+    ui.painter().rect_filled(indicator, radius, p.primary);
     for ((day, response), label) in days.into_iter().zip(labels) {
         let active = day == selected;
         let is_today = day == today;
@@ -180,7 +196,9 @@ pub fn picker(ui: &mut egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDat
                 &full_date,
             )
         });
-        paint_day(ui, &response, label, day, active, is_today, p);
+        let emphasis =
+            (1.0 - (f32::from(day.days_since_monday()) - position).abs()).clamp(0.0, 1.0);
+        paint_day(ui, &response, label, day, is_today, emphasis, p);
         response.on_hover_text(full_date);
     }
     selected
@@ -191,33 +209,28 @@ fn paint_day(
     response: &egui::Response,
     label: &str,
     day: LocalDate,
-    active: bool,
     is_today: bool,
+    emphasis: f32,
     p: Palette,
 ) {
-    let progress = motion::selection(
-        ui.ctx(),
-        response.id.with("selected-shape"),
-        active,
-        motion::FAST_SPATIAL,
-    );
     let pressed = response.is_pointer_button_down_on();
-    let radius = motion::press_radius(
-        ui.ctx(),
-        response,
-        egui::lerp(24.0..=16.0, progress),
-        if active { 8.0 } else { 16.0 },
-    );
-    let foreground = if active { p.on_primary } else { p.muted };
+    let foreground = p.muted.lerp_to_gamma(p.on_primary, emphasis);
+    let radius = egui::lerp(24.0..=18.0, emphasis).round() as u8;
     let rect = response.rect;
     let paint = ui.painter().with_clip_rect(rect);
-    paint.rect_filled(rect, radius, if active { p.primary } else { p.high });
     if response.hovered() || pressed {
         let amount = if pressed { 0.12 } else { 0.08 };
         paint.rect_filled(rect, radius, foreground.gamma_multiply(amount));
     }
     let outline = if response.has_focus() {
-        egui::Stroke::new(2.0_f32, if active { p.on_primary } else { p.primary })
+        egui::Stroke::new(
+            2.0_f32,
+            if emphasis > 0.5 {
+                p.on_primary
+            } else {
+                p.primary
+            },
+        )
     } else {
         p.control_border()
     };
@@ -238,7 +251,11 @@ fn paint_day(
         foreground,
     );
     if is_today {
-        paint.circle_filled(rect.center_bottom() - egui::vec2(0.0, 5.0), 2.5, foreground);
+        paint.circle_filled(
+            rect.center_bottom() - egui::vec2(0.0, 5.0),
+            2.5,
+            p.primary.lerp_to_gamma(p.on_primary, emphasis),
+        );
     }
 }
 
@@ -262,12 +279,18 @@ fn step_button(ui: &mut egui::Ui, icon: Icon, title: &str, enabled: bool, p: Pal
     response.on_hover_text(title).clicked()
 }
 
-pub fn timetable(ui: &mut egui::Ui, view: View<'_, PortalData>, day: LocalDate, now: SchoolClock) {
+pub fn timetable(
+    ui: &mut egui::Ui,
+    view: View<'_, PortalData>,
+    day: LocalDate,
+    now: SchoolClock,
+) -> bool {
     let locale = Locale::current(ui.ctx());
     let lessons = day_lessons(&view, day);
     let p = Palette::current(ui.ctx());
     let title = locale.long_date(day);
-    let today = (day == now.day).then(|| locale.text(Message::Today));
+    let today_label = locale.text(Message::Today);
+    let today = (day == now.day).then_some(today_label);
     let count = lessons
         .filter(|lessons| !lessons.is_empty())
         .map(|lessons| locale.lesson_count(lessons.len()));
@@ -288,23 +311,53 @@ pub fn timetable(ui: &mut egui::Ui, view: View<'_, PortalData>, day: LocalDate, 
         .flatten()
         .map(|text| text_width(text, 12.0) + 18.0 + ui.spacing().item_spacing.x)
         .sum();
-    let inline = text_width(&title, 24.0) + badge_width <= ui.available_width();
+    let button_width = if today.is_none() {
+        (text_width(today_label, 14.0) + 32.0).max(76.0)
+    } else {
+        0.0
+    };
+    let inline =
+        text_width(&title, 24.0) + badge_width + button_width + ui.spacing().item_spacing.x
+            <= ui.available_width();
     if !inline {
         appearance::heading(ui, &title, 24.0, 2);
     }
-    if inline || today.is_some() || count.is_some() {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().interact_size.y = 0.0;
-            if inline {
-                appearance::heading(ui, &title, 24.0, 2);
-            }
-            if let Some(today) = today {
-                chip(ui, today, p.primary_container, p.on_primary_container);
-            }
-            if let Some(count) = count {
-                chip(ui, count, p.highest, p.muted);
-            }
-        });
+    let mut follow_today = false;
+    if inline || today.is_some() || count.is_some() || button_width > 0.0 {
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 48.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().interact_size.y = 0.0;
+                if inline {
+                    appearance::heading(ui, &title, 24.0, 2);
+                }
+                if let Some(today) = today {
+                    chip(ui, today, p.primary_container, p.on_primary_container);
+                }
+                if let Some(count) = count {
+                    chip(ui, count, p.highest, p.muted);
+                }
+                if button_width > 0.0 {
+                    follow_today = ui
+                        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add(
+                                appearance::pill(
+                                    appearance::display(today_label, 14.0)
+                                        .color(p.on_secondary_container),
+                                    p.secondary_container,
+                                    24,
+                                )
+                                .stroke(p.control_border())
+                                .min_size(egui::vec2(button_width, 48.0)),
+                            )
+                            .on_hover_text(locale.long_date(now.day))
+                            .clicked()
+                        })
+                        .inner;
+                }
+            },
+        );
     }
     ui.add_space(4.0);
     notice(ui, &view, lessons.is_some());
@@ -328,6 +381,7 @@ pub fn timetable(ui: &mut egui::Ui, view: View<'_, PortalData>, day: LocalDate, 
         Some(lessons) => lesson_list(ui, lessons, now),
         None => {}
     }
+    follow_today
 }
 
 pub fn day_lessons<'a>(view: &View<'a, PortalData>, day: LocalDate) -> Option<&'a [Lesson]> {
@@ -604,19 +658,22 @@ mod tests {
     }
 
     #[test]
-    fn weekdays_follow_web_weekend_and_rollover_rules() {
+    fn the_picker_uses_the_full_verified_calendar_week_across_years() {
         let saturday = date("2026-01-03");
         let week = SchoolWeek::current(saturday).unwrap();
         let monday = date("2025-12-29");
         let friday = date("2026-01-02");
-        assert_eq!(week.selected(None, saturday), monday);
+        let sunday = date("2026-01-04");
+        assert_eq!(week.selected(None, saturday), saturday);
         assert_eq!(week.selected(Some(friday), saturday), friday);
-        assert_eq!(week.step(friday, 1), None);
+        assert_eq!(week.step(friday, 1), Some(saturday));
+        assert_eq!(week.step(saturday, 1), Some(sunday));
+        assert_eq!(week.step(sunday, 1), None);
         assert_eq!(week.step(monday, -1), None);
         assert_eq!(week.step(monday, 1), Some(date("2025-12-30")));
         let next_monday = date("2026-01-05");
         let next_week = SchoolWeek::current(next_monday).unwrap();
-        assert_eq!(next_week.selected(Some(friday), next_monday), next_monday);
+        assert_eq!(next_week.selected(Some(sunday), next_monday), next_monday);
         assert_eq!(Locale::Ro.long_date(monday), "Luni, 29 decembrie");
     }
 
@@ -649,13 +706,59 @@ mod tests {
     }
 
     #[test]
+    fn timetable_opens_on_sunday_and_shows_verified_weekend_lessons() {
+        let sunday = date("2026-01-04");
+        let lessons = PortalData::Timetable(
+            Timetable::verify(
+                CalendarRange::school_week(sunday).unwrap(),
+                [Some(Lesson {
+                    day: sunday,
+                    start_minute: 540,
+                    end_minute: 585,
+                    subject: "Synthetic weekend lesson".into(),
+                    teacher: None,
+                    room: None,
+                    topic: None,
+                })],
+            )
+            .unwrap(),
+        );
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let mut selected = None;
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let day = picker(ui, &mut None, sunday);
+                selected = Some(day);
+                timetable(
+                    ui,
+                    View::Ready(&lessons),
+                    day,
+                    SchoolClock {
+                        day: sunday,
+                        minute: 0,
+                    },
+                );
+            });
+        });
+        assert_eq!(selected, Some(sunday));
+        assert!(output.shapes.iter().any(|item| matches!(
+            &item.shape, egui::Shape::Text(text) if text.galley.job.text == "Synthetic weekend lesson"
+        )));
+        assert!(!output.shapes.iter().any(|item| matches!(
+            &item.shape, egui::Shape::Text(text)
+                if text.galley.job.text == Locale::Ro.text(Message::NoLessonsTitle)
+        )));
+    }
+
+    #[test]
     fn weekday_picker_exposes_the_selected_day_and_disabled_week_edges() {
         let today = date("2026-01-05");
         for (width, selected_day, previous_disabled, next_disabled) in [
-            (280.0, today, true, false),
-            (320.0, today, true, false),
-            (355.0, today, true, false),
-            (720.0, date("2026-01-09"), false, true),
+            (360.0, today, true, false),
+            (450.0, today, true, false),
+            (650.0, today, true, false),
+            (720.0, date("2026-01-11"), false, true),
         ] {
             let ctx = egui::Context::default();
             appearance::apply(&ctx);
@@ -690,7 +793,7 @@ mod tests {
                 assert!(rect.width() >= 48.0 && rect.height() >= 48.0);
                 assert!(rect.x0 >= 0.0 && rect.x1 <= f64::from(width));
             }
-            for index in 0..5 {
+            for index in 0..7 {
                 let day = today.shift_days(index).unwrap();
                 let label = if day == today {
                     format!(
@@ -768,8 +871,122 @@ mod tests {
     }
 
     #[test]
+    fn today_shortcut_resumes_following_the_date_and_moves_keyboard_focus() {
+        use egui::accesskit::{Action, ActionRequest, Role, Toggled};
+
+        let sunday = date("2026-01-04");
+        let friday = date("2026-01-02");
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let mut chosen = Some(friday);
+        let mut frame = |events| {
+            let mut selected = friday;
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        selected = picker(ui, &mut chosen, sunday);
+                        let clicked = egui::ScrollArea::vertical()
+                            .show(ui, |ui| {
+                                timetable(
+                                    ui,
+                                    View::Idle,
+                                    selected,
+                                    SchoolClock {
+                                        day: sunday,
+                                        minute: 600,
+                                    },
+                                )
+                            })
+                            .inner;
+                        if clicked {
+                            follow_today(ui, &mut chosen, sunday);
+                        }
+                    });
+                },
+            );
+            (
+                selected,
+                chosen,
+                output.platform_output.accesskit_update.unwrap(),
+            )
+        };
+        let (selected, _, old) = frame(vec![]);
+        assert_eq!(selected, friday);
+        let find = |update: &egui::accesskit::TreeUpdate, label: &str| {
+            update
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == Role::Button && node.label() == Some(label))
+                .map(|(id, node)| (*id, node.toggled()))
+        };
+        let today = Locale::Ro.text(Message::Today);
+        let today_button = find(&old, today).unwrap().0;
+        let sunday_label = format!("{} · {today}", Locale::Ro.long_date(sunday));
+        let (sunday_button, _) = find(&old, &sunday_label).unwrap();
+        assert_eq!(
+            frame(vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Click,
+                target: today_button,
+                data: None,
+            })])
+            .1,
+            None
+        );
+        let (selected, chosen, updated) = frame(vec![]);
+        assert_eq!(selected, sunday);
+        assert!(chosen.is_none());
+        assert_eq!(updated.focus, sunday_button);
+        assert_eq!(
+            find(&updated, &sunday_label),
+            Some((sunday_button, Some(Toggled::True)))
+        );
+        assert!(find(&updated, today).is_none());
+    }
+
+    #[test]
+    fn the_primary_indicator_slides_to_a_new_date() {
+        let monday = date("2026-01-05");
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        let indicator_left = |time, mut chosen| {
+            let output = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| picker(ui, &mut chosen, monday));
+                },
+            );
+            let indicators: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|item| match &item.shape {
+                    egui::Shape::Rect(rect) if rect.fill == Palette::current(&ctx).primary => {
+                        Some(rect.rect.left())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(indicators.len(), 1);
+            indicators[0]
+        };
+        let start = indicator_left(0.0, None);
+        let friday = monday.shift_days(4);
+        assert_eq!(indicator_left(0.05, friday), start);
+        let moving = indicator_left(0.14, friday);
+        let settled = indicator_left(0.7, friday);
+        assert!(start < moving && moving < settled);
+    }
+
+    #[test]
     fn weekday_arrow_keys_select_and_focus_adjacent_days() {
-        for width in [280.0, 720.0] {
+        for width in [360.0, 720.0] {
             let today = date("2026-01-05");
             let ctx = egui::Context::default();
             appearance::apply(&ctx);
@@ -820,10 +1037,12 @@ mod tests {
                 (egui::Key::ArrowRight, 2),
                 (egui::Key::ArrowRight, 3),
                 (egui::Key::ArrowRight, 4),
-                (egui::Key::ArrowRight, 4),
-                (egui::Key::ArrowLeft, 3),
+                (egui::Key::ArrowRight, 5),
+                (egui::Key::ArrowRight, 6),
+                (egui::Key::ArrowRight, 6),
+                (egui::Key::ArrowLeft, 5),
                 (egui::Key::Home, 0),
-                (egui::Key::End, 4),
+                (egui::Key::End, 6),
             ] {
                 let (selected, focus) = frame(Some(key));
                 assert_eq!(selected, today.shift_days(offset).unwrap());

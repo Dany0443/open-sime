@@ -98,7 +98,7 @@ impl Locale {
         }
     }
 
-    pub fn weekdays_short(self) -> [&'static str; 5] {
+    pub fn weekdays_short(self) -> [&'static str; 7] {
         SHORT_DAYS[self.index()]
     }
 
@@ -160,10 +160,10 @@ impl Locale {
     }
 }
 
-const SHORT_DAYS: [[&str; 5]; 3] = [
-    ["Lu", "Ma", "Mi", "Jo", "Vi"],
-    ["Пн", "Вт", "Ср", "Чт", "Пт"],
-    ["Mon", "Tue", "Wed", "Thu", "Fri"],
+const SHORT_DAYS: [[&str; 7]; 3] = [
+    ["Lu", "Ma", "Mi", "Jo", "Vi", "Sâ", "Du"],
+    ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"],
+    ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
 ];
 const DAYS: [[&str; 7]; 3] = [
     [

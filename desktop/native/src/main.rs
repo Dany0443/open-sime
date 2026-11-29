@@ -627,6 +627,7 @@ impl Desktop {
         if std::mem::take(&mut self.scroll_to_top) || entering {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
+        let mut follow_today = false;
         let selected = scroll
             .show(ui, |ui| {
                 if opacity < 1.0 {
@@ -669,7 +670,8 @@ impl Desktop {
                     return None;
                 }
                 if let Some(day) = viewed_day {
-                    schedule_view::timetable(ui, self.agenda.visible_data(&query), day, now);
+                    follow_today =
+                        schedule_view::timetable(ui, self.agenda.visible_data(&query), day, now);
                     return None;
                 }
                 let view = self.agenda.visible_data(&query);
@@ -786,6 +788,10 @@ impl Desktop {
                 }
             })
             .inner;
+        if follow_today {
+            schedule_view::follow_today(ui, &mut self.timetable_day, now.day);
+            self.scroll_to_top = true;
+        }
         if let Some((label, trigger)) = selected {
             self.subject_details = Some(OpenSubject {
                 student,
