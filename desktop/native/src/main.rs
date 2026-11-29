@@ -224,8 +224,10 @@ impl Desktop {
     fn query(&self, today: LocalDate) -> PortalQuery {
         match self.section {
             Section::Grades => PortalQuery::Grades,
-            Section::Timetable => CalendarRange::school_week(today)
-                .map_or(PortalQuery::Overview, PortalQuery::Timetable),
+            Section::Timetable => {
+                CalendarRange::school_week(schedule_view::selected_day(self.timetable_day, today))
+                    .map_or(PortalQuery::Overview, PortalQuery::Timetable)
+            }
             _ => PortalQuery::Overview,
         }
     }
@@ -902,7 +904,13 @@ impl Desktop {
             self.subject_details = None;
             return;
         }
-        let week = CalendarRange::school_week(today()).ok();
+        let today = today();
+        let day = if self.section == Section::Timetable {
+            schedule_view::selected_day(self.timetable_day, today)
+        } else {
+            today
+        };
+        let week = CalendarRange::school_week(day).ok();
         if !motion.closing() {
             self.agenda.load_if_idle(PortalQuery::Overview);
             if let Some(range) = week {
@@ -1798,6 +1806,39 @@ fn startup_prioritizes_the_open_page_and_includes_both_grade_reports() {
     }
     let profile_queries = refresh_queries(PortalQuery::Overview, day, None, true);
     assert!(profile_queries.last() == PortalQuery::teacher_calendar(day));
+}
+
+#[cfg(test)]
+#[test]
+fn timetable_queries_use_only_the_selected_week_and_current_school_week() {
+    let ctx = egui::Context::default();
+    let mut desktop = Desktop::new(settings::Settings::in_memory(&ctx), None);
+    let today = "2026-01-07".parse().unwrap();
+    let selected = "2025-12-31".parse().unwrap();
+    let this_week = PortalQuery::Timetable(CalendarRange::school_week(today).unwrap());
+    let previous_week = PortalQuery::Timetable(CalendarRange::school_week(selected).unwrap());
+
+    desktop.section = Section::Timetable;
+    desktop.timetable_day = Some(selected);
+    assert!(desktop.query(today) == previous_week);
+    assert!(
+        refresh_queries(desktop.query(today), today, Some(selected), false).eq([
+            previous_week,
+            PortalQuery::Overview,
+            this_week,
+            PortalQuery::Grades,
+        ])
+    );
+
+    desktop.timetable_day = None;
+    assert!(desktop.query(today) == this_week);
+    desktop.section = Section::Home;
+    desktop.timetable_day = Some(selected);
+    assert!(desktop.query(today) == PortalQuery::Overview);
+    assert!(
+        visible_queries(Section::Home, desktop.query(today), Some(this_week))
+            .eq([PortalQuery::Overview, this_week])
+    );
 }
 
 #[cfg(test)]

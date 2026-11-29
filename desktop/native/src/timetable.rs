@@ -212,19 +212,37 @@ impl CalendarRange {
     }
 
     pub(crate) fn school_year_to(date: LocalDate) -> Result<Self, CalendarError> {
+        Self::new(Self::school_year_start(date)?, date)
+    }
+
+    /// The Monday-to-Sunday weeks that intersect the current school year.
+    pub fn school_year_weeks(date: LocalDate) -> Result<Self, CalendarError> {
+        let start = Self::school_year_start(date)?;
+        let end = LocalDate {
+            year: start.year + 1,
+            month: 8,
+            day: 31,
+        };
+        if end.year > 9999 {
+            return Err(CalendarError::InvalidRange);
+        }
+        Self::new(
+            Self::school_week(start)?.first,
+            Self::school_week(end)?.last,
+        )
+    }
+
+    fn school_year_start(date: LocalDate) -> Result<LocalDate, CalendarError> {
         let year = date
             .year
             .checked_sub(u16::from(date.month < 9))
             .filter(|year| *year > 0)
             .ok_or(CalendarError::InvalidRange)?;
-        Self::new(
-            LocalDate {
-                year,
-                month: 9,
-                day: 1,
-            },
-            date,
-        )
+        Ok(LocalDate {
+            year,
+            month: 9,
+            day: 1,
+        })
     }
 
     pub fn bounds(self) -> (LocalDate, LocalDate) {

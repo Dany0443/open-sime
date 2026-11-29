@@ -50,18 +50,6 @@ impl SchoolWeek {
         let (first, last) = CalendarRange::school_week(day).ok()?.bounds();
         Some(Self { first, last })
     }
-
-    fn contains(&self, day: LocalDate) -> bool {
-        (self.first..=self.last).contains(&day)
-    }
-
-    fn selected(&self, chosen: Option<LocalDate>, today: LocalDate) -> LocalDate {
-        chosen.filter(|day| self.contains(*day)).unwrap_or(today)
-    }
-
-    fn step(&self, day: LocalDate, delta: i8) -> Option<LocalDate> {
-        day.shift_days(delta).filter(|day| self.contains(*day))
-    }
 }
 
 fn picker_id(ui: &egui::Ui) -> egui::Id {
@@ -74,16 +62,28 @@ pub fn follow_today(ui: &egui::Ui, chosen: &mut Option<LocalDate>, today: LocalD
     ui.ctx().request_repaint();
 }
 
+pub fn selected_day(chosen: Option<LocalDate>, today: LocalDate) -> LocalDate {
+    chosen
+        .filter(|day| school_weeks(today).is_some_and(|weeks| weeks.contains(day)))
+        .unwrap_or(today)
+}
+
+fn school_weeks(today: LocalDate) -> Option<std::ops::RangeInclusive<LocalDate>> {
+    let (first, last) = CalendarRange::school_year_weeks(today).ok()?.bounds();
+    Some(first..=last)
+}
+
 pub fn picker(ui: &mut egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDate) -> LocalDate {
     use egui::{Key, Modifiers};
 
     let locale = Locale::current(ui.ctx());
-    let Some(week) = SchoolWeek::current(today) else {
+    let Some(allowed) = school_weeks(today) else {
         *chosen = None;
         return today;
     };
-    *chosen = chosen.filter(|day| week.contains(*day));
-    let current = week.selected(*chosen, today);
+    *chosen = chosen.filter(|day| allowed.contains(day));
+    let current = chosen.unwrap_or(today);
+    let week = SchoolWeek::current(current).expect("day in a complete browsing week");
     let picker = picker_id(ui);
     let day_id = |day| picker.with(day);
     let focus = ui.memory(|memory| {
@@ -91,91 +91,132 @@ pub fn picker(ui: &mut egui::Ui, chosen: &mut Option<LocalDate>, today: LocalDat
             .focused()
             .filter(|_| memory.allows_interaction(ui.layer_id()))
     });
-    let mut next = None;
+    let mut keyboard = None;
     if let Some(focus) = focus
         && let Some(day) = (0..7)
             .filter_map(|index| week.first.shift_days(index))
             .find(|day| day_id(*day) == focus)
     {
         let intent = ui.input_mut(|input| {
-            [Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End]
-                .into_iter()
-                .find(|&key| input.consume_key(Modifiers::NONE, key))
+            [
+                Key::ArrowLeft,
+                Key::ArrowRight,
+                Key::Home,
+                Key::End,
+                Key::PageUp,
+                Key::PageDown,
+            ]
+            .into_iter()
+            .find(|&key| input.consume_key(Modifiers::NONE, key))
         });
         if let Some(key) = intent {
             ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-            next = match key {
-                Key::ArrowLeft => week.step(day, -1),
-                Key::ArrowRight => week.step(day, 1),
+            keyboard = match key {
+                Key::ArrowLeft => day.shift_days(-1),
+                Key::ArrowRight => day.shift_days(1),
                 Key::Home => Some(week.first),
                 Key::End => Some(week.last),
+                Key::PageUp => day.shift_days(-7),
+                Key::PageDown => day.shift_days(7),
                 _ => None,
-            };
+            }
+            .filter(|day| allowed.contains(day));
         }
     }
 
     let p = Palette::current(ui.ctx());
     let width = ui.available_width();
-    let arrows_inline = width >= 9.0 * 48.0;
-    let day_space = if arrows_inline { width - 96.0 } else { width };
-    let gaps = if arrows_inline { 8.0 } else { 6.0 };
-    let gap = ((day_space - 7.0 * 48.0) / gaps).clamp(0.0, 6.0);
-    let width_of_day = (day_space - gaps * gap).max(7.0 * 48.0) / 7.0;
-    let step = |ui: &mut egui::Ui, next: &mut Option<LocalDate>, delta| {
-        let target = week.step(next.unwrap_or(current), delta);
-        let (icon, title) = if delta < 0 {
-            (Icon::ChevronLeft, Message::PrevDay)
-        } else {
-            (Icon::ChevronRight, Message::NextDay)
-        };
-        if step_button(ui, icon, locale.text(title), target.is_some(), p) {
-            *next = target;
-        }
+    let adjacent_week = |offset| {
+        current
+            .shift_days(offset)
+            .filter(|day| allowed.contains(day))
     };
-    let labels = locale.weekdays_short();
+    let previous = adjacent_week(-7);
+    let next = adjacent_week(7);
+    let (range_label, page) = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let back = step_button(
+                ui,
+                Icon::ChevronLeft,
+                locale.text(Message::PrevWeek),
+                previous.is_some(),
+                p,
+            );
+            let (_, label) = ui.allocate_exact_size(
+                egui::vec2((width - 112.0).max(0.0), 48.0),
+                egui::Sense::hover(),
+            );
+            let forward = step_button(
+                ui,
+                Icon::ChevronRight,
+                locale.text(Message::NextWeek),
+                next.is_some(),
+                p,
+            );
+            let page = if back {
+                previous
+            } else if forward {
+                next
+            } else {
+                None
+            };
+            (label, page)
+        })
+        .inner;
+    let mut selected = page.or(keyboard).unwrap_or(current);
+    let week = SchoolWeek::current(selected).expect("day in a complete browsing week");
+    let first = locale.short_date(week.first);
+    let last = locale.short_date(week.last);
+    let (first_year, last_year) = (week.first.year(), week.last.year());
+    let week_text = if first_year == last_year {
+        format!("{first} – {last} · {last_year}")
+    } else {
+        format!("{first} {first_year} – {last} {last_year}")
+    };
+    range_label
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &week_text));
+    ui.painter().text(
+        range_label.rect.center(),
+        egui::Align2::CENTER_CENTER,
+        week_text,
+        egui::FontId::proportional(14.0),
+        p.muted,
+    );
+
+    let gap = ((width - 7.0 * 48.0) / 6.0).clamp(0.0, 6.0);
+    let width_of_day = (width - 6.0 * gap).max(7.0 * 48.0) / 7.0;
     let days: [(LocalDate, egui::Response); 7] = ui
         .allocate_ui_with_layout(
             egui::vec2(width, 62.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                if arrows_inline {
-                    step(ui, &mut next, -1);
-                }
-                let days = std::array::from_fn(|index| {
+                std::array::from_fn(|index| {
                     let day = week
                         .first
                         .shift_days(index as i8)
                         .expect("day in school week");
                     let (_, rect) = ui.allocate_space(egui::vec2(width_of_day, 62.0));
-                    let response = ui.interact(rect, day_id(day), egui::Sense::click());
-                    if response.clicked() {
-                        next = Some(day);
-                    }
-                    (day, response)
-                });
-                if arrows_inline {
-                    step(ui, &mut next, 1);
-                }
-                days
+                    (day, ui.interact(rect, day_id(day), egui::Sense::click()))
+                })
             },
         )
         .inner;
-    if !arrows_inline {
-        ui.horizontal(|ui| {
-            step(ui, &mut next, -1);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                step(ui, &mut next, 1);
-            });
-        });
+    let clicked_day = days
+        .iter()
+        .find_map(|(day, response)| response.clicked().then_some(*day));
+    if let Some(day) = clicked_day {
+        selected = day;
     }
-
-    if let Some(day) = next {
-        *chosen = (day != today).then_some(day);
-        ui.memory_mut(|memory| memory.request_focus(day_id(day)));
+    if page.is_some() || keyboard.is_some() || clicked_day.is_some() {
+        *chosen = (selected != today).then_some(selected);
+        if page.is_none() {
+            ui.memory_mut(|memory| memory.request_focus(day_id(selected)));
+        }
         ui.ctx().request_repaint();
     }
-    let selected = next.unwrap_or(current);
+    let labels = locale.weekdays_short();
     let index = selected.days_since_monday();
     let position = motion::position(
         ui.ctx(),
@@ -758,23 +799,17 @@ mod tests {
         let saturday = date("2026-01-03");
         let week = SchoolWeek::current(saturday).unwrap();
         let monday = date("2025-12-29");
-        let friday = date("2026-01-02");
         let sunday = date("2026-01-04");
-        assert_eq!(week.selected(None, saturday), saturday);
-        assert_eq!(week.selected(Some(friday), saturday), friday);
-        assert_eq!(week.step(friday, 1), Some(saturday));
-        assert_eq!(week.step(saturday, 1), Some(sunday));
-        assert_eq!(week.step(sunday, 1), None);
-        assert_eq!(week.step(monday, -1), None);
-        assert_eq!(week.step(monday, 1), Some(date("2025-12-30")));
-        let next_monday = date("2026-01-05");
-        let next_week = SchoolWeek::current(next_monday).unwrap();
-        assert_eq!(next_week.selected(Some(sunday), next_monday), next_monday);
+        assert_eq!(week.first, monday);
+        assert_eq!(week.last, sunday);
+        assert_eq!(selected_day(None, saturday), saturday);
+        assert_eq!(selected_day(Some(monday), saturday), monday);
+        assert_eq!(selected_day(Some(date("2025-08-24")), saturday), saturday);
         assert_eq!(Locale::Ro.long_date(monday), "Luni, 29 decembrie");
     }
 
     #[test]
-    fn picker_follows_an_unselected_school_day_and_forgets_the_previous_week() {
+    fn picker_follows_today_until_a_date_is_selected_in_the_school_year() {
         let ctx = egui::Context::default();
         appearance::apply(&ctx);
         let render = |chosen: &mut Option<LocalDate>, today| {
@@ -797,8 +832,54 @@ mod tests {
         chosen = Some(monday);
         assert_eq!(render(&mut chosen, tuesday), monday);
         assert_eq!(chosen, Some(monday));
-        assert_eq!(render(&mut chosen, next_monday), next_monday);
+        assert_eq!(render(&mut chosen, next_monday), monday);
+        assert_eq!(chosen, Some(monday));
+        let september = date("2026-09-01");
+        assert_eq!(render(&mut chosen, september), september);
         assert_eq!(chosen, None);
+    }
+
+    #[test]
+    fn activating_previous_week_keeps_the_weekday_and_updates_the_rail() {
+        use egui::accesskit::{Action, ActionRequest, Toggled};
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        Locale::En.apply(&ctx);
+        let today = date("2026-01-07");
+        let previous = date("2025-12-31");
+        let mut chosen = None;
+        let mut render = |events| {
+            let mut selected = today;
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| selected = picker(ui, &mut chosen, today));
+                },
+            );
+            (selected, output.platform_output.accesskit_update.unwrap())
+        };
+        let (_, initial) = render(vec![]);
+        let (target, _) = initial
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Previous week"))
+            .unwrap();
+        let (selected, after) = render(vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target: *target,
+            data: None,
+        })]);
+        assert_eq!(selected, previous);
+        let date = Locale::En.long_date(previous);
+        assert!(after.nodes.iter().any(|(_, node)| {
+            node.label() == Some(date.as_str()) && node.toggled() == Some(Toggled::True)
+        }));
     }
 
     #[test]
@@ -849,13 +930,13 @@ mod tests {
     }
 
     #[test]
-    fn weekday_picker_exposes_the_selected_day_and_disabled_week_edges() {
-        let today = date("2026-01-05");
+    fn weekday_picker_exposes_the_selected_day_and_school_year_edges() {
+        let today = date("2025-11-24");
         for (width, selected_day, previous_disabled, next_disabled) in [
-            (360.0, today, true, false),
-            (450.0, today, true, false),
-            (650.0, today, true, false),
-            (720.0, date("2026-01-11"), false, true),
+            (360.0, today, false, false),
+            (450.0, date("2025-09-04"), true, false),
+            (650.0, today, false, false),
+            (720.0, date("2026-08-31"), false, true),
         ] {
             let ctx = egui::Context::default();
             appearance::apply(&ctx);
@@ -881,8 +962,8 @@ mod tests {
                     .find_map(|(_, node)| (node.label() == Some(label)).then_some(node))
                     .unwrap()
             };
-            let previous = node(Locale::Ro.text(Message::PrevDay));
-            let next = node(Locale::Ro.text(Message::NextDay));
+            let previous = node(Locale::Ro.text(Message::PrevWeek));
+            let next = node(Locale::Ro.text(Message::NextWeek));
             assert_eq!(previous.is_disabled(), previous_disabled);
             assert_eq!(next.is_disabled(), next_disabled);
             for arrow in [previous, next] {
@@ -890,8 +971,9 @@ mod tests {
                 assert!(rect.width() >= 48.0 && rect.height() >= 48.0);
                 assert!(rect.x0 >= 0.0 && rect.x1 <= f64::from(width));
             }
+            let week = SchoolWeek::current(selected_day).unwrap();
             for index in 0..7 {
-                let day = today.shift_days(index).unwrap();
+                let day = week.first.shift_days(index).unwrap();
                 let label = if day == today {
                     format!(
                         "{} · {}",
@@ -1091,23 +1173,14 @@ mod tests {
             ctx.enable_accesskit();
             let mut selected = today;
             let mut chosen = None;
-            let mut frame = |key: Option<egui::Key>| {
+            let mut frame = |events| {
                 let output = ctx.run(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
                             egui::vec2(width, 720.0),
                         )),
-                        events: key
-                            .map(|key| egui::Event::Key {
-                                key,
-                                physical_key: None,
-                                pressed: true,
-                                repeat: false,
-                                modifiers: egui::Modifiers::NONE,
-                            })
-                            .into_iter()
-                            .collect(),
+                        events,
                         ..Default::default()
                     },
                     |ctx| {
@@ -1117,34 +1190,44 @@ mod tests {
                 );
                 (selected, output.platform_output.accesskit_update.unwrap())
             };
-            let (_, initial) = frame(None);
-            let id = |offset| {
-                let label = Locale::Ro.long_date(today.shift_days(offset).unwrap());
-                initial
-                    .nodes
-                    .iter()
-                    .find(|(_, node)| node.label().is_some_and(|text| text.starts_with(&label)))
-                    .unwrap()
-                    .0
-            };
-            let (_, focused) = frame(Some(egui::Key::Tab));
-            assert_eq!(focused.focus, id(0));
+            let (_, initial) = frame(vec![]);
+            let label = Locale::Ro.long_date(today);
+            let (target, _) = initial
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label().is_some_and(|text| text.starts_with(&label)))
+                .unwrap();
+            let (_, focused) = frame(vec![egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Focus,
+                    target: *target,
+                    data: None,
+                },
+            )]);
+            assert_eq!(focused.focus, *target);
             for (key, offset) in [
-                (egui::Key::ArrowLeft, 0),
+                (egui::Key::ArrowLeft, -1),
+                (egui::Key::ArrowRight, 0),
+                (egui::Key::PageUp, -7),
+                (egui::Key::PageDown, 0),
                 (egui::Key::ArrowRight, 1),
-                (egui::Key::ArrowRight, 2),
-                (egui::Key::ArrowRight, 3),
-                (egui::Key::ArrowRight, 4),
-                (egui::Key::ArrowRight, 5),
-                (egui::Key::ArrowRight, 6),
-                (egui::Key::ArrowRight, 6),
-                (egui::Key::ArrowLeft, 5),
                 (egui::Key::Home, 0),
                 (egui::Key::End, 6),
+                (egui::Key::ArrowRight, 7),
             ] {
-                let (selected, focus) = frame(Some(key));
-                assert_eq!(selected, today.shift_days(offset).unwrap());
-                assert_eq!(focus.focus, id(offset));
+                let (selected, frame) = frame(vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+                let day = today.shift_days(offset).unwrap();
+                assert_eq!(selected, day);
+                let label = Locale::Ro.long_date(day);
+                assert!(frame.nodes.iter().any(|(id, node)| {
+                    *id == frame.focus && node.label().is_some_and(|text| text.starts_with(&label))
+                }));
             }
         }
     }
