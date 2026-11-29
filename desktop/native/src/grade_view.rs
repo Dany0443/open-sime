@@ -250,6 +250,7 @@ pub fn grades(
         return None;
     }
     let wide = ui.ctx().content_rect().width() >= 840.0;
+    let actions = ui.make_persistent_id("grade-subject-actions");
     let mut selected = None;
     if wide {
         egui::Frame::new()
@@ -310,7 +311,7 @@ pub fn grades(
                         .inner_margin(egui::Margin::symmetric(16, 12))
                         .begin(ui);
                     table_row(&mut surface.content_ui, columns, |cols| {
-                        if let Some(id) = subject_link(&mut cols[0], row, false, p) {
+                        if let Some(id) = subject_link(&mut cols[0], actions, row, false, p) {
                             selected = Some((row.label.to_owned(), id));
                         }
                         for (col, (period, _)) in cols[1..].iter_mut().zip(PERIODS) {
@@ -350,7 +351,7 @@ pub fn grades(
                 .inner_margin(20)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    if let Some(id) = subject_link(ui, row, true, p) {
+                    if let Some(id) = subject_link(ui, actions, row, true, p) {
                         selected = Some((row.label.to_owned(), id));
                     }
                     let mut has_marks = false;
@@ -445,6 +446,7 @@ pub fn dashboard_grades(
     let reports = dashboard_reports(overview, book);
     let mut selected = None;
     if reports.iter().any(Option::is_some) {
+        let actions = ui.make_persistent_id("dashboard-subject-actions");
         ui.label(locale.text(Message::DashboardGradeReports));
         if cached {
             ui.label(locale.text(Message::SyncCached));
@@ -490,7 +492,9 @@ pub fn dashboard_grades(
                                 );
                             } else {
                                 if unique_across_reports {
-                                    let candidate = subject_button(ui, &subject.label, 16.0, p);
+                                    let key = actions.with((index, &subject.label));
+                                    let candidate =
+                                        subject_button(ui, key, &subject.label, 16.0, p);
                                     if candidate.clicked() {
                                         selected = Some((subject.label.clone(), candidate.id));
                                     }
@@ -532,13 +536,34 @@ pub fn dashboard_grades(
     selected
 }
 
-fn subject_button(ui: &mut egui::Ui, label: &str, size: f32, p: Palette) -> egui::Response {
-    let response = ui.add(
-        egui::Button::new(appearance::display(label, size).color(p.primary))
-            .frame(false)
-            .wrap()
-            .min_size(egui::vec2(0.0, 48.0)),
-    );
+fn subject_button(
+    ui: &mut egui::Ui,
+    key: egui::Id,
+    label: &str,
+    size: f32,
+    p: Palette,
+) -> egui::Response {
+    let response = ui
+        .scope_builder(egui::UiBuilder::new().id(key), |ui| {
+            ui.add(
+                egui::Button::new(appearance::display(label, size).color(p.primary))
+                    .frame(false)
+                    .wrap()
+                    .min_size(egui::vec2(0.0, 48.0)),
+            )
+        })
+        .inner;
+    if response.gained_focus() && !ui.clip_rect().contains_rect(response.rect) {
+        response.scroll_to_me(None);
+    }
+    if response.has_focus() && ui.is_rect_visible(response.rect) {
+        ui.painter().rect_stroke(
+            response.rect.expand2(egui::vec2(3.0, 0.0)),
+            12.0,
+            Stroke::new(2.0_f32, p.primary),
+            egui::StrokeKind::Inside,
+        );
+    }
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_has_popup(egui::accesskit::HasPopup::Dialog);
     });
@@ -547,6 +572,7 @@ fn subject_button(ui: &mut egui::Ui, label: &str, size: f32, p: Palette) -> egui
 
 fn subject_link(
     ui: &mut egui::Ui,
+    actions: egui::Id,
     row: &SubjectRow<'_>,
     compact: bool,
     p: Palette,
@@ -558,7 +584,13 @@ fn subject_link(
         ui.label(RichText::new(locale.text(Message::UnverifiedData)).color(p.muted));
     } else {
         ui.horizontal_wrapped(|ui| {
-            let response = subject_button(ui, row.label, if compact { 20.0 } else { 16.0 }, p);
+            let response = subject_button(
+                ui,
+                actions.with(row.label),
+                row.label,
+                if compact { 20.0 } else { 16.0 },
+                p,
+            );
             if response.clicked() {
                 opened = Some(response.id);
             }
@@ -1657,6 +1689,113 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| grades(ui, book, false));
             },
         )
+    }
+
+    fn grade_focus_frame(
+        ctx: &egui::Context,
+        book: &Gradebook,
+        student: &str,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> (egui::accesskit::TreeUpdate, f32) {
+        let mut offset = 0.0;
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    offset = egui::ScrollArea::vertical()
+                        .animated(false)
+                        .show(ui, |ui| {
+                            ui.push_id(("student-grades", student), |ui| grades(ui, book, false));
+                        })
+                        .state
+                        .offset
+                        .y;
+                });
+            },
+        );
+        (output.platform_output.accesskit_update.unwrap(), offset)
+    }
+
+    fn subject_node(
+        tree: &egui::accesskit::TreeUpdate,
+        label: &str,
+    ) -> (egui::accesskit::NodeId, egui::accesskit::Rect) {
+        let (id, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == egui::accesskit::Role::Button && node.label() == Some(label)
+            })
+            .unwrap();
+        (*id, node.bounds().unwrap())
+    }
+
+    #[test]
+    fn subject_focus_target_survives_grade_refresh_and_resize() {
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let name = "Synthetic Biology";
+        let mut rows = vec![subject(name, "Synthetic teacher", Period::First)];
+        let book = Gradebook::new(Ok(rows.clone()), Ok(vec![]));
+        let (wide, _) =
+            grade_focus_frame(&ctx, &book, "child-a", egui::vec2(1200.0, 700.0), vec![]);
+        rows.insert(
+            0,
+            subject("Synthetic Art", "Synthetic teacher", Period::First),
+        );
+        let book = Gradebook::new(Ok(rows), Ok(vec![]));
+        let (compact, _) =
+            grade_focus_frame(&ctx, &book, "child-a", egui::vec2(430.0, 700.0), vec![]);
+        let (other_child, _) =
+            grade_focus_frame(&ctx, &book, "child-b", egui::vec2(430.0, 700.0), vec![]);
+
+        assert_eq!(subject_node(&wide, name).0, subject_node(&compact, name).0);
+        assert_ne!(
+            subject_node(&compact, name).0,
+            subject_node(&other_child, name).0
+        );
+    }
+
+    #[test]
+    fn focusing_an_offscreen_subject_scrolls_it_into_view() {
+        use egui::accesskit::{Action, ActionRequest};
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let rows = (1..=12)
+            .map(|index| {
+                subject(
+                    &format!("Synthetic subject {index:02}"),
+                    "Teacher",
+                    Period::First,
+                )
+            })
+            .collect();
+        let book = Gradebook::new(Ok(rows), Ok(vec![]));
+        let frame =
+            |events| grade_focus_frame(&ctx, &book, "child-a", egui::vec2(430.0, 340.0), events);
+        let name = "Synthetic subject 12";
+        let (initial, initial_offset) = frame(vec![]);
+        let (target, initial_bounds) = subject_node(&initial, name);
+        assert_eq!(initial_offset, 0.0);
+        assert!(initial_bounds.y0 > 340.0);
+        frame(vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Focus,
+            target,
+            data: None,
+        })]);
+        let (focused, offset) = frame(vec![]);
+        let (_, bounds) = subject_node(&focused, name);
+        assert_eq!(focused.focus, target);
+        assert!(offset > 0.0);
+        assert!(bounds.y0 >= 0.0 && bounds.y1 <= 340.0, "{bounds:?}");
     }
 
     #[test]

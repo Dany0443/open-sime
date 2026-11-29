@@ -637,8 +637,9 @@ impl Desktop {
             home_ready,
             &mut self.section_entered,
         );
-        let mut scroll =
-            egui::ScrollArea::vertical().id_salt((self.section, query, &student, viewed_day));
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt((self.section, query, &student, viewed_day))
+            .animated(!appearance::options(ui.ctx()).reduce_motion);
         if std::mem::take(&mut self.scroll_to_top) || entering {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
@@ -731,17 +732,21 @@ impl Desktop {
                         Some(PortalData::Grades(book)) => Some(book),
                         _ => None,
                     };
-                    let selected =
-                        book.and_then(|book| grade_view::grades(ui, book, using_preview));
-                    let overview = self.agenda.data(&PortalQuery::Overview);
-                    let cached = using_cached(&overview);
-                    let fallback = match verified(overview) {
-                        Some(PortalData::Overview(overview)) => {
-                            grade_view::dashboard_grades(ui, overview, book, cached)
-                        }
-                        _ => None,
-                    };
-                    return selected.or(fallback);
+                    return ui
+                        .push_id(("student-grades", &student), |ui| {
+                            let selected =
+                                book.and_then(|book| grade_view::grades(ui, book, using_preview));
+                            let overview = self.agenda.data(&PortalQuery::Overview);
+                            let cached = using_cached(&overview);
+                            let fallback = match verified(overview) {
+                                Some(PortalData::Overview(overview)) => {
+                                    grade_view::dashboard_grades(ui, overview, book, cached)
+                                }
+                                _ => None,
+                            };
+                            selected.or(fallback)
+                        })
+                        .inner;
                 }
                 match data {
                     Some(PortalData::Overview(data)) => match self.section {
