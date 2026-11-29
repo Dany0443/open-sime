@@ -17,6 +17,7 @@ use super::{
         AjaxFields, CalendarDocuments, GradeDocuments, NavigationLink, OverviewDocuments,
         ParsedDashboard, ParsedOverview, PortalDocuments, ReportSource,
     },
+    destination::PortalUrl,
     login::{LoginError, LoginFields, LoginForm, Student},
 };
 
@@ -163,20 +164,9 @@ impl PortalDocuments for Documents {
             let Some(href) = link.value().attr("href") else {
                 continue;
             };
-            let Some((_, target)) = href.split_once(":P1_ELEVE_ID:") else {
+            let Some(student) = student_link_id(href) else {
                 continue;
             };
-            let Some((student, checksum)) = target.split_once("&cs=") else {
-                continue;
-            };
-            if !student
-                .bytes()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
-                || student.is_empty()
-                || checksum.is_empty()
-            {
-                continue;
-            }
             if li.value().attr("data-current") == Some("true")
                 && current_navigation.replace(student.to_owned()).is_some()
             {
@@ -184,7 +174,7 @@ impl PortalDocuments for Documents {
             }
             navigation.push(NavigationLink {
                 student: Student {
-                    id: student.to_owned(),
+                    id: student,
                     name: label(&text(link)),
                 },
                 href: href.to_owned(),
@@ -199,6 +189,47 @@ impl PortalDocuments for Documents {
             navigation,
         })
     }
+}
+
+fn student_link_id(href: &str) -> Option<String> {
+    let target = PortalUrl::student_link(href).ok()?;
+    let url = reqwest::Url::parse(target.as_str()).ok()?;
+    let mut student = None;
+    let mut checksum = None;
+    // The web and Android clients recognize both friendly ORDS parameters
+    // as well as the legacy f?p argument.
+    for (key, value) in url.query_pairs() {
+        if key.eq_ignore_ascii_case("cs") {
+            if checksum.replace(!value.is_empty()).is_some() {
+                return None;
+            }
+        } else if key.eq_ignore_ascii_case("p1_eleve_id")
+            || key.eq_ignore_ascii_case("user_eleve_id")
+        {
+            if student.replace(value.into_owned()).is_some() {
+                return None;
+            }
+        } else if key.eq_ignore_ascii_case("p") && url.path() == "/ords/f" {
+            let Some((prefix, id)) = value.rsplit_once(':') else {
+                continue;
+            };
+            if prefix
+                .rsplit(':')
+                .next()
+                .is_some_and(|item| item.eq_ignore_ascii_case("P1_ELEVE_ID"))
+                && student.replace(id.to_owned()).is_some()
+            {
+                return None;
+            }
+        }
+    }
+    student.filter(|id| {
+        checksum == Some(true)
+            && !id.is_empty()
+            && id
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'-'))
+    })
 }
 
 fn ajax_fields(doc: &Html, plugin: &str) -> Result<AjaxFields, SessionError> {

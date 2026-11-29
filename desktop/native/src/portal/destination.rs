@@ -53,6 +53,14 @@ impl PortalUrl {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub(super) fn student_link(input: &str) -> Result<Self, InvalidDestination> {
+        if input.starts_with("f?") || input.starts_with("r/agenda/") {
+            Self::form_action(input)
+        } else {
+            Self::parse(input)
+        }
+    }
 }
 
 fn dot_segment(segment: &str) -> bool {

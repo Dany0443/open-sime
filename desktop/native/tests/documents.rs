@@ -403,6 +403,24 @@ fn dashboard_parsing_preserves_student_ownership_and_missing_reports() {
 }
 
 #[test]
+fn native_roster_ignores_unsafe_or_ambiguous_student_links() {
+    let dashboard = fixture!("dashboard_student_a_sanitized.html");
+    let child = "/ords/f?p=AGENDA:1:999999::NO::P1_ELEVE_ID:ID_601&amp;cs=CHECKSUM_SANITIZED";
+    for invalid in [
+        "https://example.invalid/ords/r/agenda/main/main-page?p1_eleve_id=ID_601&amp;cs=CHECKSUM_SANITIZED",
+        "/ords/r/agenda/main/main-page?p1_eleve_id=ID_601",
+        "/ords/r/agenda/main/main-page?p1_eleve_id=ID_601&amp;user_eleve_id=ID_701&amp;cs=CHECKSUM_SANITIZED",
+    ] {
+        assert!(dashboard.contains(child));
+        let parsed = Documents
+            .dashboard(&dashboard.replace(child, invalid))
+            .unwrap();
+        assert_eq!(parsed.current_navigation.as_deref(), Some("ID_501"));
+        assert_eq!(parsed.navigation.len(), 1);
+    }
+}
+
+#[test]
 fn absence_details_do_not_assume_a_semester_from_the_calendar_date() {
     let raw = fixture!("dashboard_student_a_sanitized.html");
     // Keep both rows in October, but split the reported totals between terms.
@@ -796,6 +814,12 @@ fn unassigned_report_requires_one_recognized_table() {
 
 #[test]
 fn concrete_documents_load_reports_and_calendar_for_two_students() {
+    for friendly in [false, true] {
+        check_two_student_dashboards(friendly);
+    }
+}
+
+fn check_two_student_dashboards(friendly: bool) {
     use open_sime_native::portal::{
         apex::AjaxRequest,
         client::{HttpError, PortalClient, PortalData, PortalHttp, PortalQuery, Response},
@@ -945,11 +969,23 @@ fn concrete_documents_load_reports_and_calendar_for_two_students() {
         .map(str::to_owned)
         .collect(),
     );
-    // Use the rootless APEX navigation form also supported by the web client.
+    // Exercise both legacy and friendly URLs recognized by the other clients.
     let http = Script(
         http.0
             .into_iter()
-            .map(|body| body.replace(r#"href="/ords/f?p=AGENDA:1:"#, r#"href="f?p=AGENDA:1:"#))
+            .map(|body| {
+                if friendly {
+                    body.replace(
+                        "/ords/f?p=AGENDA:1:999999::NO::P1_ELEVE_ID:",
+                        "/ords/r/agenda/main/main-page?cs=CHECKSUM_SANITIZED&amp;P1_ELEVE_ID=",
+                    )
+                    .replace("ID_501&amp;cs=CHECKSUM_SANITIZED", "ID_501")
+                    .replace("ID_601&amp;cs=CHECKSUM_SANITIZED", "ID_601")
+                    .replace("P1_ELEVE_ID=ID_601", "user_eleve_id=ID_601")
+                } else {
+                    body.replace(r#"href="/ords/f?p=AGENDA:1:"#, r#"href="f?p=AGENDA:1:"#)
+                }
+            })
             .collect(),
     );
     let client = PortalClient::new(http, Documents);

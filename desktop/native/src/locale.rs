@@ -340,7 +340,6 @@ strings! {
     ScaleQualifiers => ["Calificative", "Квалификаторы", "Qualifiers"],
     ScaleQualifiersAria => ["Sistem de evaluare: Calificative", "Система оценивания: Квалификаторы", "Grading scale: Qualifiers"],
     ScaleDescriptors => ["Descriptori", "Дескрипторы", "Descriptors"],
-    DescriptorCount => ["Descriptori: {count}", "Дескрипторы: {count}", "Descriptors: {count}"],
     ScaleDescriptorsAria => ["Sistem de evaluare: Descriptori", "Система оценивания: Дескрипторы", "Grading scale: Descriptors"],
     QualifierVeryGood => ["Foarte bine", "Отлично", "Very Good"],
     QualifierGood => ["Bine", "Хорошо", "Good"],
