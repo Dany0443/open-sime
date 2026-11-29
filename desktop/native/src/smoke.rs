@@ -52,6 +52,7 @@ enum Stage {
     Grades,
     Timetable,
     ChildSwitch,
+    SecondChildGrades,
     SignedInScreenshot,
 }
 
@@ -170,6 +171,17 @@ impl StartupSmoke {
                     lessons.iter().map(|lesson| lesson.subject.as_str()).eq([subject(child)]))
         )
     }
+
+    fn grades_have(&self, child: &str, score: u16) -> bool {
+        matches!(
+            self.desktop.agenda.data(&PortalQuery::Grades),
+            View::Ready(PortalData::Grades(book))
+                if matches!(book.first.as_deref(), Ok([row])
+                    if row.label == subject(child)
+                        && matches!(row.marks.as_slice(), [mark]
+                            if matches!(mark.value, Grade::Numeric(value) if value == score)))
+        )
+    }
 }
 
 impl App for StartupSmoke {
@@ -238,8 +250,7 @@ impl App for StartupSmoke {
             Stage::Grades => {
                 if self.desktop.section == Section::Grades
                     && controls.rendered_section == Some(Section::Grades)
-                    && matches!(agenda.data(&PortalQuery::Grades), View::Ready(PortalData::Grades(book))
-                        if book.first.as_ref().is_ok_and(|rows| rows.len() == 1 && rows[0].label == subject(FIRST)))
+                    && self.grades_have(FIRST, 800)
                     && controls.first_subject
                     && self.activate(controls.timetable)
                 {
@@ -260,6 +271,17 @@ impl App for StartupSmoke {
                 if agenda.selected_student() == Some(SECOND)
                     && controls.rendered_section == Some(Section::Timetable)
                     && self.timetable_has(SECOND)
+                    && controls.second_subject
+                    && !controls.first_subject
+                    && self.activate(controls.grades)
+                {
+                    self.advance(ctx, Stage::SecondChildGrades, "second child's Grades");
+                }
+            }
+            Stage::SecondChildGrades => {
+                if agenda.selected_student() == Some(SECOND)
+                    && controls.rendered_section == Some(Section::Grades)
+                    && self.grades_have(SECOND, 900)
                     && controls.second_subject
                     && !controls.first_subject
                 {

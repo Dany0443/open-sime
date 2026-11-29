@@ -40,7 +40,7 @@ From `desktop/`, `npm run dev` runs the same native app and `npm run build` buil
 
 The Linux client supports Wayland and X11. The desktop CI configuration builds the Rust client on Linux, Windows, and both macOS architectures. The native packaging scripts live in [desktop/native](desktop/native). The [Tauri build instructions](docs/desktop-builds.md) apply to the existing published desktop client.
 
-Native executables also accept `--smoke-test`. The check renders the sign-in window, verifies empty-form validation, then opens Home, Grades, and Timetable with a synthetic parent account and switches children. The check uses no network, saved sessions, or preferences. Desktop Preview and Desktop Release run it on the Linux AppImage, the extracted Windows executable, and the app mounted from each macOS disk image.
+Native executables also accept `--smoke-test`. The check renders the sign-in window, verifies empty-form validation, and opens Home with a synthetic parent account. It verifies one child's grades and timetable, switches children, and verifies the second child's data. The check uses no network, saved sessions, or preferences. Desktop Preview and Desktop Release run it on the Linux AppImage, the extracted Windows executable, and the app mounted from each macOS disk image.
 
 For desktop testing, run **Actions → Desktop Preview → Run workflow** and leave **Build downloadable Desktop packages** enabled. Download the package for your system under **Artifacts**. Linux provides an AppImage, Windows a portable ZIP, and macOS separate DMGs for Apple Silicon and Intel. On Linux, run `chmod +x Open-SIME-Desktop-linux-x64.AppImage` after extracting the artifact.
 
