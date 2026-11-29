@@ -1,4 +1,6 @@
-use eframe::egui::{self, Align, Align2, FontId, Key, Stroke, StrokeKind, vec2};
+use eframe::egui::{
+    self, Align, Align2, FontId, Key, KeyboardShortcut, Modifiers, Stroke, StrokeKind, vec2,
+};
 
 use crate::{
     Section,
@@ -25,6 +27,19 @@ const PRIMARY: [Item; 5] = [
 const PINNED: [Item; 2] = [Item::Page(Section::Profile), Item::Settings];
 
 impl Item {
+    fn shortcut(self) -> KeyboardShortcut {
+        let key = match self {
+            Self::Page(Section::Home) => Key::Num1,
+            Self::Page(Section::Grades) => Key::Num2,
+            Self::Page(Section::Timetable) => Key::Num3,
+            Self::Page(Section::Attendance) => Key::Num4,
+            Self::Page(Section::Homework) => Key::Num5,
+            Self::Page(Section::Profile) => Key::Num6,
+            Self::Settings => Key::Comma,
+        };
+        KeyboardShortcut::new(Modifiers::COMMAND, key)
+    }
+
     fn label(self, locale: Locale) -> &'static str {
         match self {
             Self::Page(Section::Profile) => locale.text(Message::TabProfileShort),
@@ -116,8 +131,46 @@ fn group(
     const HEIGHT: f32 = 56.0;
     let group_id = ui.id();
     let id = |item| group_id.with(item);
+    let can_navigate = !egui::Popup::is_any_open(ui.ctx())
+        && ui.memory(|memory| memory.allows_interaction(ui.layer_id()));
+    let shortcut = if can_navigate {
+        ui.input_mut(|input| {
+            if !input.focused {
+                return None;
+            }
+            let (event, index) = input.events.iter().enumerate().find_map(|(event, input)| {
+                let egui::Event::Key {
+                    key,
+                    modifiers,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } = input
+                else {
+                    return None;
+                };
+                items
+                    .iter()
+                    .position(|item| {
+                        let shortcut = item.shortcut();
+                        *key == shortcut.logical_key
+                            && !(modifiers.ctrl && modifiers.mac_cmd)
+                            && modifiers.matches_exact(shortcut.modifiers)
+                    })
+                    .map(|index| (event, index))
+            })?;
+            input.events.remove(event);
+            Some(index)
+        })
+    } else {
+        None
+    };
     let focus = ui.memory(|memory| memory.focused());
-    if let Some(index) = items.iter().position(|item| Some(id(*item)) == focus) {
+    if let Some(index) = shortcut {
+        focus_item(ui, id(items[index]));
+    } else if can_navigate
+        && let Some(index) = items.iter().position(|item| Some(id(*item)) == focus)
+    {
         let offset = ui.input_mut(|input| {
             if input.consume_key(egui::Modifiers::NONE, Key::ArrowUp) {
                 Some(items.len() - 1)
@@ -128,11 +181,7 @@ fn group(
             }
         });
         if let Some(offset) = offset {
-            let target = id(items[(index + offset) % items.len()]);
-            ui.memory_mut(|memory| {
-                memory.move_focus(egui::FocusDirection::None);
-                memory.request_focus(target);
-            });
+            focus_item(ui, id(items[(index + offset) % items.len()]));
         }
     }
     ui.spacing_mut().item_spacing.y = STEP - HEIGHT;
@@ -145,7 +194,7 @@ fn group(
         })
         .collect();
     let mut selected_page = false;
-    if let Some(index) = buttons.iter().position(egui::Response::clicked) {
+    if let Some(index) = shortcut.or_else(|| buttons.iter().position(egui::Response::clicked)) {
         match items[index] {
             Item::Page(page) => {
                 *section = page;
@@ -164,6 +213,13 @@ fn group(
     selected_page
 }
 
+fn focus_item(ui: &egui::Ui, target: egui::Id) {
+    ui.memory_mut(|memory| {
+        memory.move_focus(egui::FocusDirection::None);
+        memory.request_focus(target);
+    });
+}
+
 fn paint_button(
     ui: &egui::Ui,
     item: Item,
@@ -173,6 +229,7 @@ fn paint_button(
     p: Palette,
 ) {
     let label = item.label(locale);
+    let shortcut = ui.ctx().format_shortcut(&item.shortcut());
     response.widget_info(|| {
         if matches!(item, Item::Settings) {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
@@ -180,6 +237,12 @@ fn paint_button(
             egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, label)
         }
     });
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_keyboard_shortcut(shortcut.as_str());
+    });
+    response
+        .clone()
+        .on_hover_text(format!("{label} ({shortcut})"));
     let rect = response.rect;
     let paint = ui.painter().with_clip_rect(rect);
     let radius = motion::press_radius(ui.ctx(), response, 28.0, 16.0);
@@ -283,6 +346,114 @@ mod tests {
         let (wide, wide_grades) = frame(0.7, 1400.0, Section::Grades);
         assert_eq!(wide_grades.y0, grades.y0);
         assert!(wide[0].width() > settled[0].width());
+    }
+
+    #[test]
+    fn shortcuts_select_pages_and_do_not_navigate_behind_settings() {
+        use egui::{Modifiers, accesskit::Role};
+
+        let ctx = egui::Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Nix);
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let mut section = Section::Home;
+        let mut settings = Settings::in_memory(&ctx);
+        Locale::En.apply(&ctx);
+        let mut frame = |time, events| {
+            let mut activated = false;
+            let output = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 680.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    activated = show(ctx, &mut section, &mut settings);
+                    settings.show(ctx, None);
+                },
+            );
+            (
+                section,
+                activated,
+                output.platform_output.accesskit_update.unwrap(),
+            )
+        };
+        let press = |key, modifiers, repeat| {
+            let event = |pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+            if repeat {
+                vec![event(true)]
+            } else {
+                vec![event(false), event(true)]
+            }
+        };
+        let command = Modifiers::COMMAND | Modifiers::CTRL;
+        frame(0.0, vec![]);
+        let (page, activated, tree) = frame(0.1, press(Key::Num2, command, false));
+        assert!(page == Section::Grades && activated);
+        let (grades, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button && node.label() == Some("Grades"))
+            .unwrap();
+        assert_eq!(tree.focus, *grades);
+        assert!(
+            node.keyboard_shortcut()
+                .is_some_and(|value| value.ends_with('2'))
+        );
+
+        for (time, modifiers, repeat) in [
+            (0.2, command | Modifiers::SHIFT, false),
+            (0.3, command | Modifiers::ALT, false),
+            (0.4, command, true),
+        ] {
+            let (page, activated, _) = frame(time, press(Key::Num1, modifiers, repeat));
+            assert!(page == Section::Grades && !activated);
+        }
+        let (page, activated, _) = frame(0.5, press(Key::Num6, command, false));
+        assert!(page == Section::Profile && activated);
+
+        let popup = egui::Id::new("keyboard-test-popup");
+        egui::Popup::open_id(&ctx, popup);
+        let (page, activated, _) = frame(0.55, press(Key::Num1, command, false));
+        assert!(page == Section::Profile && !activated);
+        egui::Popup::close_id(&ctx, popup);
+
+        let (_, _, open) = frame(0.6, press(Key::Comma, command, false));
+        let settings_button = open
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Button && node.label() == Some("Settings"))
+            .unwrap()
+            .0;
+        frame(0.9, vec![]);
+        let (page, activated, tree) = frame(1.0, press(Key::Num1, command, false));
+        assert!(page == Section::Profile && !activated);
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Close"))
+        );
+        frame(1.1, press(Key::Escape, Modifiers::NONE, false));
+        frame(1.5, vec![]);
+        frame(1.65, vec![]);
+        assert_eq!(frame(1.8, vec![]).2.focus, settings_button);
+
+        ctx.set_os(egui::os::OperatingSystem::Mac);
+        let (page, activated, _) = frame(1.9, press(Key::Num1, Modifiers::CTRL, false));
+        assert!(page == Section::Profile && !activated);
+        let mac_command = Modifiers::COMMAND | Modifiers::MAC_CMD;
+        let (page, activated, _) =
+            frame(2.0, press(Key::Num1, mac_command | Modifiers::CTRL, false));
+        assert!(page == Section::Profile && !activated);
+        let (page, activated, _) = frame(2.1, press(Key::Num1, mac_command, false));
+        assert!(page == Section::Home && activated);
     }
 
     #[test]
