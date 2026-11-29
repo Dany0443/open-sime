@@ -104,22 +104,14 @@ pub fn profile(
             .x;
         let details = |ui: &mut egui::Ui| {
             ui.add(egui::Label::new(title).wrap());
-            if profile.class_name.is_some() || profile.enrollment_status.is_some() {
+            if let Some(class) = &profile.class_name {
                 ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if let Some(class) = &profile.class_name {
-                        chip(
-                            ui,
-                            format!("{}{class}", locale.text(Message::ClassPrefix)),
-                            p.secondary_container,
-                            p.on_secondary_container,
-                        );
-                    }
-                    if let Some(status) = &profile.enrollment_status {
-                        chip(ui, status, p.success_container, p.on_success_container);
-                    }
-                });
+                chip(
+                    ui,
+                    format!("{}{class}", locale.text(Message::ClassPrefix)),
+                    p.secondary_container,
+                    p.on_secondary_container,
+                );
             }
             if let Some(birth) = &birth {
                 ui.add(
@@ -133,6 +125,9 @@ pub fn profile(
                     )
                     .wrap(),
                 );
+            }
+            if let Some(status) = &profile.enrollment_status {
+                chip(ui, status, p.success_container, p.on_success_container);
             }
         };
         if ui.available_width() >= 104.0 + 24.0 + title_width {
@@ -165,7 +160,7 @@ pub fn profile(
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             ui.label(appearance::display(locale.text(label), 13.0).color(p.muted));
-                            ui.add(egui::Label::new(appearance::display(value, 15.0)).wrap());
+                            ui.add(egui::Label::new(RichText::new(value).size(15.0)).wrap());
                         });
                     });
                 }
@@ -459,6 +454,7 @@ mod tests {
             .data;
         overview.profile.class_name = Some("8Z".into());
         overview.profile.birth_date = Some("2012-06-03".parse().unwrap());
+        overview.profile.enrollment_status = Some("Enrollment pending confirmation".into());
         let school = "Synthetic Technical School of Sciences and Arts";
         overview.profile.school_name = Some(school.into());
         let ctx = egui::Context::default();
@@ -490,7 +486,12 @@ mod tests {
         let school = text(school);
         assert!(!school.galley.job.justify);
         assert!(school.galley.rows.len() > 1);
+        assert_eq!(
+            school.galley.job.sections[0].format.font_id.family,
+            egui::FontFamily::Proportional
+        );
         assert!(text("8Z").pos.y < text("03.06.2012").pos.y);
+        assert!(text("03.06.2012").pos.y < text("Enrollment pending confirmation").pos.y);
         assert!(text("03.06.2012").pos.y < school.pos.y);
     }
 
@@ -501,7 +502,7 @@ mod tests {
         let subjects = BTreeSet::from([
             "Applied Chemistry",
             "Classroom Management",
-            "Environmental Sciences",
+            "Interdisciplinary Studies in Environmental Science and Sustainable Communities",
         ]);
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -512,19 +513,22 @@ mod tests {
                 );
             });
         });
-        let rows: Vec<_> = output
+        let chips: Vec<_> = output
             .shapes
             .iter()
             .filter_map(|item| match &item.shape {
                 egui::Shape::Text(text) if subjects.contains(text.galley.job.text.as_str()) => {
-                    assert_eq!(text.galley.rows.len(), 1);
-                    Some(text.pos.y)
+                    assert!(text.pos.x + text.galley.size().x <= 250.0);
+                    Some((text.pos.y, text.galley.rows.len()))
                 }
                 _ => None,
             })
             .collect();
-        assert_eq!(rows.len(), 3);
-        assert!(rows[2] > rows[0]);
+        assert_eq!(chips.len(), 3);
+        assert_eq!(chips[0].1, 1);
+        assert_eq!(chips[1].1, 1);
+        assert!(chips[2].1 > 1);
+        assert!(chips[2].0 > chips[1].0);
     }
 
     #[test]
