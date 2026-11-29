@@ -181,18 +181,22 @@ fn subject_sort_key(label: &str) -> String {
         .collect()
 }
 
-fn column_widths(width: f32, gutter: f32, weights: [f32; 4]) -> [f32; 4] {
-    let cell_space = (width - 3.0 * gutter).max(0.0);
-    weights.map(|weight| cell_space * weight)
+fn column_widths(width: f32, gutter: f32, weights: &[f32]) -> impl Iterator<Item = f32> + '_ {
+    let cell_space = (width - (weights.len() - 1) as f32 * gutter).max(0.0);
+    let total: f32 = weights.iter().sum();
+    weights
+        .iter()
+        .map(move |weight| cell_space * weight / total)
 }
 
-fn table_row(ui: &mut egui::Ui, weights: [f32; 4], add_cells: impl FnOnce(&mut [egui::Ui; 4])) {
+fn table_row(ui: &mut egui::Ui, weights: &[f32], mut add_cell: impl FnMut(usize, &mut egui::Ui)) {
     let spacing = ui.spacing().item_spacing.x;
     let width = ui.available_width();
     let start = ui.cursor().min;
     let bottom = ui.max_rect().bottom();
     let mut left = start.x;
-    let mut cells = column_widths(width, spacing, weights).map(|cell_width| {
+    let mut height: f32 = 0.0;
+    for (index, cell_width) in column_widths(width, spacing, weights).enumerate() {
         let rect = egui::Rect::from_min_max(
             egui::pos2(left, start.y),
             egui::pos2(left + cell_width, bottom),
@@ -204,26 +208,22 @@ fn table_row(ui: &mut egui::Ui, weights: [f32; 4], add_cells: impl FnOnce(&mut [
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         cell.set_width(cell_width);
-        cell
-    });
-    add_cells(&mut cells);
-    let height = cells
-        .iter()
-        .map(|cell| cell.min_size().y)
-        .fold(0.0, f32::max);
+        add_cell(index, &mut cell);
+        height = height.max(cell.min_size().y);
+    }
     ui.advance_cursor_after_rect(egui::Rect::from_min_size(start, egui::vec2(width, height)));
 }
 
 struct GradeTableHeader {
     id: egui::Id,
     natural: egui::Rect,
-    cells: [(f32, Arc<egui::Galley>); 4],
+    cells: Vec<(f32, Arc<egui::Galley>)>,
 }
 
 impl GradeTableHeader {
     const PADDING: egui::Vec2 = egui::vec2(16.0, 12.0);
 
-    fn reserve(ui: &mut egui::Ui, weights: [f32; 4], locale: Locale, p: Palette) -> Self {
+    fn reserve(ui: &mut egui::Ui, weights: &[f32], locale: Locale, p: Palette) -> Self {
         let width = ui.available_width();
         let gutter = ui.spacing().item_spacing.x;
         let widths = column_widths(width - 2.0 * Self::PADDING.x, gutter, weights);
@@ -236,21 +236,23 @@ impl GradeTableHeader {
             Message::SubjectUnknownPeriod,
         ]
         .map(|message| locale.text(message));
-        let cells = std::array::from_fn(|index| {
-            let width = widths[index];
-            let label = labels[index];
-            let galley = egui::WidgetText::from(appearance::display(label, 12.0).color(p.muted))
-                .into_galley(
-                    ui,
-                    Some(egui::TextWrapMode::Wrap),
-                    width,
-                    egui::TextStyle::Body,
-                );
-            let cell = (left, galley);
-            left += width + gutter;
-            height = height.max(cell.1.size().y);
-            cell
-        });
+        let cells = widths
+            .zip(labels)
+            .map(|(width, label)| {
+                let galley =
+                    egui::WidgetText::from(appearance::display(label, 12.0).color(p.muted))
+                        .into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Wrap),
+                            width,
+                            egui::TextStyle::Body,
+                        );
+                let cell = (left, galley);
+                left += width + gutter;
+                height = height.max(cell.1.size().y);
+                cell
+            })
+            .collect();
         let (natural, response) = ui.allocate_exact_size(
             egui::vec2(width, height + 2.0 * Self::PADDING.y),
             egui::Sense::hover(),
@@ -387,13 +389,14 @@ pub fn grades(
             .stroke(Stroke::new(1.0_f32, p.divider))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                let [first, second] = [Period::First, Period::Second]
+                let [first, second, unassigned] = [Period::First, Period::Second, Period::Unknown]
                     .map(|period| rows.iter().any(|row| row.marks(period).next().is_some()));
                 let columns = match (first, second) {
                     (true, false) => [0.35, 0.31, 0.16, 0.18],
                     (false, true) => [0.35, 0.16, 0.31, 0.18],
                     _ => [0.34, 0.24, 0.24, 0.18],
                 };
+                let columns = &columns[..if unassigned { 4 } else { 3 }];
                 let header = GradeTableHeader::reserve(ui, columns, locale, p);
                 let viewport = ui.clip_rect();
                 ui.set_clip_rect(header.row_clip(viewport));
@@ -413,11 +416,13 @@ pub fn grades(
                         })
                         .inner_margin(egui::Margin::symmetric(16, 12))
                         .begin(ui);
-                    table_row(&mut surface.content_ui, columns, |cols| {
-                        subject_heading(&mut cols[0], row, 16.0, p);
-                        for (col, (period, _)) in cols[1..].iter_mut().zip(PERIODS) {
+                    table_row(&mut surface.content_ui, columns, |index, cell| {
+                        if index == 0 {
+                            subject_heading(cell, row, 16.0, p);
+                        } else {
+                            let (period, _) = PERIODS[index - 1];
                             grade_pills(
-                                col,
+                                cell,
                                 row,
                                 period,
                                 missing_marks(book, period, row, using_preview),
@@ -1680,7 +1685,10 @@ mod tests {
             .iter()
             .filter(|(_, node)| node.role() == egui::accesskit::Role::ColumnHeader)
             .collect();
-        assert_eq!(headers.len(), 4);
+        assert_eq!(headers.len(), 3);
+        assert!(!headers.iter().any(|(_, node)| {
+            node.label() == Some(Locale::En.text(Message::SubjectUnknownPeriod))
+        }));
         let (_, first) = headers
             .iter()
             .find(|(_, node)| node.label() == Some(Locale::En.text(Message::Semester1Marks)))
@@ -2514,6 +2522,10 @@ mod tests {
             let text = grade_text(&book, width);
             assert!(text.iter().any(|value| value == "Muzică"));
             assert!(text.iter().any(|value| value == "9"));
+            assert!(
+                text.iter()
+                    .any(|value| { value == Locale::Ro.text(Message::SubjectUnknownPeriod) })
+            );
         }
         assert!(has_subject(book.subjects_by_period(), "Muzică"));
     }
@@ -2800,11 +2812,13 @@ mod tests {
     fn wide_grades_table_reserves_more_space_for_the_populated_semester() {
         for period in [Period::First, Period::Second] {
             let rows = vec![subject("Matematică", "Profesor de test", period)];
-            let book = if period == Period::First {
+            let mut book = if period == Period::First {
                 Gradebook::new(Ok(rows), Ok(vec![]))
             } else {
                 Gradebook::new(Ok(vec![]), Ok(rows))
             };
+            book.unassigned
+                .push(subject("Muzică", "Profesor de test", Period::Unknown));
             let output = render_grades(&book, 1440.0);
             let position = |key| {
                 let label = Locale::Ro.text(key);
