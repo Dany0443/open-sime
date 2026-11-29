@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, collections::HashMap};
 
-use eframe::egui::accesskit::{HasPopup, Role};
+use eframe::egui::accesskit::{HasPopup, Orientation, Role};
 use eframe::egui::{self, Color32, FontId};
 use open_sime_native::portal::login::Student;
 
@@ -61,19 +61,36 @@ pub fn strip(
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                let mut next = None;
-                for (index, student) in students.iter().enumerate() {
-                    let details = labels.get(&student.id);
-                    let name = student_name(student, details, index, locale);
-                    let active = student.id == selected;
-                    let class = details.and_then(StudentLabels::class_name);
-                    if button(ui, &name, class, active, loading && active, max_width, p).clicked()
-                        && !active
-                    {
-                        next = Some(student.id.clone());
-                    }
-                }
-                next
+                ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+                    node.set_role(Role::ListBox);
+                    node.set_label(locale.text(Message::ActiveStudent));
+                    node.set_orientation(Orientation::Horizontal);
+                });
+                let options: Vec<_> = students
+                    .iter()
+                    .enumerate()
+                    .map(|(index, student)| {
+                        let details = labels.get(&student.id);
+                        let name = student_name(student, details, index, locale);
+                        let active = student.id == selected;
+                        let class = details.and_then(StudentLabels::class_name);
+                        ui.push_id(&student.id, |ui| {
+                            button(ui, &name, class, active, loading && active, max_width, p)
+                        })
+                        .inner
+                    })
+                    .collect();
+                focus_option(
+                    ui,
+                    &options,
+                    None,
+                    [egui::Key::ArrowLeft, egui::Key::ArrowRight],
+                );
+                options
+                    .iter()
+                    .zip(students)
+                    .find(|(response, student)| response.clicked() && student.id != selected)
+                    .map(|(_, student)| student.id.clone())
             })
             .inner
         })
@@ -170,15 +187,16 @@ fn compact(
                                 title.as_str(),
                             )
                         });
-                        ui.ctx().accesskit_node_builder(response.id, |node| {
-                            node.set_role(Role::ListBoxOption);
-                            node.clear_toggled();
-                            node.set_selected(active);
-                        });
+                        list_option(ui, response.id, active);
                         response.on_hover_text(title)
                     })
                     .collect();
-                focus_option(ui, &rows, (!was_open).then_some(index));
+                focus_option(
+                    ui,
+                    &rows,
+                    (!was_open).then_some(index),
+                    [egui::Key::ArrowUp, egui::Key::ArrowDown],
+                );
                 let picked = rows.iter().position(egui::Response::clicked);
                 if picked.is_some() {
                     ui.close();
@@ -207,15 +225,31 @@ fn compact(
     .inner
 }
 
-fn focus_option(ui: &egui::Ui, rows: &[egui::Response], opening: Option<usize>) {
+fn list_option(ui: &egui::Ui, id: egui::Id, selected: bool) {
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_role(Role::ListBoxOption);
+        node.clear_toggled();
+        node.set_selected(selected);
+    });
+}
+
+fn focus_option(
+    ui: &egui::Ui,
+    rows: &[egui::Response],
+    opening: Option<usize>,
+    [previous, next]: [egui::Key; 2],
+) {
     use egui::{Key, Modifiers};
 
+    if !ui.memory(|memory| memory.allows_interaction(ui.layer_id())) {
+        return;
+    }
     let target = opening.or_else(|| {
         let index = rows.iter().position(egui::Response::has_focus)?;
         ui.input_mut(|input| {
-            if input.consume_key(Modifiers::NONE, Key::ArrowDown) {
+            if input.consume_key(Modifiers::NONE, next) {
                 Some((index + 1) % rows.len())
-            } else if input.consume_key(Modifiers::NONE, Key::ArrowUp) {
+            } else if input.consume_key(Modifiers::NONE, previous) {
                 Some((index + rows.len() - 1) % rows.len())
             } else if input.consume_key(Modifiers::NONE, Key::Home) {
                 Some(0)
@@ -271,6 +305,14 @@ fn button(
     let label = class.map_or_else(|| name.to_owned(), |class| format!("{name}, {class}"));
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, &label));
+    list_option(ui, response.id, active);
+    if loading {
+        let description = Locale::current(ui.ctx()).text(Message::SyncSyncing);
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_busy();
+            node.set_description(description);
+        });
+    }
     if response.clicked() {
         response.request_focus();
     }
@@ -335,6 +377,87 @@ fn button(
 mod tests {
     use super::*;
     use egui::accesskit::{Action, ActionRequest};
+
+    #[test]
+    fn wide_selector_browses_children_and_activates_only_on_enter() {
+        use egui::Key;
+
+        let ctx = egui::Context::default();
+        appearance::apply(&ctx);
+        ctx.enable_accesskit();
+        let students: [Student; 3] = std::array::from_fn(|i| Student {
+            id: format!("id-{i}"),
+            name: Some(format!("Synthetic child {i}")),
+        });
+        let frame = |key: Option<Key>, selected: &str| {
+            let mut chosen = None;
+            let mut labels = HashMap::new();
+            if selected == "id-2" {
+                let mut child = StudentLabels::default();
+                child.update(None, Some("7Z"));
+                labels.insert(selected.to_owned(), child);
+            }
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(820.0, 460.0),
+                    )),
+                    events: Vec::from_iter(key.map(|key| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        chosen = strip(ui, &students, &labels, selected, selected != "id-2");
+                    });
+                },
+            );
+            (chosen, output.platform_output.accesskit_update.unwrap())
+        };
+        let (_, initial) = frame(None, "id-0");
+        let options: [_; 3] = std::array::from_fn(|i| {
+            initial
+                .nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.role() == Role::ListBoxOption
+                        && node.label() == students[i].name.as_deref()
+                })
+                .unwrap()
+        });
+        assert!(initial.nodes.iter().any(|(_, node)| {
+            node.role() == Role::ListBox
+                && node.label() == Some(Locale::Ro.text(Message::ActiveStudent))
+                && node.orientation() == Some(Orientation::Horizontal)
+        }));
+        assert_eq!(options[0].1.is_selected(), Some(true));
+        assert!(options[0].1.is_busy());
+        assert!(!options[1].1.is_busy());
+        assert_eq!(frame(Some(Key::Tab), "id-0").1.focus, options[0].0);
+        let (chosen, moved) = frame(Some(Key::ArrowRight), "id-0");
+        assert!(chosen.is_none());
+        assert_eq!(moved.focus, options[1].0);
+        let (chosen, moved) = frame(Some(Key::End), "id-0");
+        assert!(chosen.is_none());
+        assert_eq!(moved.focus, options[2].0);
+        let (chosen, picked) = frame(Some(Key::Enter), "id-0");
+        assert_eq!(chosen.as_deref(), Some("id-2"));
+        assert_eq!(picked.focus, options[2].0);
+        let (_, switched) = frame(None, "id-2");
+        assert_eq!(switched.focus, options[2].0);
+        assert!(switched.nodes.iter().any(|(id, node)| {
+            *id == options[2].0
+                && node.label() == Some("Synthetic child 2, 7Z")
+                && node.is_selected() == Some(true)
+                && !node.is_busy()
+        }));
+    }
 
     #[test]
     fn compact_selector_browses_children_without_switching_until_enter() {
