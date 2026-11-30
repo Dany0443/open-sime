@@ -387,16 +387,20 @@ pub fn brand_icon(ui: &mut egui::Ui, side: f32) {
 }
 
 pub fn scallop(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color32) {
+    painter.add(egui::Shape::mesh(scallop_mesh(center, radius, 0.0, color)));
+}
+
+pub fn scallop_mesh(center: egui::Pos2, radius: f32, rotation: f32, color: Color32) -> egui::Mesh {
     const STEPS: u32 = 120;
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(center, color);
     for index in 0..STEPS {
         let angle = index as f32 * std::f32::consts::TAU / STEPS as f32;
         let size = radius * (1.0 + 0.07 * (10.0 * angle).cos()) / 1.07;
-        mesh.colored_vertex(center + egui::Vec2::angled(angle) * size, color);
+        mesh.colored_vertex(center + egui::Vec2::angled(angle + rotation) * size, color);
         mesh.add_triangle(0, index + 1, (index + 1) % STEPS + 1);
     }
-    painter.add(egui::Shape::mesh(mesh));
+    mesh
 }
 
 /// Returns the newly activated segment, including an explicit re-selection.

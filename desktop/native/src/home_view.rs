@@ -1,6 +1,6 @@
 //! The web Home dashboard rendered with native widgets.
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, time::Duration};
 
 use crate::locale::{Locale, Message};
 use eframe::egui::{self, Color32, RichText};
@@ -500,6 +500,58 @@ fn day_track(ui: &mut egui::Ui, lessons: &[Lesson], minute: u16, p: Palette) {
     }
 }
 
+fn average_star(ui: &egui::Ui, top_right: egui::Pos2, corner_radius: f32, color: Color32) {
+    const TURN_SECONDS: f64 = 38.0;
+    let center = top_right + egui::vec2(-51.0, 51.0);
+    let bounds = egui::Rect::from_center_size(center, egui::Vec2::splat(171.0));
+    if !ui.is_rect_visible(bounds) {
+        return;
+    }
+    let (time, active, predicted) = ui.ctx().input(|input| {
+        (
+            input.time,
+            input.focused && input.viewport().minimized != Some(true),
+            Duration::from_secs_f32(input.predicted_dt),
+        )
+    });
+    if active {
+        ui.ctx()
+            .request_repaint_after(Duration::from_millis(33) + predicted);
+    }
+    let rotation = (time.rem_euclid(TURN_SECONDS) / TURN_SECONDS) as f32 * std::f32::consts::TAU;
+    let mut star = appearance::scallop_mesh(center, 85.5, rotation, color);
+    clip_average_star(&mut star, center, top_right, corner_radius);
+    ui.painter().add(egui::Shape::mesh(star));
+}
+
+fn clip_average_star(
+    star: &mut egui::Mesh,
+    center: egui::Pos2,
+    top_right: egui::Pos2,
+    radius: f32,
+) {
+    let corner = top_right + egui::vec2(-radius, radius);
+    let inside = |pos: egui::Pos2| {
+        egui::vec2((pos.x - corner.x).max(0.0), (corner.y - pos.y).max(0.0)).length_sq()
+            <= radius * radius
+    };
+    // Clamp each spoke to the straight edges or the rounded corner.
+    for vertex in &mut star.vertices {
+        if !inside(vertex.pos) {
+            let (mut low, mut high) = (0.0, 1.0);
+            for _ in 0..9 {
+                let fraction = (low + high) * 0.5;
+                if inside(center.lerp(vertex.pos, fraction)) {
+                    low = fraction;
+                } else {
+                    high = fraction;
+                }
+            }
+            vertex.pos = center.lerp(vertex.pos, low);
+        }
+    }
+}
+
 fn metrics(
     ui: &mut egui::Ui,
     overview: Option<&Overview>,
@@ -523,8 +575,8 @@ fn metrics(
                 se: 44,
             },
             |ui| {
-                let at = ui.max_rect().right_top() + egui::vec2(-55.0, 47.0);
-                appearance::scallop(ui.painter(), at, 55.0, p.primary.gamma_multiply(0.16));
+                let top_right = ui.max_rect().right_top() + egui::vec2(20.0, -20.0);
+                average_star(ui, top_right, 44.0, p.primary.gamma_multiply(0.16));
                 ui.label(
                     appearance::display(locale.text(Message::GeneralAverageEstimated), 14.0)
                         .color(p.on_primary_container),
@@ -1248,6 +1300,43 @@ fn format_average(locale: Locale, hundredths: u16) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn average_star_rotates_and_stays_inside_the_rounded_corner() {
+        let ctx = egui::Context::default();
+        let top_right = egui::pos2(330.0, 30.0);
+        let center = top_right + egui::vec2(-51.0, 51.0);
+        let draw = |time| {
+            ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        super::average_star(ui, top_right, 44.0, egui::Color32::WHITE);
+                    });
+                },
+            )
+            .shapes
+            .into_iter()
+            .find_map(|shape| match shape.shape {
+                egui::Shape::Mesh(mesh) => Some(mesh),
+                _ => None,
+            })
+            .unwrap()
+        };
+        let first = draw(0.0);
+        let later = draw(1.0);
+        assert_eq!(first.vertices[0].pos, center);
+        assert_ne!(first.vertices[1].pos, later.vertices[1].pos);
+        assert_eq!(first.vertices, draw(38.0).vertices);
+        let corner = top_right + egui::vec2(-44.0, 44.0);
+        assert!(later.vertices.iter().all(|vertex| {
+            let pos = vertex.pos;
+            egui::vec2((pos.x - corner.x).max(0.0), (corner.y - pos.y).max(0.0)).length() <= 44.01
+        }));
+    }
+
     use super::*;
 
     #[test]
