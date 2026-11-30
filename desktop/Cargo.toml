@@ -7,8 +7,8 @@ license = "MIT"
 publish = false
 
 [dependencies]
-# Glow renders the native window without a WebView; AccessKit exposes its widgets.
-eframe = { version = "0.33", default-features = false, features = ["glow", "accesskit", "default_fonts", "wayland", "x11"] }
+# egui renders the desktop interface; AccessKit exposes its widgets.
+eframe = { version = "0.33", default-features = false, features = ["accesskit", "default_fonts"] }
 # HTTPS with TLS verification and an in-memory cookie jar per account.
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "cookies"] }
 # Reuse the HTTP stack's cookie and crypto crates for optional encrypted session restoration.
@@ -23,6 +23,9 @@ serde_json = "1"
 # Read the user's language list through the native platform APIs.
 sys-locale = "0.3.2"
 
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+eframe = { version = "0.33", default-features = false, features = ["glow", "wayland", "x11"] }
+
 # Reuse the legacy desktop app's OS credential stores for the session encryption key.
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored"] }
@@ -33,6 +36,9 @@ zbus = "5.19"
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# Direct3D 12 supports Windows' software adapter when a GPU is unavailable.
+eframe = { version = "0.33", default-features = false, features = ["wgpu"] }
+wgpu = { version = "27.0.1", default-features = false, features = ["dx12", "wgsl"] }
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
 
 [profile.release]
