@@ -401,13 +401,12 @@ impl<T: DesktopPortal> Desktop<T> {
             }
             ui.add_space(8.0);
             if self.session_file.is_some() {
-                ui.scope(|ui| {
-                    ui.spacing_mut().interact_size.y = 48.0;
-                    ui.checkbox(
-                        &mut self.remember_session,
-                        locale.text(Message::AuthRemember),
-                    );
-                });
+                remember_session_checkbox(
+                    ui,
+                    &mut self.remember_session,
+                    locale.text(Message::AuthRemember),
+                    p,
+                );
             }
             let submit = ui
                 .vertical_centered(|ui| {
@@ -1074,6 +1073,70 @@ fn focus_login_field(field: &egui::Response) {
     field.request_focus();
     field.scroll_to_me(None);
     field.ctx.request_repaint();
+}
+
+fn remember_session_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str, p: Palette) {
+    let width = ui.available_width();
+    let label_offset = 52.0;
+    let text = ui.painter().layout(
+        label.into(),
+        egui::FontId::proportional(15.0),
+        p.text,
+        (width - label_offset - 8.0).max(1.0),
+    );
+    let height = (text.size().y + 16.0).max(48.0);
+    let (row, mut action) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    if action.clicked() {
+        *checked = !*checked;
+        action.mark_changed();
+    }
+    action.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            action.enabled(),
+            *checked,
+            label,
+        )
+    });
+    if action.gained_focus() && !ui.clip_rect().contains_rect(row) {
+        action.scroll_to_me(None);
+    }
+
+    let center = row.left_center() + egui::vec2(24.0, 0.0);
+    let painter = ui.painter();
+    let focused = appearance::focus_visible(&action);
+    if action.is_pointer_button_down_on() || action.hovered() || focused {
+        let state = if action.is_pointer_button_down_on() || focused {
+            0.12
+        } else {
+            0.08
+        };
+        painter.circle_filled(center, 20.0, p.primary.gamma_multiply(state));
+    }
+    if focused {
+        painter.circle_stroke(center, 20.0, egui::Stroke::new(2.0_f32, p.primary));
+    }
+    let selected = motion::selection(ui.ctx(), action.id.with("check"), *checked, motion::EFFECTS)
+        .clamp(0.0, 1.0);
+    let indicator = egui::Rect::from_center_size(center, egui::Vec2::splat(20.0));
+    let border = p.outline.lerp_to_gamma(p.primary, selected);
+    painter.rect(
+        indicator,
+        if *checked { 4 } else { 3 },
+        p.primary.gamma_multiply(selected),
+        egui::Stroke::new(2.0_f32, border),
+        egui::StrokeKind::Inside,
+    );
+    if selected > 0.0 {
+        let points =
+            [(-4.7, 0.0), (-1.4, 3.5), (5.1, -3.5)].map(|(x, y)| center + egui::vec2(x, y));
+        painter.add(egui::Shape::line(
+            points.to_vec(),
+            egui::Stroke::new(2.2_f32, p.on_primary.gamma_multiply(selected)),
+        ));
+    }
+    let origin = row.left_center() + egui::vec2(label_offset, -text.size().y * 0.5);
+    painter.galley(origin, text, egui::Color32::PLACEHOLDER);
 }
 
 fn login_field(
