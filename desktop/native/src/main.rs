@@ -1104,16 +1104,7 @@ fn remember_session_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str,
 
     let center = row.left_center() + egui::vec2(24.0, 0.0);
     let painter = ui.painter();
-    let focused = appearance::focus_visible(&action);
-    if action.is_pointer_button_down_on() || action.hovered() || focused {
-        let state = if action.is_pointer_button_down_on() || focused {
-            0.12
-        } else {
-            0.08
-        };
-        painter.circle_filled(center, 20.0, p.primary.gamma_multiply(state));
-    }
-    if focused {
+    if appearance::focus_visible(&action) {
         painter.circle_stroke(center, 20.0, egui::Stroke::new(2.0_f32, p.primary));
     }
     let selected = motion::selection(ui.ctx(), action.id.with("check"), *checked, motion::EFFECTS)
