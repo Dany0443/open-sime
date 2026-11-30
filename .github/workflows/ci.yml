@@ -22,9 +22,9 @@ jobs:
     runs-on: ubuntu-22.04
     outputs:
       web: ${{ steps.paths.outputs.web }}
-      desktop_tools: ${{ steps.paths.outputs.desktop_tools }}
-      legacy_desktop: ${{ steps.paths.outputs.legacy_desktop }}
-      native_desktop: ${{ steps.paths.outputs.native_desktop }}
+      wrapper_tools: ${{ steps.paths.outputs.wrapper_tools }}
+      wrapper: ${{ steps.paths.outputs.wrapper }}
+      desktop: ${{ steps.paths.outputs.desktop }}
       android: ${{ steps.paths.outputs.android }}
     steps:
       - uses: actions/checkout@v4
@@ -67,10 +67,10 @@ jobs:
         working-directory: web
         run: npm test
 
-  desktop-checks:
+  wrapper-checks:
     needs: changes
-    if: needs.changes.outputs.desktop_tools == 'true'
-    name: Desktop Checks & Unit Tests
+    if: needs.changes.outputs.wrapper_tools == 'true'
+    name: Tauri Wrapper Checks & Unit Tests
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -85,28 +85,28 @@ jobs:
           cache: npm
           cache-dependency-path: |
             web/package-lock.json
-            desktop/package-lock.json
+            web/tauri/package-lock.json
 
       - name: Install web dependencies
         working-directory: web
         run: npm ci
 
-      - name: Install desktop dependencies
-        working-directory: desktop
+      - name: Install wrapper dependencies
+        working-directory: web/tauri
         run: npm ci
 
-      - name: Desktop checks
-        working-directory: desktop
+      - name: Wrapper checks
+        working-directory: web/tauri
         run: npm run check
 
-      - name: Desktop unit tests
-        working-directory: desktop
+      - name: Wrapper unit tests
+        working-directory: web/tauri
         run: npm test
 
   rust-checks:
-    name: Legacy Tauri Checks
+    name: Tauri Rust Checks
     needs: changes
-    if: needs.changes.outputs.legacy_desktop == 'true'
+    if: needs.changes.outputs.wrapper == 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -120,7 +120,7 @@ jobs:
       - name: Rust build cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: desktop/src-tauri
+          workspaces: web/tauri/src-tauri
 
       - name: Install Linux WebKitGTK headers
         run: |
@@ -132,13 +132,13 @@ jobs:
           fi
 
       - name: Cargo check
-        working-directory: desktop/src-tauri
+        working-directory: web/tauri/src-tauri
         run: cargo check
 
-  native-desktop:
+  desktop:
     needs: changes
-    if: needs.changes.outputs.native_desktop == 'true'
-    uses: ./.github/workflows/desktop-native.yml
+    if: needs.changes.outputs.desktop == 'true'
+    uses: ./.github/workflows/desktop.yml
 
   android:
     needs: changes
@@ -148,7 +148,7 @@ jobs:
   ci-status:
     name: CI Completed
     runs-on: ubuntu-22.04
-    needs: [changes, web-checks, desktop-checks, rust-checks, native-desktop, android]
+    needs: [changes, web-checks, wrapper-checks, rust-checks, desktop, android]
     if: always()
     steps:
       - name: Verify all checks succeeded

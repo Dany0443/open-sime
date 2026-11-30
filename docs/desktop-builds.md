@@ -1,6 +1,6 @@
-# Open SIME Desktop Builds & Distribution Guide
+# Open SIME Tauri Wrapper Build Guide
 
-This is a historical reference for the **Tauri 2** desktop client and its bundled Node.js sidecar. The current Desktop release workflow builds the Rust client. See the [release guide](releasing.md) for the current GitHub Actions workflows and the [README](../README.md#run-the-native-desktop-client) for local Rust builds.
+The **Tauri 2** wrapper for the web app and its bundled Node.js sidecar live in [`web/tauri/`](../web/tauri). The current Desktop release workflow builds the Rust client. See the [release guide](releasing.md) for the current GitHub Actions workflows and the [README](../README.md#run-the-desktop-app) for local Rust builds.
 
 ---
 
@@ -29,7 +29,7 @@ Open SIME uses an Express + Cheerio backend (`web/server.js`) to authenticate wi
 
 ## 2. Target-Triple Naming Convention
 
-Tauri 2 resolves `bundle.externalBin` (`["binaries/open-sime-server"]`) by appending the Rust target triple to the binary name inside `desktop/src-tauri/binaries/`:
+Tauri 2 resolves `bundle.externalBin` (`["binaries/open-sime-server"]`) by appending the Rust target triple to the binary name inside `web/tauri/src-tauri/binaries/`:
 
 | Platform / Architecture | Rust Target Triple | Sidecar Binary Path (`src-tauri/binaries/`) |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ Tauri 2 resolves `bundle.externalBin` (`["binaries/open-sime-server"]`) by appen
 To build the sidecar for the current host or a specific cross-compilation target:
 
 ```bash
-cd desktop
+cd web/tauri
 
 # Auto-detects target from TAURI_ENV_TARGET_TRIPLE, CARGO_BUILD_TARGET, rustc -vV, or host OS/arch
 npm run sidecar:build
@@ -101,17 +101,17 @@ In local web development (`npm start`), data defaults to `web/data/` unless `SIM
 
 ## 5. Version Synchronization
 
-Version consistency across all components is strictly enforced by `desktop/scripts/check-versions.mjs`.
+Version consistency across all components is strictly enforced by `web/tauri/scripts/check-versions.mjs`.
 
 Four files must keep identical semver versions:
 1. `web/package.json` (`"version": "X.Y.Z"`)
-2. `desktop/package.json` (`"version": "X.Y.Z"`)
-3. `desktop/src-tauri/tauri.conf.json` (`"version": "X.Y.Z"`)
-4. `desktop/src-tauri/Cargo.toml` (`version = "X.Y.Z"`)
+2. `web/tauri/package.json` (`"version": "X.Y.Z"`)
+3. `web/tauri/src-tauri/tauri.conf.json` (`"version": "X.Y.Z"`)
+4. `web/tauri/src-tauri/Cargo.toml` (`version = "X.Y.Z"`)
 
 To check version consistency locally:
 ```bash
-cd desktop
+cd web/tauri
 npm run check:versions
 ```
 
@@ -151,7 +151,9 @@ Two independent, purpose-built workflows live under `.github/workflows/`:
   3. `rust-checks`: Fast Rust syntax validation (`cargo check`) using `swatinem/rust-cache`, conditionally executed when relevant Rust/build files change.
   4. `ci-status`: Verifies completion of all required checks for branch protection.
 
-### 6.2. Production Release Workflow (`release.yml`)
+### 6.2. Historical Tauri release workflow
+
+These steps describe the former Tauri release workflow. For current Desktop releases, use the [release guide](releasing.md).
 
 - **Triggers**:
   - Manual dispatch only (`workflow_dispatch`)
@@ -235,7 +237,7 @@ Official production releases require real signing credentials configured in **Se
   - The workflow imports the GPG private key into the runner's keyring.
   - The Node.js sidecar binary is bundled under `/usr/share/open-sime/open-sime-server` via Tauri's AppImage file mappings, which guarantees `linuxdeploy` will not run `patchelf` or `strip` on it, and is launched directly or via the `/usr/bin/open-sime-server` launcher script.
   - Tauri's AppImage bundler runs with `SIGN=1`, `APPIMAGETOOL_FORCE_SIGN=1`, and `APPIMAGETOOL_SIGN_PASSPHRASE`. If signing encounters any issue, `APPIMAGETOOL_FORCE_SIGN=1` immediately fails the build.
-  - The sidecar binary integrity and functionality inside the resulting AppImage is verified via `desktop/scripts/verify-appimage.mjs` (checking SHA-256 hash match against the reference binary and validating CLI argument handling).
+  - The sidecar binary integrity and functionality inside the resulting AppImage is verified via `web/tauri/scripts/verify-appimage.mjs` (checking SHA-256 hash match against the reference binary and validating CLI argument handling).
   - The signature is verified using `Open-SIME-v<version>.AppImage --appimage-signature`.
 
 ### 8.4. Release Checksum Manifest Signing

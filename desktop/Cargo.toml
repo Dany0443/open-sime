@@ -1,0 +1,39 @@
+[package]
+name = "open-sime-desktop"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Glow renders the native window without a WebView; AccessKit exposes its widgets.
+eframe = { version = "0.33", default-features = false, features = ["glow", "accesskit", "default_fonts", "wayland", "x11"] }
+# HTTPS with TLS verification and an in-memory cookie jar per account.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "cookies"] }
+# Reuse the HTTP stack's cookie and crypto crates for optional encrypted session restoration.
+cookie_store = "0.22"
+ring = "0.17"
+zeroize = "1"
+# Parse portal HTML without executing its scripts.
+scraper = "0.24"
+# Decode the portal's structured responses.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Read the user's language list through the native platform APIs.
+sys-locale = "0.3.2"
+
+# Reuse the legacy desktop app's OS credential stores for the session encryption key.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored"] }
+# Use the D-Bus client already used by Linux accessibility to follow the desktop theme.
+zbus = "5.19"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+
+[profile.release]
+strip = "debuginfo"

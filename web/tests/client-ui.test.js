@@ -1159,57 +1159,6 @@ test("M3 Expressive Motion & Switch Selection: unselected pill vs selected round
   );
 });
 
-test("Tauri 2 Desktop: configuration, sidecar externalBin, scripts, capabilities, and icons in sime-desktop", () => {
-  const desktopRoot = path.resolve(__dirname, "../../desktop");
-  if (!fs.existsSync(desktopRoot)) {
-    return;
-  }
-  const pkg = JSON.parse(fs.readFileSync(path.join(desktopRoot, "package.json"), "utf8"));
-  assert.equal(pkg.scripts["sidecar:build"], "node scripts/build-sidecar.mjs");
-  assert.equal(pkg.scripts.tauri, "tauri");
-  assert.equal(pkg.scripts["tauri:dev"], "tauri dev");
-  assert.equal(pkg.scripts["tauri:build"], "tauri build");
-  assert.ok(pkg.devDependencies["@tauri-apps/cli"], "Must include @tauri-apps/cli v2 in devDependencies");
-  assert.equal(pkg.devDependencies["@tauri-apps/plugin-shell"], undefined, "Must NOT include unused @tauri-apps/plugin-shell");
-
-  const tauriConf = JSON.parse(fs.readFileSync(path.join(desktopRoot, "src-tauri/tauri.conf.json"), "utf8"));
-  assert.equal(tauriConf.productName, "Open SIME");
-  assert.equal(tauriConf.identifier, "md.sime.opensime");
-  assert.equal(tauriConf.build.beforeDevCommand, "npm run start --prefix ../web");
-  assert.equal(tauriConf.build.devUrl, "http://127.0.0.1:3000");
-  assert.equal(tauriConf.build.beforeBuildCommand, "npm run sidecar:build");
-  assert.equal(tauriConf.build.frontendDist, "../dist-tauri");
-  assert.equal(tauriConf.app.windows[0].title, "Open SIME");
-  assert.equal(tauriConf.app.windows[0].label, "main");
-  assert.equal(tauriConf.app.windows[0].visible, false, "Window starts hidden to prevent cold-start white flash");
-  assert.ok(tauriConf.app.windows[0].width >= 800);
-  assert.ok(tauriConf.app.windows[0].height >= 600);
-  assert.equal(tauriConf.bundle.active, true);
-  assert.deepEqual(tauriConf.bundle.externalBin, ["binaries/open-sime-server"]);
-  assert.equal(
-    tauriConf.app?.security?.csp,
-    "default-src 'self'; connect-src 'self' http://127.0.0.1:17321 http://127.0.0.1:3000 ipc: http://ipc.localhost; style-src 'self'; img-src 'self' data:; font-src 'self'; script-src 'self'"
-  );
-
-  const cap = JSON.parse(fs.readFileSync(path.join(desktopRoot, "src-tauri/capabilities/default.json"), "utf8"));
-  assert.ok(cap.windows.includes("main"));
-  assert.ok(cap.permissions.includes("core:default"));
-  const spawnPerm = cap.permissions.find((p) => typeof p === "object" && p.identifier === "shell:allow-spawn");
-  assert.equal(spawnPerm, undefined, "Capabilities must NOT expose shell:allow-spawn to webview");
-  const execPerm = cap.permissions.find((p) => typeof p === "object" && p.identifier === "shell:allow-execute");
-  assert.equal(execPerm, undefined, "Capabilities must NOT expose shell:allow-execute to webview");
-
-  const cargoToml = fs.readFileSync(path.join(desktopRoot, "src-tauri/Cargo.toml"), "utf8");
-  assert.ok(cargoToml.includes("tauri-plugin-shell"), "Cargo.toml must include tauri-plugin-shell");
-
-  assert.ok(fs.existsSync(path.join(desktopRoot, "dist-tauri/index.html")), "Must have dist-tauri/index.html fallback shell");
-  assert.ok(fs.existsSync(path.join(desktopRoot, "src-tauri/build.rs")), "Must have src-tauri/build.rs");
-  assert.ok(fs.existsSync(path.join(desktopRoot, "src-tauri/src/lib.rs")), "Must have src-tauri/src/lib.rs");
-  assert.ok(fs.existsSync(path.join(desktopRoot, "src-tauri/src/main.rs")), "Must have src-tauri/src/main.rs");
-  assert.ok(fs.existsSync(path.join(desktopRoot, "src-tauri/icons/icon.ico")), "Must have src-tauri/icons/icon.ico");
-  assert.ok(fs.existsSync(path.join(desktopRoot, "src-tauri/icons/128x128.png")), "Must have src-tauri/icons/128x128.png");
-});
-
 test("Auth Recovery: cold start with old session token transparently recovers via resume and retries original request", async () => {
   const ctx = loadClientContext();
   ctx.state.token = "stale-session-token";
@@ -1560,7 +1509,11 @@ test("Desktop timetable: Chisinau day boundaries and requested week stay aligned
   assert.equal(ctx.todayIso(Date.parse("2026-11-22T21:59:59Z")), "2026-11-22");
   assert.equal(ctx.todayIso(Date.parse("2026-11-22T22:00:00Z")), "2026-11-23");
   assert.equal(ctx.todayIso(Date.parse("2026-07-05T21:00:00Z")), "2026-07-06");
-  vm.runInContext('state.day = "2026-11-30";', ctx);
+  vm.runInContext(`globalThis.Date = class extends Date {
+    static now() { return this.parse("2026-11-23T10:00:00Z"); }
+  };
+  state.today = todayIso();
+  state.day = "2026-11-30";`, ctx);
   let requested;
   ctx.mockFetch = path => { requested = path; return jsonResponse(scheduleResponse(ctx, "Istorie", "A", "2026-11-30")); };
   await vm.runInContext('loadTabData("timetable")', ctx);

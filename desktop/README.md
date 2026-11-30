@@ -1,6 +1,6 @@
 # Open SIME Desktop
 
-Open SIME Native is the Rust desktop app for Linux, Windows, and macOS. It uses egui to draw the window, menus, and school agenda.
+Open SIME Desktop is the Rust app for Linux, Windows, and macOS. It uses egui to draw the window, menus, and school agenda.
 
 ## How it works
 
@@ -15,12 +15,12 @@ If you choose to stay signed in, the app saves an encrypted session on your devi
 From this folder, with Rust 1.90 or newer:
 
 ```sh
-cargo run --locked --manifest-path native/Cargo.toml
-cargo test --locked --manifest-path native/Cargo.toml
+cargo run --locked
+cargo test --locked
 ```
 
-The Rust app lives in [`native/`](native/). The earlier WebView build is in [`src-tauri/`](src-tauri/).
+Build an optimized executable with `cargo build --locked --release`. The output is `target/release/open-sime-desktop` with an `.exe` extension on Windows.
 
 ## Windows updates
 
-Run the new installer over your existing Open SIME Native installation. Close the app before running Setup. The installer reuses the same location, creates shortcuts in the Start menu and on the Desktop, and keeps your local settings and saved session.
+Run the new installer over your existing Rust desktop installation. Close the app before running Setup. The installer reuses the same location, creates shortcuts in the Start menu and on the Desktop, and keeps your local settings and saved session.

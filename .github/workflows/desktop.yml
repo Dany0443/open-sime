@@ -1,0 +1,128 @@
+name: Desktop Preview
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Build downloadable Desktop packages
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Desktop (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            platform: linux-x64
+          - runner: windows-2022
+            platform: windows-x64
+          - runner: macos-15
+            platform: macos-arm64
+          - runner: macos-15-intel
+            platform: macos-x64
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up minimum supported Rust toolchain
+        uses: dtolnay/rust-toolchain@1.90.0
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Check desktop with Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test desktop
+        run: cargo test --locked
+
+      - name: Build and check the desktop executable
+        if: inputs.package
+        run: cargo run --locked --release -- --version
+
+      - name: Package and smoke-test Linux AppImage
+        if: inputs.package && runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 \
+            libgl1-mesa-dri libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0
+
+          tool="$RUNNER_TEMP/appimagetool.AppImage"
+          runtime="$RUNNER_TEMP/runtime-x86_64"
+          curl --fail --silent --show-error --location --retry 2 \
+            --output "$tool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl --fail --silent --show-error --location --retry 2 \
+            --output "$runtime" https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum --check <<CHECKSUMS
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $runtime
+          CHECKSUMS
+          chmod +x "$tool"
+
+          mkdir -p "$RUNNER_TEMP/desktop-preview"
+          image="$RUNNER_TEMP/desktop-preview/Open-SIME-Desktop-linux-x64.AppImage"
+          APPIMAGE_EXTRACT_AND_RUN=1 APPIMAGETOOL="$tool" APPIMAGE_RUNTIME="$runtime" \
+            ./package-appimage.sh target/release/open-sime-desktop "$image"
+          test "$("$image" --appimage-extract-and-run --version)" = "$(target/release/open-sime-desktop --version)"
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a timeout 30s "$image" --appimage-extract-and-run --smoke-test
+
+      - name: Package and check Windows installer and ZIP
+        if: inputs.package && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $preview = Join-Path $env:RUNNER_TEMP 'desktop-preview'
+          New-Item -ItemType Directory -Path $preview -Force | Out-Null
+          ./tests/windows-installer.ps1 target/release/open-sime-desktop.exe -Output (Join-Path $preview 'Open-SIME-Desktop-windows-x64-setup.exe')
+          ./tests/windows-package.ps1 target/release/open-sime-desktop.exe `
+            -Output (Join-Path $preview 'Open-SIME-Desktop-windows-x64.zip')
+
+      - name: Package and check macOS disk image
+        if: inputs.package && runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          image="$RUNNER_TEMP/desktop-preview/Open-SIME-Desktop-${{ matrix.platform }}.dmg"
+          mount="$RUNNER_TEMP/desktop-preview-check"
+          mkdir -p "$RUNNER_TEMP/desktop-preview" "$mount"
+          ./package-macos.sh target/release/open-sime-desktop "$image"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
+          trap 'hdiutil detach "$mount"' EXIT
+          bundle="$mount/Open SIME Desktop.app"
+          codesign --verify --strict "$bundle"
+          test "$("$bundle/Contents/MacOS/open-sime-desktop" --version)" = \
+            "$(target/release/open-sime-desktop --version)"
+          "$bundle/Contents/MacOS/open-sime-desktop" --smoke-test
+
+      - name: Upload checked desktop package
+        if: inputs.package
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-package-${{ matrix.platform }}
+          path: ${{ runner.temp }}/desktop-preview/
+          if-no-files-found: error
+          compression-level: 0

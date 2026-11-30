@@ -26,7 +26,7 @@ jobs:
 
   build:
     needs: validate
-    uses: ./.github/workflows/desktop-native.yml
+    uses: ./.github/workflows/desktop.yml
     with:
       package: true
 

@@ -23,7 +23,7 @@ Read `AGENTS.md` in the repository root before doing anything, including reading
 
 ## Repository layout
 
-- `web/`: web client and server (`server.js`, `index.html`, `public/`, unit tests). Runs standalone.
+- `web/`: web client, server and tests. The Tauri wrapper lives in `web/tauri/`.
 - `desktop/`: Tauri 2 desktop wrapper (`src-tauri/`, `dist-tauri/`, build scripts, tests).
 - `android/`: native Kotlin and Jetpack Compose Android client (`app/`, Material 3 Expressive UI, unit tests). Communicates directly with `agenda.sime.md` without an intermediate server (currently in UI foundation preview with synthetic sample data; direct portal networking is planned next).
 - `docs/`: architecture, Android design, and desktop distribution documentation.
@@ -35,9 +35,10 @@ Read `AGENTS.md` in the repository root before doing anything, including reading
 3. Keep each pull request focused on one thing.
 4. Run the tests and the syntax checks before opening the pull request:
    ```bash
-   cd web && npm run check && npm test
-   cd ../desktop && npm run check && npm test
-   cd ../android && ./gradlew testDebugUnitTest lintDebug assembleDebug
+   (cd web && npm run check && npm test)
+   (cd web/tauri && npm run check && npm test)
+   (cd desktop && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
+   (cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug)
    ```
    When modifying the Android UI, also install and verify on a connected device or emulator with `./gradlew installDebug` when available.
 5. If you change how the portal is parsed, add a sanitized fixture and its expected output in the same pull request. Portal fixes start from a real fixture, not a guess.

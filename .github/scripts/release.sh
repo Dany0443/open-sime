@@ -10,7 +10,7 @@ command=${1:-}
 track=${2:-}
 tag=${GITHUB_REF_NAME:-}
 case "$track" in
-  desktop) title='Open SIME Desktop'; source_dir=desktop/native ;;
+  desktop) title='Open SIME Desktop'; source_dir=desktop ;;
   android) title='Open SIME Android'; source_dir=android ;;
   *) fail 'Expected the desktop or android release track.' ;;
 esac
@@ -35,7 +35,7 @@ previous=$(git tag --merged "$commit" --list "$track-v*" --sort=-version:refname
 
 case "$track" in
   desktop)
-    actual=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' desktop/native/Cargo.toml)
+    actual=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' desktop/Cargo.toml)
     ;;
   android)
     manifest=android/app/build.gradle.kts

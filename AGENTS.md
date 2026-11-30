@@ -94,7 +94,7 @@ For an overview, see the root `README.md`.
 
 ```
 web/                 Web client and server (server.js, index.html, public/, tests/, scripts/)
-desktop/             Tauri 2 desktop client (src-tauri/, dist-tauri/, tests/, scripts/)
+desktop/             Rust desktop app (src/, assets/, tests/, packaging scripts)
 android/             Native Kotlin + Jetpack Compose Android client (app/, gradle/)
 docs/                Architecture and build documentation
 ```
@@ -112,12 +112,14 @@ package.json         Web dependencies (express, cheerio) and scripts
 Inside `desktop/`:
 
 ```
-src-tauri/           Tauri Rust source (lib.rs, main.rs, capabilities, config)
-dist-tauri/          Embedded startup loader page
-scripts/             build-sidecar.mjs, check-versions.mjs, check-release-secrets.mjs, sync-brand-icons.mjs
-tests/               Desktop sidecar and CI workflow automated tests
-package.json         Desktop build tooling dependencies
+Cargo.toml           Desktop application manifest
+src/                 egui interface, portal client, session storage
+assets/              Generated application icons
+tests/               Rust integration tests and package verification scripts
 ```
+
+The Tauri wrapper lives in `web/tauri/` alongside the web app. It contains
+`src-tauri/`, `dist-tauri/`, and its own npm scripts and tests.
 
 Inside `android/`:
 
@@ -130,16 +132,12 @@ app/build.gradle.kts Module build configuration, dependencies, R8, and release s
 Useful commands:
 
 ```bash
-cd web
-npm test             # run web test suite
-npm run check        # syntax check of web server and client files
+(cd web && npm test && npm run check)
+(cd web/tauri && npm test && npm run check)
+(cd desktop && cargo test --locked)
+(cd web/tauri && npm run icons:sync) # regenerate platform icons from the web favicon
 
-cd ../desktop
-npm test             # run desktop test suite
-npm run check        # syntax and version checks of desktop files
-npm run icons:sync   # regenerate Android and desktop icon assets from web/public/assets/favicon.svg
-
-cd ../android
+cd android
 ./gradlew testDebugUnitTest  # run Android JVM unit test suite
 ./gradlew lintDebug          # run Android Lint checks
 ./gradlew assembleDebug      # build debug APK (no release credentials required)
@@ -186,13 +184,12 @@ No new dependency without a one-sentence justification and the maintainers' agre
 
 ### Repository structure, platform separation, and shared branding
 
-- The web app has no desktop or Android dependencies: `web/` must run and test completely standalone without `desktop/` or `android/`.
-- The desktop app builds on the web app without duplication: `desktop/` has no second copy of the server or UI. `desktop/scripts/build-sidecar.mjs` bundles `../web/server.js` and embeds `../web/index.html` and `../web/public/`.
-- In desktop mode, `web/server.js` rejects unexpected `Host` headers (allowing only `127.0.0.1:<port>` and `localhost:<port>`) with HTTP 403. Dev and standalone modes remain open.
-- The Android app (`android/`) is a native Kotlin and Jetpack Compose application, not a WebView wrapper. It currently runs with clearly labeled synthetic sample data (`DataSourceMode.SAMPLE_PREVIEW`) while the UI foundation is established, and is architected to communicate directly with `https://agenda.sime.md` on-device without requiring an Open SIME backend server.
-- Canonical brand icon: `web/public/assets/favicon.svg` is the single source of truth for the Open SIME icon across web, Android (`mipmap-*` and adaptive `ic_launcher_*` drawables), and desktop (`desktop/src-tauri/icons/`). Run `cd desktop && npm run icons:sync` (`desktop/scripts/sync-brand-icons.mjs`) to regenerate platform icon assets whenever `favicon.svg` changes.
-- Release signing is optional per platform in `.github/workflows/release.yml`. `desktop/scripts/check-release-secrets.mjs` outputs platform booleans, does not fail when secrets are missing (allowing unsigned builds), and fails only on partial configuration. On Android, debug builds work without credentials while release tasks (`assembleRelease`, `installRelease`, `bundleRelease`) require private signing credentials via environment variables or untracked `android/keystore.properties`. NEVER print, echo or log secret values.
-- Version consistency: versions across all four web/desktop project files (`web/package.json`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`) must stay strictly synchronized. `desktop/scripts/check-versions.mjs` validates this. Android (`android/app/build.gradle.kts`) tracks `versionName` (aligned with the semantic release version, e.g. `0.1.0`) and a monotonically increasing integer `versionCode`.
+- The web app runs and tests independently. The wrapper in `web/tauri/` bundles the parent web app through `web/tauri/scripts/build-sidecar.mjs`.
+- In desktop wrapper mode, `web/server.js` rejects unexpected `Host` headers, allowing only `127.0.0.1:<port>` and `localhost:<port>`. Dev and standalone modes remain open.
+- The Rust desktop and Kotlin Android apps communicate directly with `https://agenda.sime.md`.
+- Canonical brand icon: `web/public/assets/favicon.svg`. Run `npm run icons:sync` in `web/tauri/` to regenerate the wrapper icons, `desktop/assets/`, and the Android launcher icons.
+- Desktop and Android ship independently. See `docs/releasing.md` for release and signing requirements. Never print signing credentials.
+- Desktop version files are `desktop/Cargo.toml` and `desktop/Cargo.lock`. Android has its own `versionName` and monotonically increasing `versionCode`. The Tauri wrapper version check covers its own npm, Tauri, and Cargo manifests.
 
 ## UI conventions
 
