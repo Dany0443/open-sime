@@ -1,6 +1,6 @@
 //! The web Home dashboard rendered with native widgets.
 
-use std::{cmp::Reverse, time::Duration};
+use std::cmp::Reverse;
 
 use crate::locale::{Locale, Message};
 use eframe::egui::{self, Color32, RichText};
@@ -508,18 +508,7 @@ fn average_star(ui: &egui::Ui, top_right: egui::Pos2, corner_radius: f32, color:
     if !ui.is_rect_visible(bounds) {
         return;
     }
-    let (time, not_minimized, predicted) = ui.ctx().input(|input| {
-        (
-            input.time,
-            input.viewport().minimized != Some(true),
-            Duration::from_secs_f32(input.predicted_dt),
-        )
-    });
-    if not_minimized {
-        ui.ctx()
-            .request_repaint_after(Duration::from_millis(33) + predicted);
-    }
-    let rotation = (time.rem_euclid(TURN_SECONDS) / TURN_SECONDS) as f32 * std::f32::consts::TAU;
+    let rotation = motion::decoration_angle(motion::decoration_time(ui.ctx()), TURN_SECONDS);
     let mut star = appearance::scallop_mesh(center, STAR_RADIUS, rotation, color);
     clip_average_star(&mut star, center, top_right, corner_radius);
     ui.painter().add(egui::Shape::mesh(star));

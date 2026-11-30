@@ -161,6 +161,24 @@ pub fn press_radius(
     egui::lerp(resting..=pressed, progress).round() as u8
 }
 
+pub fn decoration_time(ctx: &egui::Context) -> f64 {
+    let (time, delay) = ctx.input(|input| {
+        (
+            input.time,
+            (input.viewport().minimized != Some(true))
+                .then(|| Duration::from_millis(33) + Duration::from_secs_f32(input.predicted_dt)),
+        )
+    });
+    if let Some(delay) = delay {
+        ctx.request_repaint_after(delay);
+    }
+    time
+}
+
+pub fn decoration_angle(time: f64, turn_seconds: f64) -> f32 {
+    (time.rem_euclid(turn_seconds.abs()) / turn_seconds) as f32 * std::f32::consts::TAU
+}
+
 pub fn repaint_loading(ctx: &egui::Context) {
     const FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
     let predicted = ctx.input(|input| {
@@ -175,6 +193,15 @@ pub fn repaint_loading(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decorative_rotation_loops_in_both_directions() {
+        let quarter_turn = std::f32::consts::FRAC_PI_2;
+        assert_eq!(decoration_angle(13.0, 52.0), quarter_turn);
+        assert_eq!(decoration_angle(11.0, -44.0), -quarter_turn);
+        assert_eq!(decoration_angle(65.0, 52.0), quarter_turn);
+        assert_eq!(decoration_angle(55.0, -44.0), -quarter_turn);
+    }
 
     #[test]
     fn frame_rate_does_not_change_spring_position() {

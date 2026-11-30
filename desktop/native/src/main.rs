@@ -156,7 +156,7 @@ impl<T: DesktopPortal> Desktop<T> {
             password: String::new(),
             parent: false,
             password_visible: false,
-            remember_session: false,
+            remember_session: session_file.is_some(),
             session_file,
             restoring_session: false,
             restore_retry_at: None,
@@ -258,7 +258,7 @@ impl<T: DesktopPortal> Desktop<T> {
         self.homework_filter = None;
         self.subject_details = None;
         self.username.clear();
-        self.remember_session = false;
+        self.remember_session = self.session_file.is_some();
         self.remember_failed.store(false, Ordering::Relaxed);
         self.restoring_session = false;
     }
@@ -277,18 +277,25 @@ impl<T: DesktopPortal> Desktop<T> {
     fn login(&mut self, ui: &mut egui::Ui) {
         let p = Palette::current(ui.ctx());
         let bounds = ui.max_rect();
-        appearance::scallop(
-            ui.painter(),
-            bounds.left_top() + egui::vec2(80.0, 100.0),
-            272.0,
-            p.primary_container,
-        );
-        appearance::scallop(
-            ui.painter(),
-            bounds.right_bottom() - egui::vec2(70.0, 60.0),
-            224.0,
-            p.tertiary_container,
-        );
+        let time = motion::decoration_time(ui.ctx());
+        for (center, radius, turn_seconds, color) in [
+            (
+                bounds.left_top() + egui::vec2(80.0, 100.0),
+                272.0,
+                52.0,
+                p.primary_container,
+            ),
+            (
+                bounds.right_bottom() - egui::vec2(70.0, 60.0),
+                224.0,
+                -44.0,
+                p.tertiary_container,
+            ),
+        ] {
+            let angle = motion::decoration_angle(time, turn_seconds);
+            let star = appearance::scallop_mesh(center, radius, angle, color);
+            ui.painter().add(egui::Shape::mesh(star));
+        }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -1539,7 +1546,7 @@ fn sign_in_keyboard_and_missing_fields_keep_focus_in_the_form() {
 #[cfg(test)]
 #[test]
 fn compact_sign_in_scrolls_a_focused_submit_button_into_view() {
-    use egui::accesskit::{Action, ActionRequest, Node, TreeUpdate};
+    use egui::accesskit::{Action, ActionRequest, Node, Toggled, TreeUpdate};
 
     let ctx = egui::Context::default();
     appearance::apply(&ctx);
@@ -1572,7 +1579,14 @@ fn compact_sign_in_scrolls_a_focused_submit_button_into_view() {
         let (id, node) = tree.nodes.iter().find(|(_, node)| is_submit(node)).unwrap();
         (*id, node.bounds().unwrap())
     };
-    let (id, initial) = submit(&frame(0.0, vec![]));
+    let first_frame = frame(0.0, vec![]);
+    let (remember, checkbox) = first_frame
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some(Locale::Ro.text(Message::AuthRemember)))
+        .unwrap();
+    assert_eq!(checkbox.toggled(), Some(Toggled::True));
+    let (id, initial) = submit(&first_frame);
     assert!(initial.y1 > 540.0);
     frame(
         0.1,
@@ -1590,6 +1604,16 @@ fn compact_sign_in_scrolls_a_focused_submit_button_into_view() {
         bounds.y0 >= 0.0 && bounds.y1 <= 540.0,
         "{initial:?} -> {bounds:?}"
     );
+    let updated = frame(
+        0.7,
+        vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target: *remember,
+            data: None,
+        })],
+    );
+    let (_, checkbox) = updated.nodes.iter().find(|(id, _)| id == remember).unwrap();
+    assert_eq!(checkbox.toggled(), Some(Toggled::False));
 }
 
 #[cfg(test)]

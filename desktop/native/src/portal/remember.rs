@@ -62,7 +62,7 @@ struct Restored {
     cookies: CookieStore,
 }
 
-/// Saves only verified session material after an explicit opt-in.
+/// Saves only verified session material when session persistence is enabled.
 pub fn save(path: &Path, signed: &SignedIn<Portal>) -> Result<(), SnapshotError> {
     let created = now()?;
     let (http, redirect) = signed
