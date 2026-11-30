@@ -46,8 +46,14 @@ android {
         applicationId = "md.sime.opensime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.4.0"
+        versionName = "1.4.1"
+        val (major, minor, patch) = requireNotNull(
+            Regex("""(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})""")
+                .matchEntire(requireNotNull(versionName))
+        ) { "Android requires a numeric major.minor.patch version." }.destructured
+        val apkVersionCode = major.toLong() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt()
+        require(apkVersionCode in 1..2_100_000_000) { "Android version is out of range." }
+        versionCode = apkVersionCode.toInt()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -172,7 +172,7 @@ test("CI routes platform edits and shared inputs to the correct jobs", (t) => {
   assert.deepEqual(routed("missing-ref"), ["web", "wrapper_tools", "wrapper", "desktop", "android"]);
 });
 
-test("release validation rejects the wrong track, wrong version, and reused Android codes", (t) => {
+test("release validation accepts Android versions without a manual code and rejects downgrades", (t) => {
   const { cwd, git, write, commit } = repository(t);
   write("desktop/Cargo.toml", '[package]\nversion = "2.0.0"\n');
   write("android/app/build.gradle.kts", '    versionName = "2.0.0"\n    versionCode = 3\n');
@@ -192,14 +192,20 @@ test("release validation rejects the wrong track, wrong version, and reused Andr
   assert.match(run("desktop", "desktop-v2.0.1").stderr, /expects version 2\.0\.1/);
   assert.equal(run("android", "android-v2.0.0").status, 0);
 
-  write("android/app/build.gradle.kts", '    versionName = "2.0.1"\n    versionCode = 3\n');
+  write("android/app/build.gradle.kts", '    versionName = "2.0.1"\n');
   git("add", "android");
-  const second = commit("test: reuse an Android version code");
+  const second = commit("test: bump the Android release version");
   git("tag", "android-v2.0.1", second);
   assert.match(run("android", "android-v2.0.1").stderr, /must point to a commit on main/);
   git("update-ref", "refs/remotes/origin/main", second);
-  assert.match(run("android", "android-v2.0.1").stderr, /versionCode must be greater/);
+  assert.equal(run("android", "android-v2.0.1").status, 0);
   assert.match(run("android", "android-v2.0.0").stderr, /checked-out commit does not match/);
+  write("android/app/build.gradle.kts", '    versionName = "1.9.0"\n');
+  git("add", "android");
+  const third = commit("test: try to release an older Android version");
+  git("update-ref", "refs/remotes/origin/main", third);
+  git("tag", "android-v1.9.0", third);
+  assert.match(run("android", "android-v1.9.0").stderr, /must be greater than android-v2.0.1/);
 });
 
 test("draft preparation checks provenance, protects published releases, and attaches only track assets", (t) => {

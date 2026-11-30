@@ -40,15 +40,9 @@ case "$track" in
   android)
     manifest=android/app/build.gradle.kts
     actual=$(sed -nE 's/^[[:space:]]*versionName = "([^"]*)"$/\1/p' "$manifest")
-    code=$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+)$/\1/p' "$manifest")
-    [[ $code =~ ^[1-9][0-9]{0,9}$ && $code -le 2100000000 ]] ||
-      fail 'Android requires a valid versionCode.'
-    if [[ -n $previous ]]; then
-      previous_code=$(git show "$previous:$manifest" |
-        sed -nE 's/^[[:space:]]*versionCode = ([0-9]+)$/\1/p')
-      [[ $previous_code =~ ^[1-9][0-9]{0,9}$ && $code -gt $previous_code ]] ||
-        fail "Android versionCode must be greater than the value at $previous."
-    fi
+    newest=$(git tag --merged refs/remotes/origin/main --list 'android-v*' --sort=-version:refname |
+      awk -v pattern="^android-v$version_pattern$" '$0 ~ pattern && !newest { newest = $0 } END { print newest }')
+    [[ $tag == "$newest" ]] || fail "$tag must be greater than $newest to release an Android update."
     ;;
 esac
 [[ $actual == "$version" ]] || fail "$tag expects version $version, but the project declares $actual."
