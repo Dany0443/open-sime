@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    name: Desktop (${{ matrix.runner }})
+    name: Desktop (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -27,12 +27,31 @@ jobs:
         include:
           - runner: ubuntu-22.04
             platform: linux-x64
+            target: x86_64-unknown-linux-gnu
+            appimage_arch: x86_64
+            appimagetool_sha256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+            appimage_runtime_sha256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+          - runner: ubuntu-22.04-arm
+            platform: linux-arm64
+            target: aarch64-unknown-linux-gnu
+            appimage_arch: aarch64
+            appimagetool_sha256: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+            appimage_runtime_sha256: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
           - runner: windows-2022
             platform: windows-x64
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            platform: windows-arm64
+            target: aarch64-pc-windows-msvc
           - runner: macos-15
             platform: macos-arm64
+            target: aarch64-apple-darwin
           - runner: macos-15-intel
             platform: macos-x64
+            target: x86_64-apple-darwin
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      DESKTOP_PLATFORM: ${{ matrix.platform }}
     defaults:
       run:
         working-directory: desktop
@@ -46,11 +65,13 @@ jobs:
         uses: dtolnay/rust-toolchain@1.90.0
         with:
           components: clippy, rustfmt
+          targets: ${{ matrix.target }}
 
       - name: Cache Rust dependencies
         uses: swatinem/rust-cache@v2
         with:
           workspaces: desktop
+          key: ${{ matrix.target }}
 
       - name: Check formatting
         run: cargo fmt --check
@@ -68,28 +89,33 @@ jobs:
       - name: Package and smoke-test Linux AppImage
         if: inputs.package && runner.os == 'Linux'
         timeout-minutes: 5
+        env:
+          APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
+          APPIMAGETOOL_SHA256: ${{ matrix.appimagetool_sha256 }}
+          APPIMAGE_RUNTIME_SHA256: ${{ matrix.appimage_runtime_sha256 }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 \
             libgl1-mesa-dri libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0
 
           tool="$RUNNER_TEMP/appimagetool.AppImage"
-          runtime="$RUNNER_TEMP/runtime-x86_64"
+          runtime="$RUNNER_TEMP/runtime-$APPIMAGE_ARCH"
           curl --fail --silent --show-error --location --retry 2 \
-            --output "$tool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+            --output "$tool" "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$APPIMAGE_ARCH.AppImage"
           curl --fail --silent --show-error --location --retry 2 \
-            --output "$runtime" https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+            --output "$runtime" "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$APPIMAGE_ARCH"
           sha256sum --check <<CHECKSUMS
-          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool
-          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $runtime
+          $APPIMAGETOOL_SHA256  $tool
+          $APPIMAGE_RUNTIME_SHA256  $runtime
           CHECKSUMS
           chmod +x "$tool"
 
           mkdir -p "$RUNNER_TEMP/desktop-preview"
-          image="$RUNNER_TEMP/desktop-preview/Open-SIME-Desktop-linux-x64.AppImage"
+          image="$RUNNER_TEMP/desktop-preview/Open-SIME-Desktop-$DESKTOP_PLATFORM.AppImage"
+          binary="target/$CARGO_BUILD_TARGET/release/open-sime-desktop"
           APPIMAGE_EXTRACT_AND_RUN=1 APPIMAGETOOL="$tool" APPIMAGE_RUNTIME="$runtime" \
-            ./package-appimage.sh target/release/open-sime-desktop "$image"
-          test "$("$image" --appimage-extract-and-run --version)" = "$(target/release/open-sime-desktop --version)"
+            ./package-appimage.sh "$binary" "$image"
+          test "$("$image" --appimage-extract-and-run --version)" = "$("$binary" --version)"
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a timeout 30s "$image" --appimage-extract-and-run --smoke-test
 
       - name: Package and check Windows installer and ZIP
@@ -98,24 +124,26 @@ jobs:
         run: |
           $preview = Join-Path $env:RUNNER_TEMP 'desktop-preview'
           New-Item -ItemType Directory -Path $preview -Force | Out-Null
-          ./tests/windows-installer.ps1 target/release/open-sime-desktop.exe -Output (Join-Path $preview 'Open-SIME-Desktop-windows-x64-setup.exe')
-          ./tests/windows-package.ps1 target/release/open-sime-desktop.exe `
-            -Output (Join-Path $preview 'Open-SIME-Desktop-windows-x64.zip')
+          $binary = "target/$env:CARGO_BUILD_TARGET/release/open-sime-desktop.exe"
+          $name = "Open-SIME-Desktop-$env:DESKTOP_PLATFORM"
+          ./tests/windows-installer.ps1 $binary -Output (Join-Path $preview "$name-setup.exe")
+          ./tests/windows-package.ps1 $binary -Output (Join-Path $preview "$name.zip")
 
       - name: Package and check macOS disk image
         if: inputs.package && runner.os == 'macOS'
         timeout-minutes: 5
         run: |
-          image="$RUNNER_TEMP/desktop-preview/Open-SIME-Desktop-${{ matrix.platform }}.dmg"
+          image="$RUNNER_TEMP/desktop-preview/Open-SIME-Desktop-$DESKTOP_PLATFORM.dmg"
           mount="$RUNNER_TEMP/desktop-preview-check"
           mkdir -p "$RUNNER_TEMP/desktop-preview" "$mount"
-          ./package-macos.sh target/release/open-sime-desktop "$image"
+          binary="target/$CARGO_BUILD_TARGET/release/open-sime-desktop"
+          ./package-macos.sh "$binary" "$image"
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
           trap 'hdiutil detach "$mount"' EXIT
           bundle="$mount/Open SIME Desktop.app"
           codesign --verify --strict "$bundle"
           test "$("$bundle/Contents/MacOS/open-sime-desktop" --version)" = \
-            "$(target/release/open-sime-desktop --version)"
+            "$("$binary" --version)"
           "$bundle/Contents/MacOS/open-sime-desktop" --smoke-test
 
       - name: Upload checked desktop package

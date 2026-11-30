@@ -24,7 +24,7 @@ The national school agenda portal is an Oracle APEX application. Open SIME acts 
 ## Platforms
 
 - **Android**: Native application for phones and tablets.
-- **Desktop**: Rust app for Windows (x64), macOS (Apple Silicon and Intel), and Linux (x64 AppImage).
+- **Desktop**: Rust app for Windows, macOS, and Linux on x64 and ARM64.
 - **Web**: Lightweight client that can be run locally or self-hosted on a private network.
 
 ## Run the desktop app
@@ -40,7 +40,7 @@ The Linux client supports Wayland and X11. The desktop CI configuration builds t
 
 The desktop executable also accepts `--smoke-test`. The check renders the sign-in window, verifies empty-form validation, and opens Home with a synthetic parent account. It verifies one child's grades and timetable, switches children, and verifies the second child's data. The check uses no network, saved sessions, or preferences. Desktop Preview and Desktop Release run it on the Linux AppImage, the extracted Windows executable, and the app mounted from each macOS disk image.
 
-For desktop testing, run **Actions → Desktop Preview → Run workflow** and leave **Build downloadable Desktop packages** enabled. Download the package for your system under **Artifacts**. Linux provides an AppImage, Windows an installer and a portable ZIP, and macOS separate DMGs for Apple Silicon and Intel. On Linux, run `chmod +x Open-SIME-Desktop-linux-x64.AppImage` after extracting the artifact.
+For desktop testing, run **Actions → Desktop Preview → Run workflow** and leave **Build downloadable Desktop packages** enabled. Under **Artifacts**, choose the x64 or ARM64 package for your system. Linux provides AppImages, Windows provides installers and portable ZIPs, and macOS provides DMGs. On Linux, make the extracted AppImage executable with `chmod +x` before launching it.
 
 Desktop and Android ship independently from the same repository. Find each app by name in [GitHub Releases](https://github.com/Dany0443/open-sime/releases), or see the [release guide](docs/releasing.md) for preview builds, versioning, and draft publication.
 

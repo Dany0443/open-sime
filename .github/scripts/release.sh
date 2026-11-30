@@ -69,8 +69,11 @@ case "$track" in
   desktop)
     artifacts=(
       Open-SIME-Desktop-linux-x64.AppImage
+      Open-SIME-Desktop-linux-arm64.AppImage
       Open-SIME-Desktop-windows-x64-setup.exe
       Open-SIME-Desktop-windows-x64.zip
+      Open-SIME-Desktop-windows-arm64-setup.exe
+      Open-SIME-Desktop-windows-arm64.zip
       Open-SIME-Desktop-macos-arm64.dmg
       Open-SIME-Desktop-macos-x64.dmg
     )

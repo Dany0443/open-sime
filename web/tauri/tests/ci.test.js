@@ -9,6 +9,12 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const scripts = path.join(root, ".github", "scripts");
 const workflowDir = path.join(root, ".github", "workflows");
+const desktopPackages = [
+  "linux-x64.AppImage", "linux-arm64.AppImage",
+  "windows-x64-setup.exe", "windows-x64.zip",
+  "windows-arm64-setup.exe", "windows-arm64.zip",
+  "macos-arm64.dmg", "macos-x64.dmg",
+].map((suffix) => `Open-SIME-Desktop-${suffix}`);
 
 function repository(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "open-sime-workflow-"));
@@ -62,7 +68,23 @@ print(json.dumps(data))
   assert.deepEqual(workflows["android-release.yml"].on.push.tags, ["android-v*"]);
   assert.equal(workflows["release.yml"].jobs.build.with.package, true);
   assert.equal(workflows["release.yml"].jobs.build.uses, "./.github/workflows/desktop.yml");
-  const desktopSteps = workflows["desktop.yml"].jobs.build.steps;
+  const desktopBuild = workflows["desktop.yml"].jobs.build;
+  assert.deepEqual(Object.fromEntries(desktopBuild.strategy.matrix.include.map(({ platform, target }) => [
+    platform, target,
+  ])), {
+    "linux-x64": "x86_64-unknown-linux-gnu",
+    "linux-arm64": "aarch64-unknown-linux-gnu",
+    "windows-x64": "x86_64-pc-windows-msvc",
+    "windows-arm64": "aarch64-pc-windows-msvc",
+    "macos-arm64": "aarch64-apple-darwin",
+    "macos-x64": "x86_64-apple-darwin",
+  });
+  const desktopSteps = desktopBuild.steps;
+  for (const platform of desktopBuild.strategy.matrix.include.filter(({ platform }) => platform.startsWith("linux-"))) {
+    assert.ok(platform.target.startsWith(platform.appimage_arch));
+    assert.match(platform.appimagetool_sha256, /^[a-f0-9]{64}$/);
+    assert.match(platform.appimage_runtime_sha256, /^[a-f0-9]{64}$/);
+  }
   const windowsPackage = desktopSteps.find((step) => step.run?.includes("./tests/windows-package.ps1"));
   const windowsCheck = fs.readFileSync(path.join(root, "desktop", "tests", "windows-package.ps1"), "utf8");
   assert.ok(windowsPackage);
@@ -73,6 +95,51 @@ print(json.dumps(data))
   assert.equal(workflows["android-release.yml"].jobs.draft.needs, "build");
   assert.ok(workflows["android-release.yml"].jobs.build.steps.some((step) =>
     step.run?.includes("assembleRelease bundleRelease")));
+});
+
+test("desktop drafts require all eight architecture-specific packages", (t) => {
+  const { cwd, git, write, commit } = repository(t);
+  write("desktop/Cargo.toml", '[package]\nversion = "2.0.0"\n');
+  git("add", "desktop");
+  const sha = commit("test: add Desktop release version");
+  git("update-ref", "refs/remotes/origin/main", sha);
+  git("tag", "desktop-v2.0.0");
+  const cli = write("bin/gh", `#!/usr/bin/env bash
+case "$1 $2" in
+  'api repos/owner/repo/commits/desktop-v2.0.0') printf '%s\\n' "${sha}" ;;
+  'release view') [[ "$5" == url ]] && printf '%s\\n' 'https://example.invalid/draft' ;;
+  'release create') printf '%s\\n' "$@" > "$TEST_UPLOAD" ;;
+  *) exit 99 ;;
+esac
+`);
+  fs.chmodSync(cli, 0o755);
+  const upload = path.join(cwd, "upload");
+  const run = () => spawnSync("bash", [
+    path.join(scripts, "release.sh"), "draft", "desktop", "assets",
+  ], {
+    cwd, encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${path.dirname(cli)}${path.delimiter}${process.env.PATH}`,
+      GITHUB_REPOSITORY: "owner/repo",
+      GITHUB_REF: "refs/tags/desktop-v2.0.0",
+      GITHUB_REF_NAME: "desktop-v2.0.0",
+      GITHUB_STEP_SUMMARY: path.join(cwd, "summary"),
+      TEST_UPLOAD: upload,
+    },
+  });
+  for (const name of desktopPackages) write(`assets/${name}`, "synthetic package");
+  const missing = "Open-SIME-Desktop-windows-arm64-setup.exe";
+  fs.unlinkSync(path.join(cwd, "assets", missing));
+  assert.ok(run().stderr.includes(missing));
+  assert.equal(fs.existsSync(upload), false);
+  write(`assets/${missing}`, "synthetic package");
+  const complete = run();
+  assert.equal(complete.status, 0, complete.stderr);
+  const uploaded = fs.readFileSync(upload, "utf8").split("\n").filter((arg) => arg.startsWith("assets/"));
+  assert.deepEqual(uploaded.sort(), [...desktopPackages, "checksums-desktop.txt"].map((name) => `assets/${name}`).sort());
+  const checksums = fs.readFileSync(path.join(cwd, "assets/checksums-desktop.txt"), "utf8");
+  assert.deepEqual(checksums.trim().split("\n").map((line) => line.split("  ")[1]).sort(), [...desktopPackages].sort());
 });
 
 test("CI routes platform edits and shared inputs to the correct jobs", (t) => {
