@@ -26,7 +26,28 @@ foreach ($path in @($installed, $registryKey, $preferences, $session) + $shortcu
 
 function Invoke-Gui($path, $argument, $expected = 0) {
     $process = Start-Process -FilePath $path -ArgumentList $argument -Wait -PassThru
-    if ($process.ExitCode -ne $expected) { throw "$path returned $($process.ExitCode), expected $expected." }
+    if ($process.ExitCode -ne $expected) { throw "$path $argument returned $($process.ExitCode), expected $expected." }
+}
+
+function Test-InstalledStartup($program) {
+    $stderr = Join-Path $work 'smoke-stderr.txt'
+    $process = Start-Process -FilePath $program -ArgumentList '--smoke-test' `
+        -WorkingDirectory (Split-Path -Parent $program) `
+        -RedirectStandardError $stderr -PassThru
+    try {
+        if (!$process.WaitForExit(30000)) {
+            $process.Kill()
+            [void]$process.WaitForExit(5000)
+            throw "The installed Windows executable timed out running --smoke-test."
+        }
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) {
+            $details = [IO.File]::ReadAllText($stderr).Trim()
+            throw "The installed Windows executable failed running --smoke-test with exit code $($process.ExitCode).`n$details"
+        }
+    } finally {
+        $process.Dispose()
+    }
 }
 
 [void][IO.Directory]::CreateDirectory($work)
@@ -61,7 +82,7 @@ try {
         }
     }
     Invoke-Gui $old '/S' 1
-    Invoke-Gui $program '--smoke-test'
+    Test-InstalledStartup $program
     Invoke-Gui $uninstaller '/S'
     foreach ($path in @($installed, $registryKey) + $shortcuts) {
         if (Test-Path -LiteralPath $path) { throw "Uninstall left an entry: $path" }
