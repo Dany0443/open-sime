@@ -107,6 +107,19 @@ class MarksAndHonestyRulesTest {
     }
 
     @Test
+    fun `all society education descriptors use the neutral badge band`() {
+        val subject = "Educație pentru societate"
+        for (code in 1..40) {
+            val value = if (code <= 10) MarkValue.Numeric(code) else MarkValue.Other(code.toString())
+            val mark = MarkItem("descriptor-$code", subject, value, "2026-10-20", 1)
+            assertEquals("Descriptor $code", GradeBand.NONE, GradeBand.fromMark(mark))
+            assertEquals(code.toString(), mark.value.displayText)
+        }
+        val math = MarkItem("math", "Matematica", MarkValue.Numeric(10), "2026-10-20", 1)
+        assertEquals(GradeBand.TOP, GradeBand.fromMark(math))
+    }
+
+    @Test
     fun `absencesForSemester returns semester-specific block and empty block when semester has no absences`() {
         val snapshots = SampleAgendaRepository.buildDefaultSampleSnapshots()
         val snap7A = snapshots.getValue(SampleAgendaRepository.STUDENT_SEVENTH_GRADE)

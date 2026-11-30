@@ -93,6 +93,9 @@ enum class GradeBand {
             else -> LOW
         }
 
+        internal fun fromMark(mark: MarkItem): GradeBand =
+            if (SubjectMarksSummary.isSocietyEducation(mark.subject)) NONE else fromMark(mark.value)
+
         fun fromMark(markValue: MarkValue): GradeBand = when (markValue) {
             is MarkValue.Numeric -> when {
                 markValue.decimalScore >= 9.0 -> TOP
@@ -311,7 +314,7 @@ data class SubjectMarksSummary(
             RegexOption.IGNORE_CASE,
         )
 
-        private fun isSocietyEducation(subject: String): Boolean =
+        internal fun isSocietyEducation(subject: String): Boolean =
             societyEducationName.containsMatchIn(Normalizer.normalize(subject, Normalizer.Form.NFC))
 
         fun inferSubjectScale(subject: String, marks: List<MarkItem>): SubjectScale {

@@ -172,7 +172,7 @@ fun ScoreBadge(
     val colorScheme = MaterialTheme.colorScheme
     val highContrast = LocalOpenSimeSemanticColors.current.highContrast
 
-    val band = GradeBand.fromMark(mark.value)
+    val band = GradeBand.fromMark(mark)
     val (bg, fg, cornerRadius) = resolveBandColorsAndRadius(band)
 
     val isQualifier = mark.value is MarkValue.Qualifier || mark.value is MarkValue.Other
