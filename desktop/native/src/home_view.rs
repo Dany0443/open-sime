@@ -502,24 +502,25 @@ fn day_track(ui: &mut egui::Ui, lessons: &[Lesson], minute: u16, p: Palette) {
 
 fn average_star(ui: &egui::Ui, top_right: egui::Pos2, corner_radius: f32, color: Color32) {
     const TURN_SECONDS: f64 = 38.0;
+    const STAR_RADIUS: f32 = 74.0;
     let center = top_right + egui::vec2(-51.0, 51.0);
-    let bounds = egui::Rect::from_center_size(center, egui::Vec2::splat(171.0));
+    let bounds = egui::Rect::from_center_size(center, egui::Vec2::splat(STAR_RADIUS * 2.0));
     if !ui.is_rect_visible(bounds) {
         return;
     }
-    let (time, active, predicted) = ui.ctx().input(|input| {
+    let (time, not_minimized, predicted) = ui.ctx().input(|input| {
         (
             input.time,
-            input.focused && input.viewport().minimized != Some(true),
+            input.viewport().minimized != Some(true),
             Duration::from_secs_f32(input.predicted_dt),
         )
     });
-    if active {
+    if not_minimized {
         ui.ctx()
             .request_repaint_after(Duration::from_millis(33) + predicted);
     }
     let rotation = (time.rem_euclid(TURN_SECONDS) / TURN_SECONDS) as f32 * std::f32::consts::TAU;
-    let mut star = appearance::scallop_mesh(center, 85.5, rotation, color);
+    let mut star = appearance::scallop_mesh(center, STAR_RADIUS, rotation, color);
     clip_average_star(&mut star, center, top_right, corner_radius);
     ui.painter().add(egui::Shape::mesh(star));
 }
