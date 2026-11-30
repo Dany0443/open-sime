@@ -157,10 +157,12 @@ pub(super) fn restore<H: PortalHttp, D: PortalDocuments>(
     redirect: DashboardRedirect,
     previous_students: &[String],
 ) -> Result<SignedIn<PortalClient<H, D>>, LoginError> {
-    let landing = transport.landing(redirect).map_err(|error| match error {
-        LoginError::Unavailable => LoginError::SavedSessionUnreachable,
-        error => error,
-    })?;
+    let landing = transport
+        .load_landing(redirect, true)
+        .map_err(|error| match error {
+            LoginError::Unavailable => LoginError::SavedSessionUnreachable,
+            error => error,
+        })?;
     let student = landing
         .student
         .as_ref()

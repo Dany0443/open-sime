@@ -248,6 +248,21 @@ impl<T: DesktopPortal> Desktop<T> {
         !failed
     }
 
+    fn logout(&mut self) {
+        if self.agenda.account_state() != AccountState::SignedIn || !self.forget_session() {
+            return;
+        }
+        self.agenda.logout();
+        self.student_labels.clear();
+        self.attendance_period = None;
+        self.homework_filter = None;
+        self.subject_details = None;
+        self.username.clear();
+        self.remember_session = false;
+        self.remember_failed.store(false, Ordering::Relaxed);
+        self.restoring_session = false;
+    }
+
     fn query(&self, today: LocalDate) -> PortalQuery {
         match self.section {
             Section::Grades => PortalQuery::Grades,
@@ -572,14 +587,8 @@ impl<T: DesktopPortal> Desktop<T> {
             self.section = Section::Profile;
             self.scroll_to_top = true;
         }
-        if matches!(action, Some(topbar::AccountAction::Logout)) && self.forget_session() {
-            self.student_labels.clear();
-            self.attendance_period = None;
-            self.agenda.logout();
-            self.homework_filter = None;
-            self.username.clear();
-            self.remember_session = false;
-            self.restoring_session = false;
+        if matches!(action, Some(topbar::AccountAction::Logout)) {
+            self.logout();
         }
         if self.agenda.account_state() != AccountState::SignedIn {
             return;
@@ -1278,7 +1287,14 @@ impl<T: DesktopPortal> eframe::App for Desktop<T> {
             }
         }
         self.subject_sheet(ctx);
-        self.settings.show(ctx, self.agenda.last_complete_sync());
+        if self.settings.show(
+            ctx,
+            self.agenda.last_complete_sync(),
+            self.agenda.account_state() == AccountState::SignedIn,
+        ) {
+            self.logout();
+            ctx.request_repaint();
+        }
     }
 }
 

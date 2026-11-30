@@ -134,7 +134,12 @@ impl Settings {
         ctx.request_repaint();
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, last_complete_sync: Option<Instant>) {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        last_complete_sync: Option<Instant>,
+        signed_in: bool,
+    ) -> bool {
         let locale = Locale::current(ctx);
         if let Some(trigger) = self.restore_focus {
             // The underlying widgets remain blocked until the dialog layer is gone.
@@ -146,7 +151,7 @@ impl Settings {
             }
         }
         if self.trigger.is_none() {
-            return;
+            return false;
         }
         let mut draft = self.preferences;
         let opening = self.motion.opening();
@@ -155,7 +160,7 @@ impl Settings {
         let frame = self.motion.sample(now);
         if closing && frame.opacity < 0.002 {
             self.finish_close(ctx);
-            return;
+            return false;
         }
         if frame.moving {
             ctx.request_repaint();
@@ -243,7 +248,9 @@ impl Settings {
                     )
                     .inner;
                 ui.separator();
-                let mut body = egui::ScrollArea::vertical().max_height(content_height);
+                let footer_height = if signed_in { 60.0 } else { 0.0 };
+                let mut body = egui::ScrollArea::vertical()
+                    .max_height((content_height - footer_height).max(60.0));
                 if opening {
                     body = body.vertical_scroll_offset(0.0);
                 }
@@ -316,9 +323,26 @@ impl Settings {
                         );
                     }
                 });
-                close
+                let logout = if signed_in {
+                    ui.separator();
+                    ui.add_sized(
+                        [ui.available_width(), 48.0],
+                        appearance::pill(
+                            appearance::display(locale.text(Message::Logout), 15.0)
+                                .color(p.on_error_container),
+                            p.error_container,
+                            24,
+                        )
+                        .stroke(p.control_border()),
+                    )
+                    .clicked()
+                } else {
+                    false
+                };
+                (close, logout)
             });
-        if modal.inner || modal.should_close() {
+        let (close, logout) = modal.inner;
+        if close || logout || modal.should_close() {
             self.motion.close(now);
             ctx.request_repaint();
         }
@@ -326,6 +350,7 @@ impl Settings {
             self.preferences = draft;
             self.update(ctx);
         }
+        logout
     }
 }
 
@@ -675,7 +700,9 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ctx| settings.show(ctx, None),
+                |ctx| {
+                    settings.show(ctx, None, false);
+                },
             )
             .platform_output
             .accesskit_update
@@ -847,7 +874,7 @@ mod tests {
                 |ctx| {
                     egui::CentralPanel::default()
                         .show(ctx, |ui| opener = Some(ui.button("Settings").id));
-                    settings.show(ctx, None);
+                    settings.show(ctx, None, false);
                 },
             );
             opener.unwrap()
@@ -882,7 +909,9 @@ mod tests {
                     )),
                     ..Default::default()
                 },
-                |ctx| settings.show(ctx, None),
+                |ctx| {
+                    settings.show(ctx, None, false);
+                },
             )
         };
         let _ = frame();
@@ -894,6 +923,55 @@ mod tests {
         assert!(!output.shapes.iter().any(|item| matches!(
             &item.shape, egui::Shape::Text(text) if text.galley.job.text == "MĂRIME TEXT"
         )));
+    }
+
+    #[test]
+    fn settings_logout_is_visible_and_actionable_only_when_signed_in() {
+        use egui::accesskit::{Action, ActionRequest, Role};
+
+        for signed_in in [false, true] {
+            let ctx = egui::Context::default();
+            appearance::apply(&ctx);
+            ctx.enable_accesskit();
+            let mut settings = Settings::in_memory(&ctx);
+            settings.open(egui::Id::new("test-settings"));
+            let mut frame = |time, events| {
+                let mut logout = false;
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(380.0, 540.0),
+                        )),
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| logout = settings.show(ctx, None, signed_in),
+                );
+                (logout, output.platform_output.accesskit_update.unwrap())
+            };
+            frame(0.0, Vec::new());
+            let (logout, tree) = frame(0.3, Vec::new());
+            assert!(!logout);
+            let control = tree.nodes.iter().find(|(_, node)| {
+                node.role() == Role::Button
+                    && node.label() == Some(Locale::current(&ctx).text(Message::Logout))
+            });
+            assert_eq!(control.is_some(), signed_in);
+            if let Some((target, node)) = control {
+                assert!(!node.is_disabled());
+                let (clicked, _) = frame(
+                    0.4,
+                    vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                        action: Action::Click,
+                        target: *target,
+                        data: None,
+                    })],
+                );
+                assert!(clicked);
+            }
+        }
     }
 
     #[test]

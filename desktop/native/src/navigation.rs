@@ -379,7 +379,7 @@ mod tests {
                 },
                 |ctx| {
                     activated = show(ctx, &mut section, &mut settings, true);
-                    settings.show(ctx, None);
+                    settings.show(ctx, None, false);
                 },
             );
             (

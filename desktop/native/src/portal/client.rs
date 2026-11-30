@@ -384,6 +384,16 @@ impl<H: PortalHttp, D: PortalDocuments> LoginTransport for PortalClient<H, D> {
     }
 
     fn landing(&mut self, redirect: DashboardRedirect) -> Result<Landing, LoginError> {
+        self.load_landing(redirect, false)
+    }
+}
+
+impl<H: PortalHttp, D: PortalDocuments> PortalClient<H, D> {
+    pub(super) fn load_landing(
+        &mut self,
+        redirect: DashboardRedirect,
+        restoring: bool,
+    ) -> Result<Landing, LoginError> {
         let response = self
             .http
             .get(redirect.endpoint())
@@ -408,6 +418,9 @@ impl<H: PortalHttp, D: PortalDocuments> LoginTransport for PortalClient<H, D> {
                     LoginError::RateLimited { retry_after }
                 }
                 SessionError::Expired => LoginError::SavedSessionExpired,
+                SessionError::IncompleteDashboard | SessionError::Unavailable if restoring => {
+                    LoginError::SavedSessionUnreachable
+                }
                 _ => LoginError::UnverifiedDashboard,
             })?;
         let identities = StudentIdentity::from_landing(

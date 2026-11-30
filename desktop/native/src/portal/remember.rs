@@ -532,6 +532,33 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn restoration_can_retry_an_incomplete_dashboard_but_not_an_unknown_student() {
+        let restore = |body, student: &str| {
+            login::restore(
+                PortalClient::new(LandingOnly(Some(body)), Documents),
+                Role::Student,
+                dashboard_redirect(HOME).unwrap(),
+                &[student.to_owned()],
+            )
+        };
+        assert!(matches!(
+            restore("<html><body></body></html>", "id_101"),
+            Err(LoginError::SavedSessionUnreachable)
+        ));
+        let dashboard = include_str!(
+            "../../../../android/app/src/test/resources/fixtures/portal/dashboard_student_a_sanitized.html"
+        );
+        assert_eq!(
+            restore(dashboard, "id_101").unwrap().initial_student,
+            "id_101"
+        );
+        assert!(matches!(
+            restore(dashboard, "unrelated-id"),
+            Err(LoginError::UnverifiedDashboard)
+        ));
+    }
+
     #[cfg(unix)]
     #[test]
     fn temporarily_unreadable_session_storage_can_be_retried() {
