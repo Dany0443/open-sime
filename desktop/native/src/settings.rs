@@ -328,9 +328,8 @@ impl Settings {
                     ui.add_sized(
                         [ui.available_width(), 48.0],
                         appearance::pill(
-                            appearance::display(locale.text(Message::Logout), 15.0)
-                                .color(p.on_error_container),
-                            p.error_container,
+                            appearance::display(locale.text(Message::Logout), 15.0).color(p.text),
+                            p.container,
                             24,
                         )
                         .stroke(p.control_border()),
