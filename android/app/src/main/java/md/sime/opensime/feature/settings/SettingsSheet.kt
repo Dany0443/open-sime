@@ -147,6 +147,7 @@ fun SettingsDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -241,26 +242,25 @@ fun SettingsDialog(
                         }
                     }
 
-                    // Section 4: Log out (only when active session exists)
-                    if (isLoggedIn && onLogout != null) {
-                        SettingsSection(title = strings.logoutAction) {
-                            OutlinedButton(
-                                onClick = onLogout,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .sizeIn(minHeight = 48.dp)
-                                    .testTag("settings_action_logout"),
-                            ) {
-                                Icon(
-                                    imageVector = OpenSimeIcons.Logout,
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .padding(end = 8.dp)
-                                        .size(18.dp),
-                                )
-                                Text(strings.logoutAction)
-                            }
-                        }
+                }
+                if (isLoggedIn && onLogout != null) {
+                    HorizontalDivider(color = colorScheme.outlineVariant)
+                    OutlinedButton(
+                        onClick = onLogout,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                            .sizeIn(minHeight = 48.dp)
+                            .testTag("settings_action_logout"),
+                    ) {
+                        Icon(
+                            imageVector = OpenSimeIcons.Logout,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .size(18.dp),
+                        )
+                        Text(strings.logoutAction)
                     }
                 }
             }

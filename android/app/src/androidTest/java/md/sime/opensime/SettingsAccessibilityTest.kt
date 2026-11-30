@@ -49,10 +49,11 @@ class SettingsAccessibilityTest {
             } }
             compose.onNodeWithTag("setting_text_size_XL").assertDoesNotExist()
             compose.runOnIdle { assertEquals(2f, actualScale, 0.001f) }
+            compose.onNodeWithTag("settings_action_logout").assertIsDisplayed()
             compose.onNodeWithTag("setting_theme_DARK").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("setting_contrast").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("setting_reduce_motion").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithTag("settings_action_logout").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("settings_action_logout").assertIsDisplayed()
             compose.onNodeWithTag("settings_action_forget_credentials").assertDoesNotExist()
             compose.onNodeWithTag("setting_theme_LIGHT").performScrollTo().assertIsDisplayed().performClick()
             compose.onNodeWithTag("setting_lang_RU").performScrollTo().performClick()
@@ -77,6 +78,7 @@ class SettingsAccessibilityTest {
                 SettingsDialog(settings, {}, {}, checkUpdates = { requests++; pending.await() })
             }
         } }
+        compose.onNodeWithTag("settings_action_logout").assertDoesNotExist()
         compose.onNodeWithTag("settings_check_updates").performScrollTo().performClick()
         compose.onNodeWithTag("settings_check_updates").assertIsNotEnabled()
         compose.onNodeWithTag("settings_update_status").assertDoesNotExist()

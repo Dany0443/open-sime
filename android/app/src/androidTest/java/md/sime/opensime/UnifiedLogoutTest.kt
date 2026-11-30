@@ -282,7 +282,7 @@ class UnifiedLogoutTest {
                 compose.onNodeWithTag("settings_close_btn").performClick()
                 compose.onNodeWithTag("profile_action_logout").performScrollTo().performClick()
             } else {
-                compose.onNodeWithTag("settings_action_logout").performScrollTo().performClick()
+                compose.onNodeWithTag("settings_action_logout").performClick()
             }
             if (restartStage == "prepare-failure") {
                 compose.waitUntil(5_000) { retained.logoutError != null }
