@@ -83,9 +83,17 @@ object GitHubUpdateChecker {
                 val version = match.groupValues[1]
                 if (version.length > 64) continue
                 compatibleReleaseFound = true
-                if (compareVersions(version, installedVersion) > 0) updates += AndroidUpdate(version, url, release.optString("body").take(500))
+                if (compareVersions(version, installedVersion) > 0) {
+                    val notes = if (release.isNull("body")) "" else release.getString("body")
+                    updates += AndroidUpdate(version, url, notes)
+                }
             }
         }
-        updates.maxWithOrNull { a, b -> compareVersions(a.version, b.version) }?.let(UpdateResult::Available) ?: if (compatibleReleaseFound) UpdateResult.UpToDate else UpdateResult.NoUpdate
+        val latest = updates.maxWithOrNull { a, b -> compareVersions(a.version, b.version) }
+        when {
+            latest != null -> UpdateResult.Available(latest.copy(notes = androidReleaseNotes(latest.notes)))
+            compatibleReleaseFound -> UpdateResult.UpToDate
+            else -> UpdateResult.NoUpdate
+        }
     } catch (_: Exception) { UpdateResult.Unavailable }
 }

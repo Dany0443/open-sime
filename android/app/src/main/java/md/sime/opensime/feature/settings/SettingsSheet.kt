@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import android.content.Intent
 import android.net.Uri
 import kotlinx.coroutines.launch
@@ -268,10 +270,81 @@ fun SettingsDialog(
     }
     val update = (result as? UpdateResult.Available)?.update
     if (update != null) {
-        AlertDialog(onDismissRequest = { result = UpdateResult.Idle }, title = { Text(labels[5]) },
-            text = { Column { Text("${labels[6]}: ${BuildConfig.VERSION_NAME}"); Text("${labels[7]}: ${update.version}"); if (update.notes.isNotBlank()) Text(update.notes) } },
-            confirmButton = { TextButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl))); result = UpdateResult.Idle }) { Text(labels[8]) } },
-            dismissButton = { TextButton(onClick = { result = UpdateResult.Idle }) { Text(labels[9]) } })
+        UpdateDialog(
+            update = update,
+            onDismiss = { result = UpdateResult.Idle },
+            onViewRelease = {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl)))
+                result = UpdateResult.Idle
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun UpdateDialog(update: AndroidUpdate, onDismiss: () -> Unit, onViewRelease: () -> Unit) {
+    val strings = LocalAppStrings.current
+    val labels = strings.updateLabels
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(labels[5], style = type.headlineSmallEmphasized) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainerHighest) {
+                    val installed = BuildConfig.VERSION_NAME.removeSuffix("-debug")
+                    if (LocalDensity.current.fontScale >= 1.35f) {
+                        Column(Modifier.padding(4.dp)) {
+                            VersionLabel(labels[6], installed, Modifier.fillMaxWidth())
+                            VersionLabel(labels[7], update.version, Modifier.fillMaxWidth(), highlight = true)
+                        }
+                    } else {
+                        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            VersionLabel(labels[6], installed, Modifier.weight(1f))
+                            Icon(OpenSimeIcons.ChevronRight, contentDescription = null, tint = colors.primary)
+                            VersionLabel(labels[7], update.version, Modifier.weight(1f), highlight = true)
+                        }
+                    }
+                }
+                if (update.notes.isNotBlank()) {
+                    Text(strings.updateWhatsNew, style = type.titleMediumEmphasized, color = colors.onSurface)
+                    update.notes.lines().forEach { note ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("•", color = colors.primary, style = type.bodyLarge, modifier = Modifier.alignByBaseline())
+                            Text(note, style = type.bodyMedium, modifier = Modifier.alignByBaseline())
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onViewRelease, modifier = Modifier.sizeIn(minHeight = 48.dp)) { Text(labels[8]) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.sizeIn(minHeight = 48.dp)) { Text(labels[9]) }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun VersionLabel(label: String, version: String, modifier: Modifier, highlight: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    Surface(
+        modifier = modifier.semantics(mergeDescendants = true) {},
+        shape = MaterialTheme.shapes.medium,
+        color = if (highlight) colors.primaryContainer else colors.surfaceContainerHighest,
+    ) {
+        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, style = type.labelMedium, textAlign = TextAlign.Center)
+            Text(version, style = if (highlight) type.titleLargeEmphasized else type.titleLarge)
+        }
     }
 }
 

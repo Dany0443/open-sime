@@ -276,6 +276,11 @@ data class AppStrings(
         AppLanguage.RU -> listOf("Обновления", "Проверить обновления", "Проверка…", "Совместимых обновлений Android нет.", "Не удалось проверить обновления. Попробуйте позже.", "Доступно обновление", "Установленная версия", "Новая версия", "Открыть выпуск", "Позже")
         AppLanguage.EN -> listOf("Updates", "Check for updates", "Checking…", "No compatible Android update found.", "Couldn't check for updates. Try again later.", "Update available", "Installed version", "New version", "View release", "Later")
     }
+    val updateWhatsNew get() = when (language) {
+        AppLanguage.RO -> "Ce e nou"
+        AppLanguage.RU -> "Что нового"
+        AppLanguage.EN -> "What’s new"
+    }
     val updateLatestInstalled get() = when (language) {
         AppLanguage.RO -> "Ai cea mai recentă versiune instalată."
         AppLanguage.RU -> "У вас установлена последняя версия."

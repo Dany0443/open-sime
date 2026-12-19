@@ -20,6 +20,8 @@ import md.sime.opensime.core.designsystem.OpenSimeTheme
 import md.sime.opensime.core.designsystem.NamedThemePalette
 import md.sime.opensime.core.designsystem.ThemeMode
 import md.sime.opensime.core.i18n.AppLanguage
+import md.sime.opensime.core.update.AndroidUpdate
+import md.sime.opensime.core.update.UpdateResult
 import md.sime.opensime.feature.settings.SettingsDialog
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -88,6 +90,29 @@ class SettingsAccessibilityTest {
         }
         compose.onNodeWithText("You have the latest version installed.").assertIsDisplayed()
         compose.onNodeWithTag("settings_update_status").assertDoesNotExist()
+    }
+
+    @Test fun availableUpdateKeepsActionsVisibleWhileReadingLongNotes() {
+        val settings = OpenSimeSettingsState(language = AppLanguage.EN, themeMode = ThemeMode.DARK)
+        val notes = listOf(
+            "A thesis now counts for half of the semester average.",
+            "See what changed before opening the release page.",
+        ) + (1..18).map { "Change $it" }
+        val update = AndroidUpdate("1.5.0", "https://github.com/Dany0443/open-sime/releases/tag/android-v1.5.0",
+            notes.joinToString("\n"))
+        compose.activityRule.scenario.onActivity { it.setContent {
+            OpenSimeTheme(settings) {
+                SettingsDialog(settings, {}, {}, checkUpdates = { UpdateResult.Available(update) })
+            }
+        } }
+        compose.onNodeWithTag("settings_check_updates").performScrollTo().performClick()
+        compose.onNodeWithText("1.5.0").assertIsDisplayed()
+        compose.onNodeWithText("What’s new").assertIsDisplayed()
+        compose.onNodeWithText(notes.first()).assertIsDisplayed()
+        compose.onNodeWithText(notes.last()).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("View release").assertIsDisplayed()
+        compose.onNodeWithText("Later").assertIsDisplayed().performClick()
+        compose.onNodeWithText("1.5.0").assertDoesNotExist()
     }
 
     @Test fun preferencesSurviveProcessRestartWithLegacyTextSize() {

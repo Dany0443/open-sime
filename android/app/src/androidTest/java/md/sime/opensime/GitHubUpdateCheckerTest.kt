@@ -35,6 +35,56 @@ class GitHubUpdateCheckerTest {
         assertEquals(UpdateResult.NoUpdate, check("[${release("Open-Sime-Android-v1.10.0.apk", draft = true)}]"))
         assertEquals(UpdateResult.NoUpdate, check("[${release("Open-Sime-Android-v1.10.0.apk", prerelease = true)}]"))
     }
+
+    private fun notes(body: String): String {
+        val release = org.json.JSONObject(release("Open-Sime-Android-v1.4.3.apk")).put("body", body)
+        return (check("[$release]") as UpdateResult.Available).update.notes
+    }
+
+    @Test fun sharedReleasesOnlyShowAndroidChangesEvenAfterLongSections() {
+        val body = """
+            # Open SIME v1.3.0
+            Changes since v1.1.0.
+            ### Desktop
+            - ${"Other platform. ".repeat(50)}
+            ### Android
+            - **Open subjects directly.** Tap a grade. (`ba6bf65`)
+            - Improved [settings](https://example.invalid)
+            ### Web
+            - Server changes
+        """.trimIndent()
+        assertEquals("Open subjects directly. Tap a grade.\nImproved settings", notes(body))
+    }
+
+    @Test fun androidReleaseShowsCompleteChangesWithoutBuildMetadata() {
+        val body = """
+            Open SIME Android 1.4.3
+            Built from `57dab5234820ad1adf49223ea525ebfb74d8df18`.
+            <!-- open-sime-source: 57dab5234820ad1adf49223ea525ebfb74d8df18 -->
+            ### Changes since android-v1.4.2
+            - chore(android): bump version to 1.4.3 (57dab52)
+            - fix(grades): correct the semester average (0ca62a6)
+            - feat(android): show the full timetable (13c5929)
+        """.trimIndent()
+        assertEquals("Correct the semester average\nShow the full timetable", notes(body))
+        assertEquals("", notes("### Desktop\n- A new installer"))
+        assertEquals("Plain notes", notes("Plain notes"))
+    }
+
+    @Test fun curatedNotesKeepWrappedItemsAndOmitReleaseFooters() {
+        val body = """
+            ## Open SIME Android v1.4.0
+            ### What’s new
+            - **Open subjects directly.** Tap a grade
+              to see the details.
+            ### Improvements and fixes
+            - Check for updates.
+            **Android version:** `1.4.0` · **versionCode:** `6`
+            [Full changelog](https://example.invalid)
+        """.trimIndent()
+        assertEquals("Open subjects directly. Tap a grade to see the details.\nCheck for updates.", notes(body))
+    }
+
     @Test fun malformedJsonIsUnavailable() {
         assertEquals(UpdateResult.Unavailable, check("not json"))
     }
