@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -62,33 +62,90 @@ struct Restored {
     cookies: CookieStore,
 }
 
+// Only the worker for this exact encrypted snapshot may refresh it. A second
+// window can sign out or replace the account while a request is in flight.
+pub(super) struct SavedSession {
+    path: PathBuf,
+    key: Zeroizing<[u8; KEY_LEN]>,
+    endpoint: String,
+    role: Role,
+    students: Vec<String>,
+    previous: Option<[u8; NONCE_LEN]>,
+}
+
+fn snapshot_lock(path: &Path) -> io::Result<File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path.with_extension("lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+impl SavedSession {
+    pub(super) fn write(&mut self, store: &CookieStore) -> Result<(), SnapshotError> {
+        let students = self.students.iter().map(String::as_str).collect::<Vec<_>>();
+        let bytes = seal(
+            &self.key,
+            now()?,
+            self.role,
+            &self.endpoint,
+            &students,
+            store,
+        )?;
+        let directory = self.path.parent().ok_or(SnapshotError::Invalid)?;
+        fs::create_dir_all(directory).map_err(|_| SnapshotError::Unavailable)?;
+        let _lock = snapshot_lock(&self.path).map_err(|_| SnapshotError::Unavailable)?;
+        if let Some(expected) = self.previous {
+            let mut current = [0; NONCE_LEN];
+            File::open(&self.path)
+                .and_then(|mut file| file.read_exact(&mut current))
+                .map_err(|error| match error.kind() {
+                    io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof => {
+                        SnapshotError::Invalid
+                    }
+                    _ => SnapshotError::Unavailable,
+                })?;
+            if current != expected {
+                return Err(SnapshotError::Invalid);
+            }
+        }
+        write_snapshot(&self.path, &bytes).map_err(|_| SnapshotError::Unavailable)?;
+        self.previous = Some(bytes[..NONCE_LEN].try_into().unwrap());
+        Ok(())
+    }
+}
+
 /// Saves only verified session material when session persistence is enabled.
 pub fn save(path: &Path, signed: &SignedIn<Portal>) -> Result<(), SnapshotError> {
-    let created = now()?;
+    track_session(path, signed, os_key(true)?, None)
+}
+
+fn track_session(
+    path: &Path,
+    signed: &SignedIn<Portal>,
+    key: Zeroizing<[u8; KEY_LEN]>,
+    previous: Option<[u8; NONCE_LEN]>,
+) -> Result<(), SnapshotError> {
     let (http, redirect) = signed
         .session
         .transport()
         .session_material()
         .ok_or(SnapshotError::Invalid)?;
-    let students = signed
-        .students
-        .iter()
-        .map(|student| student.id.as_str())
-        .collect::<Vec<_>>();
-    let key = os_key(true)?;
-    let bytes = http
-        .with_cookie_store(|store| {
-            seal(
-                &key,
-                created,
-                signed.role,
-                redirect.endpoint().as_str(),
-                &students,
-                store,
-            )
-        })
-        .ok_or(SnapshotError::Unavailable)??;
-    write_snapshot(path, &bytes).map_err(|_| SnapshotError::Unavailable)
+    http.remember(SavedSession {
+        path: path.to_owned(),
+        key,
+        role: signed.role,
+        endpoint: redirect.endpoint().as_str().to_owned(),
+        students: signed
+            .students
+            .iter()
+            .map(|student| student.id.clone())
+            .collect(),
+        previous,
+    })
 }
 
 /// Rechecks the portal before exposing any account or student state.
@@ -105,19 +162,31 @@ pub fn resume(path: &Path) -> Result<SignedIn<Portal>, LoginError> {
             io::ErrorKind::IsADirectory => LoginError::UnverifiedDashboard,
             _ => LoginError::SavedSessionUnreachable,
         })?;
-    let restored = now()
-        .and_then(|now| os_key(false).and_then(|key| open(&key, now, bytes)))
-        .map_err(|error| match error {
-            SnapshotError::Invalid => LoginError::UnverifiedDashboard,
-            SnapshotError::Unavailable => LoginError::SavedSessionUnreachable,
-        });
-    restored.and_then(|restored| {
-        let portal = PortalClient::new(Https::with_cookies(restored.cookies)?, Documents);
-        login::restore(portal, restored.role, restored.redirect, &restored.students)
-    })
+    let unavailable = |error| match error {
+        SnapshotError::Invalid => LoginError::UnverifiedDashboard,
+        SnapshotError::Unavailable => LoginError::SavedSessionUnreachable,
+    };
+    let previous = bytes
+        .first_chunk::<NONCE_LEN>()
+        .copied()
+        .ok_or(LoginError::UnverifiedDashboard)?;
+    let key = os_key(false).map_err(unavailable)?;
+    let restored = open(&key, now().map_err(unavailable)?, bytes).map_err(unavailable)?;
+    let portal = PortalClient::new(Https::with_cookies(restored.cookies)?, Documents);
+    let signed = login::restore(portal, restored.role, restored.redirect, &restored.students)?;
+    // The verified landing response may have rotated the session cookie.
+    // A disk failure after successful verification must not trigger another portal request.
+    if let Err(SnapshotError::Invalid) = track_session(path, &signed, key, Some(previous)) {
+        return Err(LoginError::UnverifiedDashboard);
+    }
+    Ok(signed)
 }
 
 pub fn forget(path: &Path) -> io::Result<()> {
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let _lock = snapshot_lock(path)?;
     match fs::remove_file(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
@@ -372,6 +441,54 @@ mod tests {
         }
         assert!(decode_os_key(Zeroizing::new(vec![b'x'; KEY_LEN * 2])).is_err());
         assert!(decode_os_key(Zeroizing::new(vec![0; KEY_LEN - 1])).is_err());
+    }
+
+    #[test]
+    fn rotated_cookies_survive_restart_and_stale_writers_cannot_restore_an_account() {
+        let directory = std::env::temp_dir().join(format!("sime-rotation-{}", std::process::id()));
+        let path = directory.join("session.enc");
+        let url = HOME.parse().unwrap();
+        let mut cookies = CookieStore::default();
+        cookies
+            .parse("test=first; Path=/ords; Secure", &url)
+            .unwrap();
+        let key = [12; KEY_LEN];
+        let mut saved = SavedSession {
+            path: path.clone(),
+            key: Zeroizing::new(key),
+            endpoint: HOME.into(),
+            role: Role::Parent,
+            students: vec!["id_101".into(), "id_601".into()],
+            previous: None,
+        };
+        saved.write(&cookies).unwrap();
+        cookies
+            .parse("test=renewed; Path=/ords; Secure", &url)
+            .unwrap();
+        saved.write(&cookies).unwrap();
+        let restored = open(&key, now().unwrap(), fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            restored.cookies.get_request_values(&url).next(),
+            Some(("test", "renewed"))
+        );
+        assert_eq!(restored.students, ["id_101", "id_601"]);
+
+        forget(&path).unwrap();
+        assert!(saved.write(&cookies).is_err());
+        assert!(!path.exists());
+        let replacement = seal(
+            &key,
+            now().unwrap(),
+            Role::Student,
+            HOME,
+            &["other"],
+            &cookies,
+        )
+        .unwrap();
+        write_snapshot(&path, &replacement).unwrap();
+        assert!(saved.write(&cookies).is_err());
+        assert_eq!(fs::read(&path).unwrap(), replacement);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

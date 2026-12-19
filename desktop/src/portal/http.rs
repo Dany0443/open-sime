@@ -19,12 +19,17 @@ use super::{
     client::{HttpError, PortalHttp, Response},
     destination::{ORIGIN as PORTAL_ORIGIN, PortalUrl},
     login::{LoginError, LoginForm},
+    remember::{SavedSession, SnapshotError},
 };
 
 const MAX_BODY: u64 = 8 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 
-pub struct Https(Client, Arc<SessionCookies>);
+pub struct Https {
+    client: Client,
+    cookies: Arc<SessionCookies>,
+    saved_session: Mutex<Option<SavedSession>>,
+}
 
 struct SessionCookies(Mutex<CookieStore>);
 
@@ -72,16 +77,41 @@ impl Https {
             .timeout(Duration::from_secs(15))
             .user_agent("Open SIME Desktop")
             .build()
-            .map(|client| Self(client, cookies))
+            .map(|client| Self {
+                client,
+                cookies,
+                saved_session: Mutex::new(None),
+            })
             .map_err(|_| LoginError::Unavailable)
     }
 
-    pub(super) fn with_cookie_store<R>(&self, read: impl FnOnce(&CookieStore) -> R) -> Option<R> {
-        self.1.0.lock().ok().map(|cookies| read(&cookies))
+    pub(super) fn remember(&self, mut saved: SavedSession) -> Result<(), SnapshotError> {
+        let mut slot = self
+            .saved_session
+            .lock()
+            .map_err(|_| SnapshotError::Unavailable)?;
+        let cookies = self
+            .cookies
+            .0
+            .lock()
+            .map_err(|_| SnapshotError::Unavailable)?;
+        saved.write(&cookies)?;
+        *slot = Some(saved);
+        Ok(())
+    }
+
+    fn refresh_saved_cookies(&self) {
+        if let Ok(mut slot) = self.saved_session.lock()
+            && let Some(saved) = slot.as_mut()
+            && let Ok(cookies) = self.cookies.0.lock()
+        {
+            // A local write failure must not turn a successful portal read into a retry.
+            let _ = saved.write(&cookies);
+        }
     }
 
     fn xhr(&self, url: &PortalUrl, referer: &PortalUrl, accept: &str) -> RequestBuilder {
-        self.0
+        self.client
             .post(url.as_str())
             .header(ORIGIN, PORTAL_ORIGIN)
             .header(REFERER, referer.as_str())
@@ -91,12 +121,14 @@ impl Https {
 
     fn send(&self, request: RequestBuilder) -> Result<Response, HttpError> {
         let mut request = request.build().map_err(|_| HttpError::Unexpected)?;
+        let mut received_cookies = false;
         for hop in 0..=MAX_REDIRECTS {
             let is_get = request.method() == Method::GET;
             let response = self
-                .0
+                .client
                 .execute(request)
                 .map_err(|_| HttpError::Unavailable)?;
+            received_cookies |= response.headers().contains_key(reqwest::header::SET_COOKIE);
             let status = response.status();
             if status.is_redirection() {
                 if !is_get || hop == MAX_REDIRECTS {
@@ -114,7 +146,7 @@ impl Https {
                 let target =
                     PortalUrl::parse(target.as_str()).map_err(|_| HttpError::Unexpected)?;
                 request = self
-                    .0
+                    .client
                     .get(target.as_str())
                     .build()
                     .map_err(|_| HttpError::Unexpected)?;
@@ -151,6 +183,9 @@ impl Https {
                 return Err(HttpError::Unexpected);
             }
             let body = String::from_utf8(bytes).map_err(|_| HttpError::Unexpected)?;
+            if received_cookies {
+                self.refresh_saved_cookies();
+            }
             return Ok(Response { destination, body });
         }
         Err(HttpError::Unexpected)
@@ -159,7 +194,7 @@ impl Https {
 
 impl PortalHttp for Https {
     fn get(&mut self, url: &PortalUrl) -> Result<Response, HttpError> {
-        self.send(self.0.get(url.as_str()))
+        self.send(self.client.get(url.as_str()))
     }
 
     fn post_login(
