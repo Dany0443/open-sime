@@ -44,7 +44,7 @@ jobs:
             platform: windows-arm64
             target: aarch64-pc-windows-msvc
           - runner: macos-15
-            platform: macos-arm64
+            platform: macos-universal
             target: aarch64-apple-darwin
           - runner: macos-15-intel
             platform: macos-x64
@@ -129,25 +129,40 @@ jobs:
           ./tests/windows-installer.ps1 $binary -Output (Join-Path $preview "$name-setup.exe")
           ./tests/windows-package.ps1 $binary -Output (Join-Path $preview "$name.zip")
 
-      - name: Package and check macOS disk image
-        if: inputs.package && runner.os == 'macOS'
+      - name: Smoke-test on native Intel macOS
+        if: inputs.package && matrix.platform == 'macos-x64'
+        timeout-minutes: 5
+        run: target/$CARGO_BUILD_TARGET/release/open-sime-desktop --smoke-test
+
+      - name: Build Intel slice for the universal app
+        if: inputs.package && matrix.platform == 'macos-universal'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+
+      - name: Package and check universal macOS disk image
+        if: inputs.package && matrix.platform == 'macos-universal'
         timeout-minutes: 5
         run: |
           image="$RUNNER_TEMP/desktop-preview/Open-SIME-Desktop-$DESKTOP_PLATFORM.dmg"
           mount="$RUNNER_TEMP/desktop-preview-check"
           mkdir -p "$RUNNER_TEMP/desktop-preview" "$mount"
-          binary="target/$CARGO_BUILD_TARGET/release/open-sime-desktop"
+          binary="$RUNNER_TEMP/open-sime-desktop"
+          xcrun lipo -create -output "$binary" \
+            target/aarch64-apple-darwin/release/open-sime-desktop \
+            target/x86_64-apple-darwin/release/open-sime-desktop
           ./package-macos.sh "$binary" "$image"
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
           trap 'hdiutil detach "$mount"' EXIT
           bundle="$mount/Open SIME Desktop.app"
-          codesign --verify --strict "$bundle"
+          xcrun lipo "$bundle/Contents/MacOS/open-sime-desktop" -verify_arch x86_64 arm64
+          codesign --verify --strict --all-architectures "$bundle"
           test "$("$bundle/Contents/MacOS/open-sime-desktop" --version)" = \
             "$("$binary" --version)"
           "$bundle/Contents/MacOS/open-sime-desktop" --smoke-test
 
       - name: Upload checked desktop package
-        if: inputs.package
+        if: inputs.package && matrix.platform != 'macos-x64'
         uses: actions/upload-artifact@v4
         with:
           name: desktop-package-${{ matrix.platform }}

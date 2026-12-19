@@ -13,7 +13,7 @@ const desktopPackages = [
   "linux-x64.AppImage", "linux-arm64.AppImage",
   "windows-x64-setup.exe", "windows-x64.zip",
   "windows-arm64-setup.exe", "windows-arm64.zip",
-  "macos-arm64.dmg", "macos-x64.dmg",
+  "macos-universal.dmg",
 ].map((suffix) => `Open-SIME-Desktop-${suffix}`);
 
 function repository(t) {
@@ -76,7 +76,7 @@ print(json.dumps(data))
     "linux-arm64": "aarch64-unknown-linux-gnu",
     "windows-x64": "x86_64-pc-windows-msvc",
     "windows-arm64": "aarch64-pc-windows-msvc",
-    "macos-arm64": "aarch64-apple-darwin",
+    "macos-universal": "aarch64-apple-darwin",
     "macos-x64": "x86_64-apple-darwin",
   });
   const desktopSteps = desktopBuild.steps;
@@ -91,13 +91,16 @@ print(json.dumps(data))
   assert.match(windowsCheck, /Invoke-ExtractedCheck\s+\$program\s+['"]--smoke-test['"]/);
   const mountedMacApp = desktopSteps.find((step) => step.run?.includes("hdiutil attach"));
   assert.match(mountedMacApp.run, /"\$bundle\/Contents\/MacOS\/open-sime-desktop"\s+--smoke-test/);
+  assert.match(mountedMacApp.if, /matrix.platform == 'macos-universal'/);
+  assert.match(mountedMacApp.run, /lipo -create/);
+  assert.match(mountedMacApp.run, /lipo "\$bundle\/Contents\/MacOS\/open-sime-desktop" -verify_arch x86_64 arm64/);
   assert.ok(mountedMacApp["timeout-minutes"] > 0);
   assert.equal(workflows["android-release.yml"].jobs.draft.needs, "build");
   assert.ok(workflows["android-release.yml"].jobs.build.steps.some((step) =>
     step.run?.includes("assembleRelease bundleRelease")));
 });
 
-test("desktop drafts require all eight architecture-specific packages", (t) => {
+test("desktop drafts require both Linux and Windows architectures and a single universal DMG", (t) => {
   const { cwd, git, write, commit } = repository(t);
   write("desktop/Cargo.toml", '[package]\nversion = "2.0.0"\n');
   git("add", "desktop");

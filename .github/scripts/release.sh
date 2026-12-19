@@ -68,8 +68,7 @@ case "$track" in
       Open-SIME-Desktop-windows-x64.zip
       Open-SIME-Desktop-windows-arm64-setup.exe
       Open-SIME-Desktop-windows-arm64.zip
-      Open-SIME-Desktop-macos-arm64.dmg
-      Open-SIME-Desktop-macos-x64.dmg
+      Open-SIME-Desktop-macos-universal.dmg
     )
     ;;
   android)

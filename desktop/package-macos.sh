@@ -25,7 +25,7 @@ if [[ "$output" == *.dmg && "$host" != Darwin ]]; then
     exit 2
 fi
 
-if [[ ! -f "$binary" || "$(LC_ALL=C file -Lb "$binary")" != Mach-O*executable* ]]; then
+if [[ ! -f "$binary" || "$(LC_ALL=C file -Lb "$binary")" != *Mach-O*executable* ]]; then
     printf 'Expected a Mach-O executable: %s\n' "$binary" >&2
     exit 2
 fi

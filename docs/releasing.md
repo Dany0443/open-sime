@@ -4,7 +4,7 @@ Desktop and Android share `main` and have independent versions and releases. You
 
 | App | Example tag | Version to update | Packages |
 | --- | --- | --- | --- |
-| Desktop | `desktop-v2.0.0` | `desktop/Cargo.toml` and the matching `Cargo.lock` | Linux x64 and ARM64 AppImages, Windows x64 and ARM64 installers and ZIPs, Apple Silicon and Intel DMGs |
+| Desktop | `desktop-v2.0.0` | `desktop/Cargo.toml` and the matching `Cargo.lock` | Linux x64 and ARM64 AppImages, Windows x64 and ARM64 installers and ZIPs, one universal DMG for Apple Silicon and Intel |
 | Android | `android-v1.4.1` | `android/app/build.gradle.kts` | Signed APK for direct downloads and signed AAB for Google Play |
 
 For Android, edit only `versionName` to match the tag. Gradle derives the APK's internal version code from it so users can install updates over their existing copy. The release workflow rejects tags older than a newer Android tag on `main`.
