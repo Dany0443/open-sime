@@ -1426,6 +1426,29 @@ fn school_clock_repaint_delay(section: Section, seconds: u64) -> Option<Duration
     .then(|| Duration::from_secs(60 - seconds % 60))
 }
 
+fn native_options() -> eframe::NativeOptions {
+    let viewport = egui::ViewportBuilder::default()
+        .with_app_id("md.sime.opensime.native")
+        .with_inner_size([1216.0, 724.0])
+        .with_min_inner_size([960.0, 620.0]);
+    let viewport = match eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
+        Ok(icon) => viewport.with_icon(icon),
+        Err(_) => viewport,
+    };
+    eframe::NativeOptions {
+        viewport,
+        // Avoid the per-pixel noise added by egui-wgpu on the Windows DX12 path.
+        #[cfg(windows)]
+        dithering: false,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn native_dithering_is_disabled_only_on_windows() {
+    assert_eq!(native_options().dithering, !cfg!(windows));
+}
+
 fn main() -> eframe::Result {
     let argument = std::env::args_os().nth(1);
     if argument.as_deref() == Some(std::ffi::OsStr::new("--version")) {
@@ -1435,20 +1458,9 @@ fn main() -> eframe::Result {
     let smoke_test = argument.as_deref() == Some(std::ffi::OsStr::new("--smoke-test"));
     let passed = Rc::new(Cell::new(Some("sign-in window")));
     let smoke_result = Rc::clone(&passed);
-    let viewport = egui::ViewportBuilder::default()
-        .with_app_id("md.sime.opensime.native")
-        .with_inner_size([1216.0, 724.0])
-        .with_min_inner_size([960.0, 620.0]);
-    let viewport = match eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
-        Ok(icon) => viewport.with_icon(icon),
-        Err(_) => viewport,
-    };
     eframe::run_native(
         "Open SIME Desktop",
-        eframe::NativeOptions {
-            viewport,
-            ..Default::default()
-        },
+        native_options(),
         Box::new(move |cc| {
             appearance::apply(&cc.egui_ctx);
             if smoke_test {
