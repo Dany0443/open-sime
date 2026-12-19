@@ -114,7 +114,7 @@ pub enum Estimate {
     Qualitative(Qualifier),
 }
 
-/// Uses known current-semester regular marks. The result is always provisional.
+/// A single numeric thesis has the same weight as the current semester’s regular mean.
 pub fn estimate(
     subject: &str,
     scale: Scale,
@@ -144,11 +144,23 @@ pub(crate) fn estimate_checked<'a>(
     let mut ids = HashSet::with_capacity(marks.len());
     let mut total = 0;
     let mut eligible = 0;
+    let mut thesis = None;
     for mark in marks {
         if mark.period == Period::Unknown || mark.subject != subject || !ids.insert(mark.id) {
             return Err(UnverifiedMarks);
         }
-        if mark.period != period || mark.thesis {
+        if mark.period != period {
+            continue;
+        }
+        if mark.thesis {
+            if matches!(scale, Scale::Numeric) {
+                let Grade::Numeric(score @ 100..=1000) = mark.grade else {
+                    return Ok(None);
+                };
+                if thesis.replace(score).is_some() {
+                    return Ok(None);
+                }
+            }
             continue;
         }
         let score = match (&scale, mark.grade) {
@@ -164,10 +176,13 @@ pub(crate) fn estimate_checked<'a>(
         return Ok(None);
     }
     Ok(match scale {
-        Scale::Numeric => Some(Estimate::Numeric {
-            hundredths: (total / eligible) as u16,
-            eligible,
-        }),
+        Scale::Numeric => {
+            let regular = (total / eligible) as u16;
+            Some(Estimate::Numeric {
+                hundredths: thesis.map_or(regular, |score| (regular + score) / 2),
+                eligible: eligible + usize::from(thesis.is_some()),
+            })
+        }
         Scale::Qualitative => {
             let rank = (total + eligible / 2) / eligible;
             let qualifier = [

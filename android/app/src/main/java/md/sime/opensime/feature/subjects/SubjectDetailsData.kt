@@ -49,7 +49,7 @@ fun subjectDetailsFor(snapshot: StudentAgendaSnapshot, key: SubjectDetailsKey): 
     val marks = summary.marks
     val semester = snapshot.student.currentSemester.takeIf { it in 1..2 }
     val eligible = marks.count { mark ->
-        mark.semester == semester && !mark.isThesis &&
+        mark.semester == semester &&
             (mark.value as? md.sime.opensime.core.model.MarkValue.Numeric)?.decimalScore?.let { it in 1.0..10.0 } == true
     }
     val allAbsenceDetailsComplete = snapshot.dataSourceMode == DataSourceMode.SAMPLE_PREVIEW ||

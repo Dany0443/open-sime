@@ -26,6 +26,19 @@ class AcademicAveragesTest {
         assertEquals(7.66, fraction.resolveSemesterAverage(1)!!.value, 0.0)
     }
 
+    @Test fun provisionalThesisCanLowerTheMeanAndNeedsOneUnambiguousGrade() {
+        val regularMark = mark("a", 9.0)
+        val exam = mark("t", 4.0, thesis = true)
+        val other = mark("u", 10.0, semester = 2, thesis = true)
+        val summary = SubjectMarksSummary("Synthetic", "", 1, listOf(regularMark, exam, other))
+        assertEquals(6.5, summary.resolveProvisionalSemesterAverage(1)!!.value, 0.0)
+        assertNull(summary.resolveProvisionalSemesterAverage(2))
+        assertNull(summary.copy(marks = summary.marks + exam.copy(id = "t2")).resolveProvisionalSemesterAverage(1))
+        val snapshot = md.sime.opensime.core.data.SampleAgendaRepository.buildDefaultSampleSnapshots().values.first()
+            .copy(subjectSummaries = listOf(summary))
+        assertEquals(6.5, snapshot.resolveProvisionalGeneralAverage()!!.value, 0.0)
+    }
+
     @Test fun missingEvidenceAndUnsafeThesisSituationsAreUnavailable() {
         val marks = listOf(mark("a", 7.0), mark("b", 8.0), mark("t", 8.0, thesis = true))
         assertNull(SubjectMarksSummary("Synthetic", "", 1, marks).resolveSemesterAverage(1))

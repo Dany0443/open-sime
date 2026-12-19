@@ -2048,7 +2048,7 @@ mod tests {
     }
 
     #[test]
-    fn home_estimate_names_the_current_semester_and_uses_ordinary_marks() {
+    fn home_estimate_names_the_current_semester_and_weights_the_thesis() {
         let mut data = overview_fixture();
         data.current_period = Period::Second;
         let subject = |period, marks: &[u16]| Subject {
@@ -2093,7 +2093,7 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert!(text.contains(&"7,00"));
+        assert!(text.contains(&"8,50"));
         assert!(text.contains(&"Semestrul 2"));
         assert!(
             !text

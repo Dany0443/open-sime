@@ -102,7 +102,7 @@ class SubjectDetailsTest {
     }
 
     @Test
-    fun `provisional average uses current semester numeric regular marks and ignores portal candidates`() {
+    fun `provisional average weights the current semester thesis and ignores portal candidates`() {
         val details = resolve(
             snapshot(
                 summary = SubjectMarksSummary(
@@ -122,9 +122,9 @@ class SubjectDetailsTest {
             ),
         )!!
 
-        assertEquals(8.0, details.provisionalAverage!!.value, 0.0)
+        assertEquals(9.0, details.provisionalAverage!!.value, 0.0)
         assertTrue(details.provisionalAverage.isEstimated)
-        assertEquals(2, details.eligibleNumericMarkCount)
+        assertEquals(3, details.eligibleNumericMarkCount)
     }
 
     @Test

@@ -271,11 +271,15 @@ data class SubjectMarksSummary(
         if (marks.map { it.id }.distinct().size != marks.size) return null
         if (semesterEvidence[targetSemester]?.thesisRequirement == ThesisRequirement.UNKNOWN) return null
 
-        val numeric = marks
-            .filter { it.semester == targetSemester && !it.isThesis }
-            .mapNotNull { (it.value as? MarkValue.Numeric)?.decimalScore }
+        val (theses, regular) = marks.filter { it.semester == targetSemester }.partition { it.isThesis }
+        val numeric = regular.mapNotNull { (it.value as? MarkValue.Numeric)?.decimalScore }
             .filter { it.isFinite() && it in 1.0..10.0 }
-        val result = decimalMean(numeric) ?: return null
+        val regularMean = decimalMean(numeric) ?: return null
+        val result = if (theses.isEmpty()) regularMean else {
+            val thesis = (theses.singleOrNull()?.value as? MarkValue.Numeric)?.decimalScore ?: return null
+            if (thesis !in 1.0..10.0) return null
+            decimalMean(listOf(regularMean, thesis)) ?: return null
+        }
         return AverageMetric(result, isEstimated = true, includedSubjects = 1)
     }
 
