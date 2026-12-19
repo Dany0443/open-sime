@@ -231,7 +231,6 @@ impl App for StartupSmoke {
                     close();
                     return;
                 }
-                self.desktop.parent = true;
                 self.desktop.username = LOGIN.into();
                 self.desktop.password = PASSWORD.into();
                 self.advance(ctx, Stage::FilledForm, "synthetic sign-in form");

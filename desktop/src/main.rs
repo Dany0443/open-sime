@@ -154,7 +154,7 @@ impl<T: DesktopPortal> Desktop<T> {
             agenda: App::default(),
             username: String::new(),
             password: String::new(),
-            parent: false,
+            parent: true,
             password_visible: false,
             remember_session: session_file.is_some(),
             session_file,
@@ -258,6 +258,7 @@ impl<T: DesktopPortal> Desktop<T> {
         self.homework_filter = None;
         self.subject_details = None;
         self.username.clear();
+        self.parent = true;
         self.remember_session = self.session_file.is_some();
         self.remember_failed.store(false, Ordering::Relaxed);
         self.restoring_session = false;
@@ -353,16 +354,16 @@ impl<T: DesktopPortal> Desktop<T> {
                 .color(p.muted),
         );
         ui.add_space(20.0);
-        if let Some(parent) = appearance::segmented_pair(
+        if let Some(student) = appearance::segmented_pair(
             ui,
             ui.available_width(),
-            self.parent,
+            !self.parent,
             [
-                locale.text(Message::RoleStudent),
                 locale.text(Message::RoleParent),
+                locale.text(Message::RoleStudent),
             ],
         ) {
-            self.parent = parent;
+            self.parent = !student;
         }
         ui.add_space(10.0);
         let busy = self.agenda.account_state() == AccountState::SigningIn;
@@ -1708,15 +1709,20 @@ fn login_account_roles_expose_and_change_the_radio_selection() {
     };
     let (student_id, student) = radio(Message::RoleStudent);
     let (parent, initial_parent) = radio(Message::RoleParent);
-    assert_eq!(student.toggled(), Some(Toggled::True));
-    assert_eq!(initial_parent.toggled(), Some(Toggled::False));
+    assert!(initial_parent.bounds().unwrap().x1 <= student.bounds().unwrap().x0);
+    assert_eq!(initial_parent.toggled(), Some(Toggled::True));
+    assert_eq!(student.toggled(), Some(Toggled::False));
     frame(vec![egui::Event::AccessKitActionRequest(ActionRequest {
         action: Action::Click,
-        target: *parent,
+        target: *student_id,
         data: None,
     })]);
     let update = frame(Vec::new());
-    let (_, selected) = update.nodes.iter().find(|(id, _)| id == parent).unwrap();
+    let (_, selected) = update
+        .nodes
+        .iter()
+        .find(|(id, _)| id == student_id)
+        .unwrap();
     assert_eq!(selected.toggled(), Some(Toggled::True));
     let keyboard = frame(vec![egui::Event::Key {
         key: egui::Key::ArrowLeft,
@@ -1725,12 +1731,8 @@ fn login_account_roles_expose_and_change_the_radio_selection() {
         repeat: false,
         modifiers: egui::Modifiers::NONE,
     }]);
-    assert_eq!(keyboard.focus, *student_id);
-    let (_, selected) = keyboard
-        .nodes
-        .iter()
-        .find(|(id, _)| id == student_id)
-        .unwrap();
+    assert_eq!(keyboard.focus, *parent);
+    let (_, selected) = keyboard.nodes.iter().find(|(id, _)| id == parent).unwrap();
     assert_eq!(selected.toggled(), Some(Toggled::True));
 }
 
