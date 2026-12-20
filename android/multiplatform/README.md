@@ -99,7 +99,7 @@ The manual [Mobile multiplatform checks](../../.github/workflows/multiplatform.y
 workflow runs the Android comparison before the Mac check. It uses Xcode 26.0.1 and the
 iPhone 16 simulator on iOS 18.5 from the
 [macOS 15 runner image](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md).
-The workflow needs no signing secrets and publishes no artifacts. Device tests for
+The workflow needs no signing secrets and retains the unsigned IPA as a build artifact for seven days. Device tests for
 Android still run separately.
 
 ### Export an IPA

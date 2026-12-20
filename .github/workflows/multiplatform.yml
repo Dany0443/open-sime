@@ -57,3 +57,10 @@ jobs:
       - name: Test the simulator and verify the unsigned ARM64 archive
         working-directory: android/multiplatform
         run: ./build_ios.sh check
+      - name: Keep the unsigned IPA for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenSime-unsigned-ios-arm64
+          path: android/multiplatform/build/ios/OpenSime-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

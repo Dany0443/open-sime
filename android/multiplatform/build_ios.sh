@@ -17,7 +17,7 @@ device_archive() {
         -archivePath "$archive" "$@" archive
     local executable="$archive/Products/Applications/OpenSime.app/OpenSime"
     test -x "$executable" || { echo "Missing archived iPhone executable" >&2; exit 1; }
-    xcrun lipo -verify_arch arm64 "$executable"
+    xcrun lipo "$executable" -verify_arch arm64
 }
 
 case "${1:-simulator}" in
