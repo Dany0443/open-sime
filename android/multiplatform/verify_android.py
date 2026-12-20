@@ -1,5 +1,6 @@
 """Compare the shipping and multiplatform debug builds without installing either APK."""
 
+import os
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -7,13 +8,14 @@ from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 ANDROID = HERE.parent
+WRAPPER = ANDROID / ("gradlew.bat" if os.name == "nt" else "gradlew")
 APP = Path("app/build")
 APK = APP / "outputs/apk/debug/app-debug.apk"
 
 
 def run_build(directory, *additional_tasks):
     subprocess.run(
-        [str(ANDROID / "gradlew"), ":app:testDebugUnitTest", ":app:lintDebug",
+        [str(WRAPPER), ":app:testDebugUnitTest", ":app:lintDebug",
          ":app:assembleDebug", ":app:assembleDebugAndroidTest", *additional_tasks],
         cwd=directory, check=True,
     )
@@ -40,6 +42,14 @@ def payload(apk):
                 or name.startswith(("res/", "assets/", "lib/"))}
 
 
+def compiled_classes(directory):
+    root = directory / "md/sime/opensime"
+    classes = {path.relative_to(root).as_posix() for path in root.rglob("*.class")}
+    if not classes:
+        raise SystemExit(f"No compiled Open SIME classes in {root}")
+    return classes
+
+
 def main():
     run_build(ANDROID)
     run_build(HERE, ":shared:testAndroidHostTest", ":shared:lint")
@@ -60,15 +70,18 @@ def main():
         raise SystemExit(f"Android package differences: {differences}")
 
     # A successful build can otherwise hide the old source shadowing a shared class.
-    shared_output = HERE / "shared/build/classes/kotlin/android/main"
-    app_output = HERE / APP / "intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes"
-    if not app_output.is_dir():
-        raise SystemExit(f"Missing compiled app classes in {app_output}")
-    for name in ("core/model/StudentAgendaSnapshot", "feature/subjects/SubjectDetailsData"):
-        path = Path("md/sime/opensime") / (name + ".class")
-        if not (shared_output / path).is_file() or (app_output / path).exists():
-            raise SystemExit(f"Expected only the shared implementation of {name}")
+    output = APP / "intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes"
+    shipping = compiled_classes(ANDROID / output)
+    host = compiled_classes(HERE / output)
+    library = compiled_classes(HERE / "shared/build/classes/kotlin/android/main")
+    if duplicates := host & library:
+        raise SystemExit(f"Duplicate shared classes: {sorted(duplicates)}")
+    if missing := shipping - host - library:
+        raise SystemExit(f"Missing Android classes: {sorted(missing)}")
+    if "core/model/StudentAgendaSnapshot.class" not in library:
+        raise SystemExit("The app is missing the shared agenda model")
     print(f"{len(baseline)} matching tests, {len(shared)} shared host tests, "
+          f"{len(shipping)} original classes accounted for, "
           f"{len(original)} identical Android package entries")
 
 
