@@ -2,6 +2,8 @@ package md.sime.opensime
 
 import md.sime.opensime.core.data.SampleAgendaRepository
 import md.sime.opensime.core.i18n.AppStringCatalog
+import md.sime.opensime.core.model.GradeBand
+import md.sime.opensime.core.model.MarkValue
 import md.sime.opensime.core.model.gradeLocale
 
 class PreviewTest {
@@ -154,6 +156,21 @@ class PreviewTest {
         check(absences.single().detail == AppStringCatalog.en.formatShortDate(source.absences.first().isoDate))
         check(absences.single().caption == AppStringCatalog.en.absStatusExcused)
         check(rows.indexOf(absences.single()) > rows.indexOfLast { it.badges.isNotEmpty() })
+    }
+
+    @PreviewTestCase
+    fun gradeBadgesKeepAndroidThresholdsForRegularMarksAndTheses() {
+        val sample = SampleAgendaRepository.buildDefaultSampleSnapshots().values.first().recentMarks.first()
+        for ((score, expected) in listOf(
+            4.99 to GradeBand.LOW, 5.0 to GradeBand.OK, 6.99 to GradeBand.OK,
+            7.0 to GradeBand.GOOD, 8.99 to GradeBand.GOOD, 9.0 to GradeBand.TOP, 10.0 to GradeBand.TOP,
+        )) {
+            for (thesis in listOf(false, true)) {
+                val mark = sample.copy(subject = "Matematica", value = MarkValue.Numeric(score), isThesis = thesis)
+                val badge = GradeBadge(mark, AppStringCatalog.ro)
+                check(badge.band == expected && badge.thesis == thesis)
+            }
+        }
     }
 
     @PreviewTestCase

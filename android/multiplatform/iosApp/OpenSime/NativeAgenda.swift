@@ -23,9 +23,19 @@ struct NativeAgenda: View {
     var body: some View {
         let sections = student.sections
         let titles = sections.map(\.title)
-        TabView(selection: $tab) {
-            ForEach(sections.indices, id: \.self) { index in
-                NavigationStack {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(titles[tab])
+                    .font(.largeTitle.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("agenda_title")
+                Spacer(minLength: 0)
+                accountMenu
+            }
+            .frame(maxWidth: 680)
+            .padding(.horizontal, Sime.inset).padding(.vertical, 6)
+            TabView(selection: $tab) {
+                ForEach(sections.indices, id: \.self) { index in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: Sime.gap) {
                             switch index {
@@ -45,24 +55,15 @@ struct NativeAgenda: View {
                     .refreshable {
                         if let key = store.page?.selected { await store.select(key) }
                     }
-                    .navigationTitle(titles[index])
-                    .toolbar {
-                        if let close {
-                            ToolbarItem(placement: .navigationBarLeading) {
-                                Button(action: close) { Label(s.actionClose, systemImage: "xmark") }
-                                    .accessibilityIdentifier("sample_close")
-                            }
-                        }
-                        ToolbarItem(placement: .navigationBarTrailing) { accountMenu }
+                    .tabItem {
+                        Label(titles[index], systemImage: sections[index].symbol)
+                            .environment(\.symbolVariants, tab == index ? .fill : .none)
                     }
+                    .tag(index)
                 }
-                .tabItem {
-                    Label(titles[index], systemImage: sections[index].symbol)
-                        .environment(\.symbolVariants, tab == index ? .fill : .none)
-                }
-                .tag(index)
             }
         }
+        .background(Sime.canvas.ignoresSafeArea())
         .sheet(item: $detail) { subject in
             NavigationStack {
                 SubjectList(details: subject.row.subjectRows, s: s)
@@ -97,7 +98,7 @@ struct NativeAgenda: View {
                 .navigationTitle(s.tabProfile)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(s.actionClose) { profile = false }
+                        Button(s.actionClose) { profile = false }.accessibilityIdentifier("close_profile")
                     }
                 }
             }
@@ -117,24 +118,26 @@ struct NativeAgenda: View {
                     }
                 }
             }
-            Button { profile = true } label: { Label(student.name, systemImage: "person") }
+            Button { profile = true } label: { Label(s.tabProfileShort, systemImage: "person") }
+                .accessibilityIdentifier("open_profile")
             if store.page != nil {
                 Button { store.settings = true } label: { Label(s.actionSettings, systemImage: "gearshape") }
                 Button(role: .destructive) { Task { await store.logout() } } label: {
                     Label(s.logoutAction, systemImage: "rectangle.portrait.and.arrow.right")
                 }
             }
+            if let close {
+                Button(action: close) { Label(s.actionClose, systemImage: "xmark") }
+                    .accessibilityIdentifier("sample_close")
+            }
         } label: {
-            HStack(spacing: 8) {
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(student.name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
-                    if !student.classLabel.isEmpty {
-                        Text(student.classLabel).font(.caption).foregroundStyle(Sime.muted)
-                    }
-                }.lineLimit(1)
-                Monogram(name: student.name)
-            }.frame(minHeight: 48)
+            Monogram(name: student.name)
+                .frame(width: 48, height: 48)
+                .contentShape(Circle())
         }
+        .menuIndicator(.hidden)
+        .accessibilityLabel(s.tabProfileShort)
+        .accessibilityIdentifier("profile_menu")
     }
 
     @ViewBuilder private func home(_ sections: [PreviewSection]) -> some View {
@@ -159,7 +162,7 @@ struct NativeAgenda: View {
                 else { tab = 1 }
             } label: {
                 metric(s.lastGrade, "star.fill", Sime.forest, recent.first?.detail ?? "—",
-                       recent.first?.title ?? s.noGradesYetShort)
+                       recent.first?.title ?? s.noGradesYetShort, mark: recent.first?.badges.first)
             }
         }.buttonStyle(.plain)
 
@@ -194,10 +197,14 @@ struct NativeAgenda: View {
     }
 
     private func metric(_ title: String, _ icon: String, _ color: Color,
-                        _ value: String, _ subtitle: String) -> some View {
+                        _ value: String, _ subtitle: String, mark: GradeBadge? = nil) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Label(title, systemImage: icon).font(.subheadline.weight(.semibold)).foregroundStyle(color)
-            Text(value).font(.system(.largeTitle, design: .rounded).bold().monospacedDigit())
+            if let mark {
+                GradeToken(mark: mark, s: s, prominent: true)
+            } else {
+                Text(value).font(.system(.largeTitle, design: .rounded).bold().monospacedDigit()).frame(minHeight: 46)
+            }
             Text(subtitle).font(.footnote).foregroundStyle(Sime.muted).lineLimit(2, reservesSpace: true)
         }.panel()
     }

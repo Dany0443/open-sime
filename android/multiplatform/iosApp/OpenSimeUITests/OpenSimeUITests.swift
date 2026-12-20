@@ -87,12 +87,23 @@ final class OpenSimeUITests: XCTestCase {
             for title in ["Home", "Grades", "Timetable", "Absences", "Homework"] {
                 XCTAssertTrue(tabs[title].waitForExistence(timeout: 10))
             }
+            func checkHeader(_ label: String) {
+                let title = app.staticTexts["agenda_title"]
+                let menu = app.buttons["profile_menu"]
+                XCTAssertTrue(title.waitForExistence(timeout: 5))
+                XCTAssertTrue(menu.waitForExistence(timeout: 5))
+                XCTAssertEqual(title.label, label)
+                XCTAssertLessThan(title.frame.maxX, menu.frame.minX)
+                XCTAssertEqual(title.frame.midY, menu.frame.midY, accuracy: 2)
+            }
+            checkHeader("Home")
             XCTAssertTrue(app.buttons["today_lessons"].waitForExistence(timeout: 5))
             if key == "sample-student-7a" { preview("home", in: app) }
             tabs["Timetable"].tap()
             let date = app.staticTexts["schedule_date"]
             XCTAssertTrue(date.waitForExistence(timeout: 5))
             if key == "sample-student-7a" { preview("timetable", in: app) }
+            checkHeader("Timetable")
             let today = date.label
             app.buttons["schedule_next"].tap()
             let tomorrow = date.label
@@ -110,6 +121,7 @@ final class OpenSimeUITests: XCTestCase {
             tabs["Grades"].tap()
             let math = app.buttons["subject_card_Matematica"]
             XCTAssertTrue(math.waitForExistence(timeout: 5))
+            checkHeader("Grades")
             if key == "sample-student-7a" { preview("grades", in: app) }
             math.tap()
 
@@ -129,6 +141,11 @@ final class OpenSimeUITests: XCTestCase {
         let elements = app.descendants(matching: .any)
         elements.matching(identifier: "subject_details_close").firstMatch.tap()
         XCTAssertTrue(app.tabBars.buttons["Grades"].waitForExistence(timeout: 5))
+        app.buttons["profile_menu"].tap()
+        app.buttons["open_profile"].tap()
+        XCTAssertTrue(app.buttons["close_profile"].waitForExistence(timeout: 5))
+        app.buttons["close_profile"].tap()
+        app.buttons["profile_menu"].tap()
         app.buttons["sample_close"].tap()
         openStudent("sample-student-11r", teacher: "Prof. Exemplu Bălan", otherTeacher: "Prof. Exemplu Rusu")
     }

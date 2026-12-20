@@ -19,6 +19,17 @@ enum Sime {
     static let forest = adaptive(0x126448, 0x83E2BA)
     static let ochre = adaptive(0x884114, 0xFFBB8E)
     static let rose = adaptive(0x9A3144, 0xFFABB9)
+    // Badge fill, lettering and shape follow the same grade bands as Android.
+    static func grade(_ band: GradeBand) -> (fill: Color, text: Color, radius: CGFloat) {
+        switch band.name {
+        case "TOP": return (adaptive(0xB4F1C3, 0x8FD9A5), adaptive(0x002110, 0x00391A), 40)
+        case "GOOD": return (adaptive(0x1B6B3A, 0x00522A), adaptive(0xFFFFFF, 0xAEF2C0), 14)
+        case "OK": return (adaptive(0xFFD990, 0xFFB95F), adaptive(0x502900, 0x482900), 11)
+        case "LOW": return (adaptive(0xBA1A1A, 0xFF9690), adaptive(0xFFFFFF, 0x520009), 8)
+        default: return (canvas, muted, 12)
+        }
+    }
+
     static let radius: CGFloat = 22
     static let gap: CGFloat = 12
     static let inset: CGFloat = 16
@@ -58,7 +69,7 @@ struct Monogram: View {
         let initials = name.split(separator: " ").prefix(2).compactMap(\.first)
         Text(String(initials).uppercased()).font(.headline.weight(.bold))
             .foregroundStyle(Sime.ink).frame(width: 42, height: 42)
-            .background(Sime.tint, in: Circle()).accessibilityHidden(true)
+            .background(Sime.tint, in: Circle())
     }
 }
 
@@ -67,27 +78,18 @@ struct GradeToken: View {
     let s: AppStrings
     var prominent = false
 
-    private var color: Color {
-        if mark.thesis { return Sime.accent }
-        switch mark.band.name {
-        case "TOP": return Sime.forest
-        case "GOOD": return Sime.accent
-        case "OK": return Sime.ochre
-        case "LOW": return Sime.rose
-        default: return Sime.muted
-        }
-    }
-
     var body: some View {
+        let style = Sime.grade(mark.band)
+        let shape = RoundedRectangle(cornerRadius: style.radius, style: .continuous)
         HStack(spacing: 4) {
             if mark.thesis { Text(s.thesisBadge).font(.caption.bold()) }
             Text(mark.value).font((prominent ? Font.title2 : .body).bold().monospacedDigit())
         }
         .padding(.horizontal, 8).frame(minWidth: prominent ? 46 : 34, minHeight: prominent ? 46 : 34)
-        .foregroundStyle(color)
-        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .foregroundStyle(style.text)
+        .background(style.fill, in: shape)
         .overlay {
-            if mark.thesis { RoundedRectangle(cornerRadius: 12).stroke(color, lineWidth: 1.5) }
+            if mark.thesis { shape.strokeBorder(style.text, lineWidth: 1.5) }
         }
         .accessibilityElement(children: .combine)
     }
