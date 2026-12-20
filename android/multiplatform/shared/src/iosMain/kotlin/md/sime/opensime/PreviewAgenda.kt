@@ -31,7 +31,8 @@ class PreviewAgenda(language: String) {
     )
     val title = "${labels.appTitle} · ${labels.samplePreviewBadge}"
     val students = SampleAgendaRepository.buildDefaultSampleSnapshots().map { (id, snapshot) ->
-        PreviewStudent(snapshot.verifyStudentOwnership(id), labels)
+        // The offline fixture includes the full set of its synthetic grades.
+        PreviewStudent(snapshot.verifyStudentOwnership(id).copy(gradesCoverageComplete = true), labels)
     }
 }
 
@@ -144,13 +145,15 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
         }
     }
 
-    fun day(offset: Int): AgendaDay {
+    fun day(offset: Int): AgendaDay = dayAt(offset, Clock.System.now().toEpochMilliseconds())
+
+    private fun dayAt(offset: Int, now: Long): AgendaDay {
         val live = snapshot.dataSourceMode == DataSourceMode.LIVE_PORTAL
-        val now = Clock.System.now().toEpochMilliseconds()
         val today = if (live) ChisinauTime.chisinauDate(now) else snapshot.referenceIsoDate
         val date = ChisinauTime.addDays(today, offset)
         val time = if (live) ChisinauTime.chisinauHm(now) else snapshot.referenceTimeHm
-        val day = snapshot.schoolDay(date, (parseHmToMinutes(time) ?: 0).minutes)
+        val minute = parseHmToMinutes(time) ?: 0
+        val day = snapshot.schoolDay(date, minute.minutes)
         val rows = day.lessons.map { lesson ->
             val status = if (offset != 0) null else when (lesson.status) {
                 LessonStatus.LIVE_NOW -> labels.liveBadge
@@ -158,10 +161,15 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
                 LessonStatus.COMPLETED -> labels.pastBadge
                 LessonStatus.UPCOMING -> null
             }
+            // schoolDay has checked both bounds and discarded invalid schedules.
+            val start = requireNotNull(lesson.startMinutesOfDay)
+            val duration = requireNotNull(lesson.endMinutesOfDay) - start
+            val progress = if (offset == 0) ((minute - start).toDouble() / duration).coerceIn(0.0, 1.0) else 0.0
             val interval = "${lesson.startTime} – ${lesson.endTime}"
             PreviewRow(lesson.subject, listOfNotNull(interval, lesson.room.takeIf { it.isNotBlank() }, status)
                 .joinToString(" · "), listOfNotNull(lesson.teacherName, lesson.topic, lesson.homeworkSummary)
-                .filter { it.isNotBlank() }.joinToString(" · "), lesson = lesson)
+                .filter { it.isNotBlank() }.joinToString(" · "), lesson = lesson,
+                duration = duration, progress = progress)
         }
         val sync = snapshot.successfulSyncMillis["timetable"]
         val stale = snapshot.stale || live && (sync == null || now < sync || now - sync >= 900_000)
@@ -178,16 +186,18 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
             WeekDate(offset + distance, short,
                 cell.dayOfMonth.toString(), labels.formatLongDate(cell.toString()))
         }
+        val tomorrow = if (offset == 0 && (day.phase == TimetablePhase.AFTER_LAST ||
+                day.phase == TimetablePhase.NO_LESSONS)) dayAt(1, now) else null
         return AgendaDay(labels.formatLongDate(date), day.phase == TimetablePhase.UNAVAILABLE,
             stale, rows, rows.getOrNull(day.lessons.indexOfFirst { it.id == focus?.id }),
-            week, countdown)
+            week, countdown, tomorrow)
     }
 }
 
 class AgendaDay internal constructor(
     val date: String, val unavailable: Boolean, val stale: Boolean,
     val rows: List<PreviewRow>, val focus: PreviewRow?,
-    val week: List<WeekDate>, val countdown: String?,
+    val week: List<WeekDate>, val countdown: String?, val tomorrow: AgendaDay?,
 )
 
 class WeekDate internal constructor(
@@ -220,6 +230,8 @@ class PreviewRow internal constructor(
     val subjectRows: List<PreviewRow> = emptyList(),
     val badges: List<GradeBadge> = emptyList(),
     val lesson: LessonItem? = null,
+    val duration: Int = 0,
+    val progress: Double = 0.0,
 ) {
     // Avoid bridging an entire Kotlin list to Swift just to draw a disclosure indicator.
     val opensSubject = subjectRows.isNotEmpty()

@@ -174,6 +174,36 @@ class PreviewTest {
     }
 
     @PreviewTestCase
+    fun homePreviewsTomorrowOnlyAfterLessonsOrOnConfirmedFreeDays() {
+        val samples = SampleAgendaRepository.buildDefaultSampleSnapshots()
+        for (source in samples.values) {
+            val date = source.referenceIsoDate
+            val tomorrow = "2026-10-28"
+            val original = PreviewStudent(source, AppStringCatalog.en)
+            check(original.average == null)
+            check(PreviewAgenda("en").students.single { it.studentKey == original.studentKey }.average != null)
+            val current = original.day(0)
+            check(current.tomorrow == null)
+            check(current.rows.first().progress == 1.0)
+            check(current.focus!!.progress in 0.4..0.5)
+            check(current.rows.single { it.next }.progress == 0.0)
+            val finished = PreviewStudent(source.copy(referenceTimeHm = "22:00"), AppStringCatalog.en).day(0)
+            check(finished.tomorrow!!.rows.map { it.title } == source.weekLessonsByDay[2]!!.map { it.subject })
+            val free = source.copy(lessonsByDate = mapOf(date to emptyList()))
+            val preview = PreviewStudent(free, AppStringCatalog.en).day(0)
+            check(preview.rows.isEmpty() && preview.tomorrow!!.rows.isNotEmpty())
+            val bothFree = free.copy(lessonsByDate = mapOf(date to emptyList(), tomorrow to emptyList()))
+            val next = checkNotNull(PreviewStudent(bothFree, AppStringCatalog.en).day(0).tomorrow)
+            check(next.rows.isEmpty() && !next.unavailable)
+            val missing = free.copy(weekLessonsByDay = emptyMap(), todayLessons = emptyList())
+            check(PreviewStudent(missing, AppStringCatalog.en).day(0).tomorrow!!.unavailable)
+            val unknown = missing.copy(lessonsByDate = emptyMap())
+            val unavailable = PreviewStudent(unknown, AppStringCatalog.en).day(0)
+            check(unavailable.unavailable && unavailable.tomorrow == null)
+        }
+    }
+
+    @PreviewTestCase
     fun defaultsToRomanianAndMarksTheses() {
         val preview = PreviewAgenda("fr")
         val grades = preview.students.flatMap { student -> student.sections.single { it.title == "Reușita" }.rows }
