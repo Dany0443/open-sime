@@ -14,7 +14,7 @@ actual class GradeLocale(identifier: String) {
     internal val native = NSLocale(localeIdentifier = identifier)
 }
 
-internal actual fun defaultGradeLocale(): GradeLocale = GradeLocale("ro-MD")
+internal actual fun gradeLocale(languageTag: String): GradeLocale = GradeLocale(languageTag)
 
 private val decimalLocale = NSLocale(localeIdentifier = "en_US_POSIX")
 private fun decimal(value: Number) = NSDecimalNumber.decimalNumberWithString(value.toString(), decimalLocale)

@@ -38,6 +38,9 @@ suite on a fresh instance or restore a clean snapshot between runs.
 - The agenda model is a separate port under `shared/src/commonMain`. Keep it aligned with
   `../app/src/main/java/md/sime/opensime/core/model/AgendaModels.kt` during migration.
   Android uses its original Java decimal, locale and normalization behavior. iOS uses Foundation.
+- Lesson selection and timing live in `SchoolDay.kt`. The Android adapter converts
+  the clock to the requested school zone before computing the elapsed time since midnight.
+  The iOS sample uses its snapshot's reference date and time.
 - The Android compiler uses a friend path for access to internal declarations across the
   temporary split. The shipping app remains the release source. Release signing paths
   in the experimental build resolve relative to this project root.
@@ -45,9 +48,13 @@ suite on a fresh instance or restore a clean snapshot between runs.
 ## iOS preview
 
 The SwiftUI host displays the two existing synthetic students and their agenda data.
-It has no live sign-in, network access or local credential store. Its small label catalog
-mirrors the Android Romanian, Russian and English strings. The Android Compose UI,
-portal client and secure session handling still need to be migrated for full iOS support.
+It has no live sign-in, network access or local credential store. The build extracts
+the portable declarations, labels and plural forms from Android's `AppStrings.kt`.
+If that file is reorganized, review the boundaries in `preparePreviewCatalog`.
+The preview's Kotlin presentation and tests also run on the JVM through
+`:shared:testAndroidHostTest`. Foundation still needs testing on an Apple simulator.
+The Android Compose UI, portal client and secure session handling still need to be
+migrated for full iOS support.
 
 On Linux or macOS, compile the Kotlin libraries and test sources for both Apple targets.
 

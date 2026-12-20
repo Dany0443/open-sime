@@ -59,8 +59,17 @@ def main():
     if baseline != migrated:
         raise SystemExit(f"Different test inventories: {baseline ^ migrated}")
     shared = passing_tests(HERE / "shared/build/test-results/testAndroidHostTest")
-    if not shared <= baseline:
-        raise SystemExit(f"Unexpected host tests: {shared - baseline}")
+    preview = {case for case in shared if case[0] == "md.sime.opensime.PreviewTest"}
+    if not preview:
+        raise SystemExit("No iOS presentation tests ran on the host")
+    suites = {
+        "md.sime.opensime.core.model.AcademicAveragesTest",
+        "md.sime.opensime.core.model.TimetableStateTest",
+        "md.sime.opensime.feature.subjects.SubjectDetailsTest",
+    }
+    expected_tests = {case for case in baseline if case[0] in suites} | preview
+    if shared != expected_tests:
+        raise SystemExit(f"Different shared test inventories: {shared ^ expected_tests}")
 
     original = payload(ANDROID / APK)
     candidate = payload(HERE / APK)
@@ -86,7 +95,7 @@ def main():
         raise SystemExit(f"Missing Android classes: {sorted(missing)}")
     if "core/model/StudentAgendaSnapshot.class" not in library:
         raise SystemExit("The app is missing the shared agenda model")
-    print(f"{len(baseline)} matching tests, {len(shared)} shared host tests, "
+    print(f"{len(baseline)} matching tests, {len(shared)} shared host tests (including {len(preview)} preview), "
           f"{len(shipping)} original classes accounted for, "
           f"{len(original)} identical Android package entries")
 

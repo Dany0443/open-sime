@@ -7,7 +7,7 @@ import java.util.Locale
 
 actual typealias GradeLocale = Locale
 
-internal actual fun defaultGradeLocale(): GradeLocale = Locale.forLanguageTag("ro-MD")
+internal actual fun gradeLocale(languageTag: String): GradeLocale = Locale.forLanguageTag(languageTag)
 internal actual fun formatAverage(value: Double, locale: GradeLocale): String =
     String.format(locale, "%.2f", value)
 internal actual fun normalizeSubject(subject: String): String =

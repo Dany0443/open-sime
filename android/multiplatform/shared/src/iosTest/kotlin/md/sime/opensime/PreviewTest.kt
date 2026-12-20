@@ -1,10 +1,10 @@
 package md.sime.opensime
 
-import kotlin.test.Test
 import md.sime.opensime.core.data.SampleAgendaRepository
+import md.sime.opensime.core.i18n.AppStringCatalog
 
 class PreviewTest {
-    @Test
+    @PreviewTestCase
     fun studentsKeepTheirOwnSubjectsAndGrades() {
         val samples = SampleAgendaRepository.buildDefaultSampleSnapshots()
         val preview = PreviewAgenda("en")
@@ -19,7 +19,25 @@ class PreviewTest {
         }
     }
 
-    @Test
+    @PreviewTestCase
+    fun usesTheFullCatalogIncludingSimpleModeAndPluralForms() {
+        check(AppStringCatalog.ro.marksLabel(simpleMode = true) == "Notele mele")
+        check(AppStringCatalog.ru.formatLessonCount(2) == "2 урока")
+        check(AppStringCatalog.ru.formatLessonCount(5) == "5 уроков")
+        check(AppStringCatalog.en.timetableLabel(simpleMode = false) == "Timetable")
+    }
+
+    @PreviewTestCase
+    fun timetableUsesTheReferenceTimeForEachStudent() {
+        val students = PreviewAgenda("en").students
+        for (student in students) {
+            val rows = student.sections.single { it.title == "Timetable" }.rows
+            check(rows.single { "In progress" in it.detail }.detail.contains("08:55"))
+            check(rows.count { "Next" in it.detail } == 1)
+        }
+    }
+
+    @PreviewTestCase
     fun defaultsToRomanianAndMarksTheses() {
         val preview = PreviewAgenda("fr")
         val grades = preview.students.flatMap { student -> student.sections.single { it.title == "Reușita" }.rows }

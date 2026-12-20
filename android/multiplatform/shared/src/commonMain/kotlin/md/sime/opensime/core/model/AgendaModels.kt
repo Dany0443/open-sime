@@ -163,7 +163,7 @@ data class AverageMetric(
     val isEstimated: Boolean,
     val includedSubjects: Int = 0,
 ) {
-    fun formatted(locale: GradeLocale = defaultGradeLocale()): String =
+    fun formatted(locale: GradeLocale = gradeLocale()): String =
         formatAverage(value, locale)
 }
 
