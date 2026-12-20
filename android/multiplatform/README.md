@@ -58,8 +58,10 @@ screen sources. The temporary `apple-presentation.gradle.kts` adapter removes
 Android-only services including the APK updater. Review those boundaries when changing
 the shipping screens. The sample clock uses each student's reference values.
 The live flow uses an ephemeral URLSession and optional device-only Keychain credentials.
-Only verified dashboard content is mapped into the app. Missing semester reports and
-calendar ranges still require the Android client's additional AJAX steps. The build extracts
+Login uses four requests before dashboard enrichment. After validating the selected
+student, the app requests up to two missing semester reports and one 21-day calendar
+range using that page's own tokens. Student switches use one dashboard request plus
+the same enrichment cap. No live student data is stored in the preview fixtures. The build extracts
 the shared catalog from Android's `AppStrings.kt`.
 The `splitStrings` task also keeps the Android exception mapper in `:app`. If the
 catalog is reorganized, review the boundaries in that task.

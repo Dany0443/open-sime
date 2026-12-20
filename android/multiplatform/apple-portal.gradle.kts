@@ -12,7 +12,7 @@ val parsers = listOf(
 val output = layout.buildDirectory.dir("generated/applePortal")
 
 tasks.register("prepareApplePortal") {
-    inputs.files((parsers + "SimePortalSession").map { portal.file("$it.kt") })
+    inputs.files((parsers + "SimePortalSession" + "SimePortalClient").map { portal.file("$it.kt") })
     outputs.dir(output)
     doLast {
         val directory = output.get().dir(portalPath).asFile
@@ -47,6 +47,10 @@ tasks.register("prepareApplePortal") {
                     .any { line.startsWith(it) }) "internal $line" else line
             })
         }
+        val client = portal.file("SimePortalClient.kt").asFile.readText()
+        val ajax = client.substring(client.indexOf("        internal fun buildAjaxPayloadJson("))
+            .substringBeforeLast("\n    }")
+        directory.resolve("AjaxPayload.kt").writeText("package md.sime.opensime.core.portal\n\n" + ajax.trimIndent())
         val session = portal.file("SimePortalSession.kt").asFile.readText()
         val payload = session.substring(session.indexOf("        internal fun buildLoginPayloadJson("))
             .substringBeforeLast("\n    }")

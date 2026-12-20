@@ -88,7 +88,9 @@ final class PortalServices: AppleServices {
             request.setValue(origin, forHTTPHeaderField: "Origin")
             request.setValue(referer, forHTTPHeaderField: "Referer")
             request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
-            request.setValue("application/json, text/javascript, */*; q=0.01", forHTTPHeaderField: "Accept")
+            let accept = form.contains("p_request=PLUGIN") ? "text/html, */*; q=0.01" :
+                "application/json, text/javascript, */*; q=0.01"
+            request.setValue(accept, forHTTPHeaderField: "Accept")
         }
         if session == nil {
             let config = URLSessionConfiguration.ephemeral

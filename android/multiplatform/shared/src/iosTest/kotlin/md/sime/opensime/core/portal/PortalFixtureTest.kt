@@ -9,6 +9,7 @@ import kotlin.coroutines.startCoroutine
 class PortalFixtureTest {
     private class OfflineServices : AppleServices {
         var requests = 0
+        val ajaxStudents = mutableListOf<String>()
         var saved: StoredAccount? = null
         var delayed: PortalResult? = null
         var role = "1"
@@ -18,6 +19,18 @@ class PortalFixtureTest {
         override fun clearAccount(): Boolean { saved = null; return true }
         override fun resetSession() {}
         override fun request(url: String, form: String?, referer: String?, result: PortalResult) {
+            if (form?.contains("p_request=PLUGIN") == true) {
+                check(url.startsWith("https://agenda.sime.md/ords/wwv_flow.ajax?"))
+                val decoded = SimeUrlValidator.safeUnquote(form)
+                val id = listOf("ID_101", "ID_201").single { it in decoded }
+                ajaxStudents.add(id)
+                val response = if ("x01=GET" in decoded) {
+                    check("x02=" in decoded && "x03=" in decoded)
+                    fixture("calendar_events_week_sanitized")
+                } else fixture("report_sem1_marks_theses_qualifiers")
+                result.finish(200, response)
+                return
+            }
             val response = when (++requests) {
                 1 -> "public_entry_parent_and_student"
                 2 -> {
@@ -53,16 +66,22 @@ class PortalFixtureTest {
         val page = begin { portal.login(account, remember = true) }().getOrThrow()
         check(services.requests == 4 && services.saved === account)
         check(page.snapshot.student.className == "10A")
+        check(services.ajaxStudents.size in 1..3 && services.ajaxStudents.all { it == "ID_101" })
+        check(page.snapshot.successfulSyncMillis.containsKey("timetable"))
+        val firstRequests = services.ajaxStudents.size
         val other = page.students.single { it.id != page.selected }
         val result = begin { portal.switch(other.id) }
         services.delayed!!.finish(200, fixture("dashboard_student_b_sanitized"))
         val second = result().getOrThrow()
         check(second.snapshot.student.className == "7B")
+        val afterSwitch = services.ajaxStudents.drop(firstRequests)
+        check(afterSwitch.size in 1..3 && afterSwitch.all { it == "ID_201" })
         val first = second.students.single { it.id != second.selected }
         val old = begin { portal.switch(first.id) }
         portal.logout()
         services.delayed!!.finish(200, fixture("dashboard_student_a_sanitized"))
         check(old().isFailure && services.saved == null)
+        check(services.ajaxStudents.size == firstRequests + afterSwitch.size)
     }
 
     @PreviewTestCase
