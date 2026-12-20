@@ -2,6 +2,7 @@ package md.sime.opensime
 
 import md.sime.opensime.core.data.SampleAgendaRepository
 import md.sime.opensime.core.i18n.AppStringCatalog
+import md.sime.opensime.core.model.gradeLocale
 
 class PreviewTest {
     @PreviewTestCase
@@ -17,6 +18,40 @@ class PreviewTest {
             check(student.sections.single { it.title == "Homework" }.rows.map { it.detail } ==
                 snapshot.homeworkItems.map { it.description })
         }
+    }
+
+    @PreviewTestCase
+    fun homeAndGradesOpenTheSameStudentSpecificSubject() {
+        val preview = PreviewAgenda("en")
+        val samples = SampleAgendaRepository.buildDefaultSampleSnapshots()
+        for (student in preview.students) {
+            val snapshot = samples.values.single { it.studentId.value == student.studentKey }
+            check(student.sections.map { it.title } ==
+                listOf("Home", "Grades", "Timetable", "Absences", "Homework"))
+            val math = student.sections.single { it.title == "Grades" }.rows.single { it.title == "Matematica" }
+            val recent = student.sections.single { it.title == "Home" }.rows.single { it.title == math.title }
+            check(recent.subjectRows == math.subjectRows)
+            val summary = snapshot.subjectSummaries.single { it.subject == math.title }
+            check(math.subjectRows.single { it.title == "Teacher" }.detail == summary.teacherName)
+            check(math.subjectRows.single { it.title == "Estimate" }.detail ==
+                summary.resolveProvisionalSemesterAverage(1)!!.formatted(gradeLocale("en-US")))
+            check(student.sections.single { it.title == "Homework" }.rows.map { it.caption } ==
+                snapshot.homeworkItems.map { it.dueIsoDate })
+        }
+    }
+
+    @PreviewTestCase
+    fun subjectDetailsKeepThesesSeparateAndExcludeDescriptorsFromAverages() {
+        val upper = PreviewAgenda("en").students.single {
+            it.studentKey == SampleAgendaRepository.STUDENT_ELEVENTH_GRADE.value
+        }
+        val grades = upper.sections.single { it.title == "Grades" }.rows
+        val cs = grades.single { it.title == "Informatica" }.subjectRows
+        check(cs.single { it.title == "Estimate" }.detail == "10.00")
+        check(cs.count { it.detail == "Thesis: 10" } == 1)
+        val civic = grades.single { it.title == "Educație pentru societate" }
+        check(civic.subjectRows.none { it.title == "Estimate" })
+        check(upper.sections.single { it.title == "Absences" }.rows.single().caption == "Excused")
     }
 
     @PreviewTestCase

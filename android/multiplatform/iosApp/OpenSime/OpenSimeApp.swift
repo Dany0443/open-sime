@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import OpenSimeShared
 
@@ -30,22 +31,44 @@ private struct StudentAgenda: View {
     let title: String
 
     var body: some View {
-        List {
+        TabView {
             ForEach(student.sections, id: \.title) { section in
-                Section(section.title) {
-                    ForEach(section.rows.indices, id: \.self) { index in
-                        let row = section.rows[index]
-                        VStack(alignment: .leading) {
-                            Text(row.title).font(.headline)
-                            Text(row.detail).foregroundStyle(.secondary)
+                List(section.rows.indices, id: \.self) { index in
+                    let row = section.rows[index]
+                    if row.subjectRows.isEmpty {
+                        AgendaRow(row: row)
+                    } else {
+                        NavigationLink {
+                            List(row.subjectRows.indices, id: \.self) { subjectIndex in
+                                AgendaRow(row: row.subjectRows[subjectIndex])
+                            }
+                            .navigationTitle(row.title)
+                        } label: {
+                            AgendaRow(row: row)
                         }
-                        .accessibilityElement(children: .combine)
                     }
                 }
+                .tabItem { Label(section.title, systemImage: section.symbol) }
             }
         }
         .navigationTitle(student.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .bottomBar) { Text(title).font(.caption) } }
+        .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Text(title).font(.caption) } }
+    }
+}
+
+private struct AgendaRow: View {
+    let row: PreviewRow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(row.title).font(.headline)
+            Text(row.detail)
+            if let caption = row.caption {
+                Text(caption).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .frame(minHeight: 48)
+        .accessibilityElement(children: .combine)
     }
 }
