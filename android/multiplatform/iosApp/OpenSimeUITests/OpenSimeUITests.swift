@@ -24,9 +24,12 @@ final class OpenSimeUITests: XCTestCase {
         let next = control("onboarding_action_next")
         preview("welcome", in: app)
         next.tap()
-        control("onboarding_action_continue").tap()
+        let start = control("onboarding_action_continue")
+        preview("intro", in: app)
+        start.tap()
         XCTAssertLessThan(control("auth_role_PARENT").frame.midX, control("auth_role_STUDENT").frame.midX)
         XCTAssertTrue(control("auth_role_PARENT").isSelected)
+        _ = control("remember_me")
         preview("login", in: app)
         let submit = control("auth_submit_btn")
         if !submit.isHittable { app.swipeUp() }
@@ -48,7 +51,7 @@ final class OpenSimeUITests: XCTestCase {
     func testNativeNavigationPerformance() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("Hitch metrics require iOS 26") }
         let app = XCUIApplication()
-        app.launchArguments = ["-OfflineSamples", "-language", "en", "-simple", "NO"]
+        app.launchArguments = ["-OfflineSamples", "-language", "en"]
         app.launch()
         let student = app.buttons["student.sample-student-7a"]
         XCTAssertTrue(student.waitForExistence(timeout: 15))
@@ -71,7 +74,7 @@ final class OpenSimeUITests: XCTestCase {
     func testEachStudentOpensTheirOwnMathDetails() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-OfflineSamples", "-language", "en", "-simple", "NO", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["-OfflineSamples", "-language", "en", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
 
         func openStudent(_ key: String, teacher: String, otherTeacher: String) {
@@ -99,6 +102,8 @@ final class OpenSimeUITests: XCTestCase {
                 preview("homework", in: app)
                 tabs["Absences"].tap()
                 preview("absences", in: app)
+                app.buttons["By subject"].tap()
+                preview("grouped", in: app)
             }
             tabs["Timetable"].tap()
             XCTAssertEqual(date.label, tomorrow)
@@ -112,7 +117,9 @@ final class OpenSimeUITests: XCTestCase {
             let teacherName = app.staticTexts["subject_teacher"]
             XCTAssertTrue(teacherName.waitForExistence(timeout: 5))
             XCTAssertEqual(teacherName.label, teacher)
-            XCTAssertTrue(app.staticTexts["subject_estimate"].exists)
+            XCTAssertTrue(app.staticTexts["subject_average"].exists)
+            XCTAssertTrue(elements.matching(identifier: "grade_table").firstMatch.exists)
+            XCTAssertFalse(app.staticTexts["Estimate"].exists)
             if key == "sample-student-7a" { preview("subject", in: app) }
             let unexpected = elements.matching(NSPredicate(format: "label CONTAINS %@", otherTeacher))
             XCTAssertFalse(unexpected.firstMatch.exists)

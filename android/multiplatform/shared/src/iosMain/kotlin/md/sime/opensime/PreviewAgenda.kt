@@ -54,17 +54,6 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
         PreviewRow(it.name, it.subjects.joinToString(" · "), if (it.isClassMaster) labels.classMasterBadge else null)
     }
     private val locale = gradeLocale(labels.language.localeTag)
-    private val grades = snapshot.subjectSummaries.map { subject ->
-        val key = SubjectDetailsKey(snapshot.studentId, subject.subject)
-        val marks = subject.marksForSemester(snapshot.student.currentSemester)
-        PreviewRow(
-            subject.subject,
-            marks.joinToString(" · ") { markLabel(it) }.ifEmpty { labels.emptyMarkText(subject.scale) },
-            subjectRows = subjectDetailsFor(snapshot, key)?.let { subjectRows(it) }.orEmpty(),
-            badges = marks.map(::GradeBadge),
-        )
-    }
-
     private val absences = snapshot.absences.sortedByDescending { it.isoDate }.map {
         val status = when (it.status) {
             AbsenceStatus.EXCUSED -> labels.absStatusExcused
@@ -73,6 +62,17 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
         }
         it.semester to PreviewRow(it.subject, it.isoDate, status)
     }
+    private val grades = snapshot.subjectSummaries.map { subject ->
+        val key = SubjectDetailsKey(snapshot.studentId, subject.subject)
+        val marks = subject.marksForSemester(snapshot.student.currentSemester)
+        PreviewRow(
+            subject.subject,
+            marks.joinToString(" · ") { markLabel(it) }.ifEmpty { labels.emptyMarkText(subject.scale) },
+            subjectRows = subjectDetailsFor(snapshot, key)?.let { subjectRows(it) }.orEmpty(),
+            badges = marks.map { GradeBadge(it, labels) },
+        )
+    }
+
     val absencePeriods = listOf(1, 2).map { period ->
         val summary = snapshot.absencesForSemester(period)
         AbsencePeriod(summary.totalCount, summary.excusedCount, summary.unexcusedCount,
@@ -96,7 +96,7 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
     val recent = snapshot.recentMarks.map { mark ->
         val subject = grades.singleOrNull { it.title == mark.subject && it.title.isNotBlank() }
         PreviewRow(mark.subject, markLabel(mark), labels.formatShortDate(mark.isoDate),
-            subject?.subjectRows.orEmpty(), listOf(GradeBadge(mark)))
+            subject?.subjectRows.orEmpty(), listOf(GradeBadge(mark, labels)))
     }
     val sections = listOf(
         PreviewSection(labels.tabHome, "house", recent),
@@ -122,27 +122,23 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
             labels.unknownSemesterMarks to subject.unidentifiedPeriodGrades,
         )) {
             for (mark in marks) {
-                val caption = listOfNotNull(labels.formatShortDate(mark.isoDate), mark.topic).joinToString(" · ")
-                add(PreviewRow(period, markLabel(mark), caption, badges = listOf(GradeBadge(mark))))
+                add(PreviewRow(period, markLabel(mark), mark.topic, badges = listOf(GradeBadge(mark, labels))))
             }
         }
-        if (subject.stale) add(PreviewRow(labels.subjectSavedDataStale, ""))
         subject.absenceCounts?.let {
             add(PreviewRow(labels.subjectAbsencesLabel,
                 "${labels.subjectAbsExcused} ${it.excused} · ${labels.subjectAbsUnexcused} ${it.unexcused}"))
         }
-        subject.absenceRecords?.forEach {
-            val status = when (it.status) {
-                AbsenceStatus.EXCUSED -> labels.absStatusExcused
-                AbsenceStatus.UNEXCUSED -> labels.absStatusUnexcused
-                AbsenceStatus.UNKNOWN -> labels.subjectUnknownStatus
-            }
-            add(PreviewRow(labels.subjectAbsencesLabel, it.isoDate, status))
+        // Match the same verified rows shown on the Absences tab. An incomplete
+        // semester can have individual records without a reliable subject total.
+        val records = absences.mapNotNull { (_, row) -> row.takeIf { it.title == subject.subject } }
+        if (records.isEmpty() && subject.absenceCounts == null) {
+            add(PreviewRow(labels.subjectAbsencesLabel, labels.subjectAbsencesUnavailable))
         }
-        subject.timetable.forEach {
-            val weekday = labels.weekdaysLong.getOrNull(it.dayOfWeekIndex).orEmpty()
-            add(PreviewRow(labels.subjectScheduleLabel, "$weekday ${it.startTime} – ${it.endTime}", it.room))
+        records.forEach {
+            add(PreviewRow(labels.subjectAbsencesLabel, labels.formatShortDate(it.detail), it.caption))
         }
+        if (subject.stale) add(PreviewRow(labels.subjectSavedDataStale, ""))
         subject.homework.forEach {
             add(PreviewRow(labels.subjectHomeworkLabel, it.description, it.dueIsoDate))
         }
@@ -198,7 +194,8 @@ class WeekDate internal constructor(
     val offset: Int, val weekday: String, val number: String, val label: String,
 )
 
-class GradeBadge internal constructor(mark: MarkItem) {
+class GradeBadge internal constructor(mark: MarkItem, labels: AppStrings) {
+    val date = labels.formatShortDate(mark.isoDate)
     val value = mark.value.displayText
     val thesis = mark.isThesis
     val band = GradeBand.fromMark(mark)
@@ -206,7 +203,13 @@ class GradeBadge internal constructor(mark: MarkItem) {
 
 class AbsencePeriod internal constructor(
     val total: Int, val excused: Int, val unexcused: Int, val rows: List<PreviewRow>,
-)
+) {
+    val groups = rows.groupBy { it.title }
+        .map { AbsenceGroup(it.key, it.value) }
+        .sortedWith(compareByDescending<AbsenceGroup> { it.rows.size }.thenBy { it.title })
+}
+
+class AbsenceGroup internal constructor(val title: String, val rows: List<PreviewRow>)
 
 class PreviewSection internal constructor(val title: String, val symbol: String, val rows: List<PreviewRow>)
 

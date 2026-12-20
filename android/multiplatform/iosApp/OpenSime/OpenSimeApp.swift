@@ -3,6 +3,29 @@ import OpenSimeShared
 
 @main
 struct OpenSimeApp: App {
+    init() {
+        // iOS 26 already provides a moving selection background.
+        if #unavailable(iOS 26.0) {
+            let appearance = UITabBarAppearance()
+            appearance.configureWithDefaultBackground()
+            let item = appearance.stackedLayoutAppearance
+            item.normal.iconColor = UIColor(Sime.muted)
+            item.normal.titleTextAttributes = [.foregroundColor: UIColor(Sime.muted)]
+            item.selected.iconColor = UIColor(Sime.accent)
+            item.selected.titleTextAttributes = [
+                .foregroundColor: UIColor(Sime.accent),
+                .font: UIFont.systemFont(ofSize: 11, weight: .semibold)
+            ]
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 58, height: 49))
+            appearance.selectionIndicatorImage = renderer.image { _ in
+                UIColor(Sime.accent).withAlphaComponent(0.12).setFill()
+                UIBezierPath(roundedRect: CGRect(x: 3, y: 2, width: 52, height: 30), cornerRadius: 15).fill()
+            }.withRenderingMode(.alwaysOriginal)
+            UITabBar.appearance().standardAppearance = appearance
+            UITabBar.appearance().scrollEdgeAppearance = appearance
+        }
+    }
+
     var body: some Scene {
         WindowGroup { MobileRoot() }
     }
@@ -95,7 +118,6 @@ final class AgendaStore: ObservableObject {
 private struct MobileRoot: View {
     @StateObject private var store = AgendaStore()
     @AppStorage("theme") private var theme = "SYSTEM"
-    @AppStorage("motion") private var reduceMotion = false
     @AppStorage("contrast") private var contrast = false
     @Environment(\.accessibilityReduceMotion) private var systemMotion
 
@@ -117,7 +139,7 @@ private struct MobileRoot: View {
         .preferredColorScheme(theme == "SYSTEM" ? nil : (theme == "DARK" ? .dark : .light))
         .fontWeight(contrast ? .medium : nil)
         .transaction { transaction in
-            if reduceMotion || systemMotion { transaction.disablesAnimations = true }
+            if systemMotion { transaction.disablesAnimations = true }
         }
     }
 
@@ -202,7 +224,7 @@ private struct Welcome: View {
                     }
                     Text(signedOut ? s.signedOutHeroTitle : (second ? s.onboardingPage2Title : s.onboardingTitle))
                         .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text(signedOut ? s.signedOutHeroSubtitle : (second ? s.onboardingPage2Subtitle : s.onboardingSubtitle))
+                    Text(signedOut ? s.signedOutHeroSubtitle : (second ? s.compactOnboardingSubtitle : s.onboardingSubtitle))
                         .font(.body).foregroundStyle(Sime.muted)
                     if signedOut {
                         Label(s.signedOutNoticeTitle, systemImage: "lock.shield").font(.headline)
@@ -312,16 +334,14 @@ private struct SignIn: View {
                     }.frame(minHeight: 56)
                 }.padding(.vertical, -12).panel()
 
-                Toggle(s.rememberMeLabel, isOn: $remember).font(.body.weight(.medium))
-                    .accessibilityHint(s.rememberMeDesc)
+                Toggle(s.compactRememberMe, isOn: $remember).font(.body.weight(.medium))
+                    .accessibilityIdentifier("remember_me")
                 if let error = store.error {
                     Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(Sime.rose)
                         .accessibilityIdentifier("auth_error_banner")
                 }
                 Button(action: submit) { Text(s.loginSubmit).pageButton() }
                     .accessibilityIdentifier("auth_submit_btn")
-                Label(s.rememberMeDesc, systemImage: "lock.shield")
-                    .font(.footnote).foregroundStyle(Sime.muted)
             }.frame(maxWidth: 480).padding(20).frame(maxWidth: .infinity)
         }
         .background(Sime.canvas.ignoresSafeArea())
@@ -359,9 +379,7 @@ private struct SignIn: View {
 private struct Preferences: View {
     @EnvironmentObject private var store: AgendaStore
     @AppStorage("theme") private var theme = "SYSTEM"
-    @AppStorage("simple") private var simple = false
     @AppStorage("contrast") private var contrast = false
-    @AppStorage("motion") private var motion = false
 
     var body: some View {
         let s = store.labels
@@ -381,17 +399,9 @@ private struct Preferences: View {
                     Text(s.settingsThemeDark).tag("DARK")
                 }
                 Section(s.settingsA11yTitle) {
-                    Toggle(isOn: $simple) {
-                        Text(s.simpleModeTitle)
-                        Text(s.simpleModeDesc).font(.caption).foregroundStyle(Sime.muted)
-                    }
                     Toggle(isOn: $contrast) {
                         Text(s.contrastTitle)
                         Text(s.contrastDesc).font(.caption).foregroundStyle(Sime.muted)
-                    }
-                    Toggle(isOn: $motion) {
-                        Text(s.reduceMotionTitle)
-                        Text(s.reduceMotionDesc).font(.caption).foregroundStyle(Sime.muted)
                     }
                 }
                 if store.page != nil {

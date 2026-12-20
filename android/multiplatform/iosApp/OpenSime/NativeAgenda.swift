@@ -5,7 +5,6 @@ struct NativeAgenda: View {
     let student: PreviewStudent
     var close: (() -> Void)?
     @EnvironmentObject private var store: AgendaStore
-    @AppStorage("simple") private var simple = false
     @Environment(\.dynamicTypeSize) private var size
     @State private var tab = 0
     @State private var profile = false
@@ -23,10 +22,7 @@ struct NativeAgenda: View {
 
     var body: some View {
         let sections = student.sections
-        let titles = [
-            s.tabHome, s.marksLabel(simpleMode: simple), s.timetableLabel(simpleMode: simple),
-            s.absencesLabel(simpleMode: simple), s.homeworkLabel(simpleMode: simple)
-        ]
+        let titles = sections.map(\.title)
         TabView(selection: $tab) {
             ForEach(sections.indices, id: \.self) { index in
                 NavigationStack {
@@ -44,6 +40,7 @@ struct NativeAgenda: View {
                         .padding(.horizontal, Sime.inset).padding(.vertical, 12)
                         .frame(maxWidth: .infinity)
                     }
+                    .modifier(TabEntrance())
                     .background(Sime.canvas.ignoresSafeArea())
                     .refreshable {
                         if let key = store.page?.selected { await store.select(key) }
@@ -59,7 +56,10 @@ struct NativeAgenda: View {
                         ToolbarItem(placement: .navigationBarTrailing) { accountMenu }
                     }
                 }
-                .tabItem { Label(titles[index], systemImage: sections[index].symbol) }
+                .tabItem {
+                    Label(titles[index], systemImage: sections[index].symbol)
+                        .environment(\.symbolVariants, tab == index ? .fill : .none)
+                }
                 .tag(index)
             }
         }
@@ -167,7 +167,7 @@ struct NativeAgenda: View {
         if recent.isEmpty {
             EmptyPanel(symbol: "graduationcap", title: s.noGradesTitle, message: s.noGradesSub)
         } else {
-            let preview = Array(recent.prefix(simple ? 3 : 5))
+            let preview = Array(recent.prefix(5))
             VStack(spacing: 10) {
                 ForEach(preview.indices, id: \.self) { index in
                     let row = preview[index]
@@ -178,10 +178,8 @@ struct NativeAgenda: View {
                 }
             }.panel()
         }
-        if !simple {
-            heading(s.homeworkPreview, action: s.allHomework) { tab = 4 }
-            assignments(Array(sections[4].rows.prefix(2)))
-        }
+        heading(s.homeworkPreview, action: s.allHomework) { tab = 4 }
+        assignments(Array(sections[4].rows.prefix(2)))
     }
 
     private func heading(_ title: String, action: String, go: @escaping () -> Void) -> some View {
@@ -208,7 +206,7 @@ struct NativeAgenda: View {
         HStack(spacing: 12) {
             Image(systemName: "chart.bar.fill").foregroundStyle(Sime.accent)
                 .frame(width: 42, height: 42).background(Sime.tint, in: Circle())
-            Text(student.average == nil ? s.generalAverageUnavailable : s.generalAverageEstimated)
+            Text(student.average == nil ? s.generalAverageUnavailable : s.generalAverage)
                 .font(.subheadline.weight(.semibold))
             Spacer(minLength: 0)
             if let value = student.average {
@@ -219,7 +217,7 @@ struct NativeAgenda: View {
     }
 
     @ViewBuilder private func grades(_ values: [PreviewRow]) -> some View {
-        if student.average != nil || !simple { average }
+        average
         if values.isEmpty {
             EmptyPanel(symbol: "graduationcap", title: s.noDisciplinesTitle, message: s.noDisciplinesSub)
         } else {
@@ -303,14 +301,13 @@ struct NativeAgenda: View {
                 Text(s.absBySubject).tag(true)
             }.pickerStyle(.segmented).frame(minHeight: 48)
             if grouped {
-                let groups = Dictionary(grouping: records, by: \.title)
-                ForEach(groups.keys.sorted(), id: \.self) { name in
-                    let group = groups[name] ?? []
+                ForEach(current.groups, id: \.title) { subject in
+                    let group = subject.rows
                     DisclosureGroup {
                         attendance(group, showSubject: false)
                     } label: {
                         HStack {
-                            Text(name).font(.headline)
+                            Text(subject.title).font(.headline)
                             Spacer()
                             Text(String(group.count)).font(.headline.monospacedDigit()).foregroundStyle(Sime.accent)
                         }.frame(minHeight: 48)
@@ -353,42 +350,131 @@ struct NativeAgenda: View {
     }
 }
 
+private struct TabEntrance: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(visible || reduceMotion ? 1 : 0.82)
+            .offset(y: visible || reduceMotion ? 0 : 5)
+            .onAppear {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { visible = true }
+            }
+            .onDisappear { visible = false }
+    }
+}
+
 private struct SubjectList: View {
     let details: [PreviewRow]
     let s: AppStrings
 
     var body: some View {
         let groups = Dictionary(grouping: details, by: \.title)
-        let headings = details.reduce(into: [String]()) { titles, item in
-            if !titles.contains(item.title) { titles.append(item.title) }
-        }
+        let teacher = groups[s.subjectTeacherLabel]?.first
+        let average = groups[s.subjectAverageEstimate]?.first
+        let periods = [s.semester1Marks, s.semester2Marks, s.unknownSemesterMarks]
         List {
-            if details.isEmpty { Text(s.subjectNoRelatedData) }
-            ForEach(headings, id: \.self) { heading in
-                let items = groups[heading] ?? []
-                Section(heading) {
-                    ForEach(items.indices, id: \.self) { position in
-                        let item = items[position]
-                        if heading == s.subjectTeacherLabel {
-                            Text(verbatim: item.detail).font(.headline).accessibilityIdentifier("subject_teacher")
-                        } else if heading == s.subjectAverageEstimate {
-                            Text(item.detail).font(.system(.title, design: .rounded).bold().monospacedDigit())
-                                .foregroundStyle(Sime.accent).accessibilityIdentifier("subject_estimate")
-                        } else if let mark = item.badges.first {
-                            HStack(spacing: 14) {
-                                GradeToken(mark: mark, s: s, prominent: true)
-                                Text(item.caption ?? "").font(.subheadline)
-                            }.accessibilityElement(children: .combine)
-                        } else if !item.detail.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(item.detail)
-                                if let caption = item.caption, !caption.isEmpty {
-                                    Text(caption).font(.subheadline).foregroundStyle(Sime.muted)
-                                }
+            if teacher != nil || average != nil {
+                Section {
+                    HStack(alignment: .top, spacing: 16) {
+                        if let teacher {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(s.subjectTeacherLabel).font(.caption).foregroundStyle(Sime.muted)
+                                Text(verbatim: teacher.detail).font(.headline).accessibilityIdentifier("subject_teacher")
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if let average {
+                            VStack(alignment: .trailing, spacing: 4) {
+                                Text(s.subjectAverageTitle).font(.caption).foregroundStyle(Sime.muted)
+                                Text(average.detail).font(.title2.bold().monospacedDigit())
+                                    .foregroundStyle(Sime.accent).accessibilityIdentifier("subject_average")
+                            }
+                        }
+                    }.padding(.vertical, 4)
+                }
+            }
+            ForEach(periods, id: \.self) { period in
+                if let marks = groups[period] {
+                    Section(period) {
+                        GradeTable(marks: marks, s: s).listRowInsets(EdgeInsets())
+                    }
+                }
+            }
+            if !periods.contains(where: { groups[$0] != nil }) { Text(s.noGradesYetShort) }
+            if let records = groups[s.subjectAbsencesLabel] {
+                Section(s.subjectAbsencesLabel) {
+                    ForEach(records.indices, id: \.self) { index in
+                        let row = records[index]
+                        if let status = row.caption {
+                            LabeledContent(row.detail, value: status)
+                        } else {
+                            Text(row.detail).font(.subheadline.weight(.medium))
+                        }
+                    }
+                }
+            }
+            if let tasks = groups[s.subjectHomeworkLabel] {
+                Section(s.subjectHomeworkLabel) {
+                    ForEach(tasks.indices, id: \.self) { index in
+                        let item = tasks[index]
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.detail)
+                            if let date = item.caption, !date.isEmpty {
+                                Text(s.formatShortDate(isoDate: date)).font(.caption).foregroundStyle(Sime.muted)
                             }
                         }
                     }
                 }
+            }
+            if groups[s.subjectSavedDataStale] != nil { Text(s.subjectSavedDataStale) }
+        }
+    }
+}
+
+private struct GradeTable: View {
+    let marks: [PreviewRow]
+    let s: AppStrings
+    @ScaledMetric(relativeTo: .body) private var columnWidth: CGFloat = 82
+    @State private var selected: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(marks.indices, id: \.self) { index in
+                        if index > 0 { Divider() }
+                        if let mark = marks[index].badges.first {
+                            let hasTopic = !(marks[index].caption ?? "").isEmpty
+                            let column = VStack(spacing: 10) {
+                                GradeToken(mark: mark, s: s, prominent: true)
+                                HStack(spacing: 4) {
+                                    Text(mark.date)
+                                    if hasTopic {
+                                        Image(systemName: selected == index ? "chevron.up" : "chevron.down")
+                                            .font(.caption2.bold())
+                                    }
+                                }.font(.caption.weight(.medium)).foregroundStyle(Sime.muted)
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 14)
+                            .frame(minWidth: columnWidth)
+                            .background(selected == index ? Sime.tint : Color.clear)
+                            .contentShape(Rectangle())
+                            if hasTopic {
+                                Button { selected = selected == index ? nil : index } label: { column }
+                                    .buttonStyle(.plain)
+                            } else {
+                                column.accessibilityElement(children: .combine)
+                            }
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("grade_table")
+            if let selected, marks.indices.contains(selected), let topic = marks[selected].caption {
+                Divider()
+                Text(topic).font(.subheadline).padding(14)
             }
         }
     }

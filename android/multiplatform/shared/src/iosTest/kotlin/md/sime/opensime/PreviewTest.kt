@@ -120,6 +120,43 @@ class PreviewTest {
     }
 
     @PreviewTestCase
+    fun condensedCopyKeepsTheLastPhraseTogether() {
+        check(AppStringCatalog.ro.compactOnboardingSubtitle.endsWith("\nîntr-un singur loc."))
+        check(AppStringCatalog.ro.compactRememberMe == "Ține-mă minte")
+        check(AppStringCatalog.en.compactRememberMe == "Remember me")
+        for (labels in listOf(AppStringCatalog.ro, AppStringCatalog.en, AppStringCatalog.ru)) {
+            check('—' !in labels.compactOnboardingSubtitle)
+            check(labels.compactRememberMe.isNotBlank())
+        }
+    }
+
+    @PreviewTestCase
+    fun groupBySubjectRanksCountsAndBreaksTiesByName() {
+        val records = listOf("A", "Z", "B", "Z", "B", "Z", "C").map { PreviewRow(it, "") }
+        val groups = AbsencePeriod(7, 0, 7, records).groups
+        check(groups.map { it.title } == listOf("Z", "B", "A", "C"))
+        check(groups.map { it.rows.size } == listOf(3, 2, 1, 1))
+        check(AbsencePeriod(0, 0, 0, emptyList()).groups.isEmpty())
+    }
+
+    @PreviewTestCase
+    fun subjectSheetKeepsDatedMarksAndShowsOnlyMatchingAbsencesWithoutTimetable() {
+        val source = SampleAgendaRepository.buildDefaultSampleSnapshots().values.single { it.student.className == "7A" }
+        val subject = source.subjectSummaries.first()
+        val snapshot = source.copy(
+            dataSourceMode = md.sime.opensime.core.model.DataSourceMode.LIVE_PORTAL,
+            absences = listOf(source.absences.first().copy(subject = subject.subject), source.absences.last()),
+        )
+        val rows = PreviewStudent(snapshot, AppStringCatalog.en).sections[1].rows.first().subjectRows
+        check(rows.none { it.title == AppStringCatalog.en.subjectScheduleLabel })
+        check(rows.filter { it.badges.isNotEmpty() }.all { it.badges.single().date.isNotBlank() })
+        val absences = rows.filter { it.title == AppStringCatalog.en.subjectAbsencesLabel }
+        check(absences.single().detail == AppStringCatalog.en.formatShortDate(source.absences.first().isoDate))
+        check(absences.single().caption == AppStringCatalog.en.absStatusExcused)
+        check(rows.indexOf(absences.single()) > rows.indexOfLast { it.badges.isNotEmpty() })
+    }
+
+    @PreviewTestCase
     fun defaultsToRomanianAndMarksTheses() {
         val preview = PreviewAgenda("fr")
         val grades = preview.students.flatMap { student -> student.sections.single { it.title == "Reușita" }.rows }

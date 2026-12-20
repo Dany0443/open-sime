@@ -289,6 +289,21 @@ data class AppStrings(
     val subjectTeacherLabel get() = when (language) { AppLanguage.RO -> "Profesor"; AppLanguage.RU -> "Учитель"; AppLanguage.EN -> "Teacher" }
     val subjectClassLabel get() = when (language) { AppLanguage.RO -> "Clasa"; AppLanguage.RU -> "Класс"; AppLanguage.EN -> "Class" }
     val subjectOverviewLabel get() = when (language) { AppLanguage.RO -> "Pe scurt"; AppLanguage.RU -> "Кратко"; AppLanguage.EN -> "Overview" }
+    val compactOnboardingSubtitle get() = when (language) {
+        AppLanguage.RO -> "Orarul, notele și absențele, toate\nîntr-un singur loc."
+        AppLanguage.RU -> "Расписание, оценки и пропуски\nв одном месте."
+        AppLanguage.EN -> "Timetable, grades and absences,\nall in one place."
+    }
+    val subjectAverageTitle get() = when (language) {
+        AppLanguage.RO -> "Media"
+        AppLanguage.RU -> "Средний балл"
+        AppLanguage.EN -> "Average"
+    }
+    val compactRememberMe get() = when (language) {
+        AppLanguage.RO -> "Ține-mă minte"
+        AppLanguage.RU -> "Запомнить меня"
+        AppLanguage.EN -> "Remember me"
+    }
     val subjectAverageEstimate get() = when (language) { AppLanguage.RO -> "Estimare"; AppLanguage.RU -> "Оценка"; AppLanguage.EN -> "Estimate" }
     val subjectAverageUnavailable get() = when (language) { AppLanguage.RO -> "Media estimată nu este disponibilă"; AppLanguage.RU -> "Предварительная оценка недоступна"; AppLanguage.EN -> "Estimated average unavailable" }
     val subjectNumericMarks get() = when (language) { AppLanguage.RO -> "Note numerice eligibile"; AppLanguage.RU -> "Подходящие числовые оценки"; AppLanguage.EN -> "Eligible numeric marks" }
