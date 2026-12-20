@@ -28,12 +28,9 @@ case "${1:-simulator}" in
         ;;
     check)
         ../gradlew :shared:iosSimulatorArm64Test
-        destinations=(-destination "${IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 16,OS=latest}")
-        if [[ -n "${IOS_COMPACT_DESTINATION:-}" ]]; then
-            destinations+=(-destination "$IOS_COMPACT_DESTINATION")
-        fi
-        xcodebuild "${app[@]}" -configuration Debug "${destinations[@]}" \
-            -maximum-concurrent-test-simulator-destinations 1 -parallel-testing-enabled NO test
+        xcodebuild "${app[@]}" -configuration Debug \
+            -destination "${IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 16,OS=latest}" \
+            -parallel-testing-enabled NO test
         device_archive "$out/Unsigned.xcarchive" CODE_SIGNING_ALLOWED=NO
         # Exercise the IPA layout on CI without an Apple signing identity.
         stage=$(mktemp -d "$out/unsigned.XXXXXX")

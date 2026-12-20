@@ -65,24 +65,34 @@ jobs:
           path: android/multiplatform/build/ios/OpenSime-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
+      - name: Check the same build on a compact iPhone
+        timeout-minutes: 15
+        working-directory: android/multiplatform
+        run: |
+          xcodebuild -project iosApp/OpenSime.xcodeproj -scheme OpenSime \
+            -derivedDataPath "$PWD/build/ios/DerivedData" -configuration Debug \
+            -destination "$IOS_COMPACT_DESTINATION" -parallel-testing-enabled NO test-without-building
       - name: Extract offline UI previews
+        if: ${{ !cancelled() }}
         working-directory: android/multiplatform/build/ios
         run: |
-          results=(DerivedData/Logs/Test/*.xcresult)
-          xcrun xcresulttool export attachments --path "${results[0]}" --output-path attachments
+          for result in DerivedData/Logs/Test/*.xcresult; do
+            xcrun xcresulttool export attachments --path "$result" --output-path "attachments-$(basename "$result")"
+          done
           python3 - <<'PY'
           import json, re, shutil
           from pathlib import Path
-          source = Path("attachments")
           Path("previews").mkdir()
-          for case in json.loads((source / "manifest.json").read_text()):
-              for image in case["attachments"]:
-                  name = re.match(r"SimePreview-([a-z]+-[0-9]+)", image["suggestedHumanReadableName"])
-                  if name:
-                      path = source / image["exportedFileName"]
-                      shutil.copyfile(path, Path("previews") / (name[1] + path.suffix))
+          for manifest in Path(".").glob("attachments-*/manifest.json"):
+              for case in json.loads(manifest.read_text()):
+                  for image in case["attachments"]:
+                      name = re.match(r"SimePreview-([a-z]+-[0-9]+)", image["suggestedHumanReadableName"])
+                      if name:
+                          path = manifest.parent / image["exportedFileName"]
+                          shutil.copyfile(path, Path("previews") / (name[1] + path.suffix))
           PY
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: OpenSime-ios-previews
           path: android/multiplatform/build/ios/previews
