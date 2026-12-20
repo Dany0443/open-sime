@@ -1,0 +1,7 @@
+xcuserdata/
+DerivedData/
+*.ipa
+*.xcarchive/
+*.mobileprovision
+*.p12
+ExportOptions.plist
