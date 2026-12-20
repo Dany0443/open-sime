@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		03ADE6EE93E14F3771445CCA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5A3F10B7EF4AAD1BE62ED327 /* Assets.xcassets */; };
 		0F008E418AFDE6D965E2A44A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21B7FAF787F53BCBED991914 /* Foundation.framework */; };
+		75124A927DA2802A09D9C9A0 /* PortalServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = A43E174A53ACEB5019C9BBE8 /* PortalServices.swift */; };
 		98AC438112E4646A8210881A /* OpenSimeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0FD8EDD1BDCCA4BF0F3D11F /* OpenSimeUITests.swift */; };
 		BBBC10E2FC047844D67124C1 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21B7FAF787F53BCBED991914 /* Foundation.framework */; };
 		D46D60CB1A9DE8090D31ED41 /* OpenSimeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 440BECBE8F914728BEDE5753 /* OpenSimeApp.swift */; };
@@ -29,6 +30,7 @@
 		440BECBE8F914728BEDE5753 /* OpenSimeApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OpenSimeApp.swift; sourceTree = "<group>"; };
 		5A3F10B7EF4AAD1BE62ED327 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		758CF762AEE542F3CEEEFCE0 /* OpenSimeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OpenSimeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A43E174A53ACEB5019C9BBE8 /* PortalServices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PortalServices.swift; sourceTree = "<group>"; };
 		C5FFEAB5F3F6D42DB6E20CE2 /* OpenSime.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenSime.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F0FD8EDD1BDCCA4BF0F3D11F /* OpenSimeUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OpenSimeUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -68,6 +70,7 @@
 			children = (
 				440BECBE8F914728BEDE5753 /* OpenSimeApp.swift */,
 				5A3F10B7EF4AAD1BE62ED327 /* Assets.xcassets */,
+				A43E174A53ACEB5019C9BBE8 /* PortalServices.swift */,
 			);
 			name = OpenSime;
 			path = OpenSime;
@@ -237,6 +240,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D46D60CB1A9DE8090D31ED41 /* OpenSimeApp.swift in Sources */,
+				75124A927DA2802A09D9C9A0 /* PortalServices.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

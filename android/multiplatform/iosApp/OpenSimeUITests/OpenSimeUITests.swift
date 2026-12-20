@@ -1,10 +1,29 @@
 import XCTest
 
 final class OpenSimeUITests: XCTestCase {
+    func testOnboardingReachesLoginAndRejectsEmptyInput() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-onboarded", "NO", "-signedOut", "NO"]
+        app.launch()
+        func control(_ id: String) -> XCUIElement {
+            let element = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 15))
+            return element
+        }
+        control("onboarding_action_next").tap()
+        control("onboarding_action_continue").tap()
+        XCTAssertLessThan(control("auth_role_PARENT").frame.midX, control("auth_role_STUDENT").frame.midX)
+        let submit = control("auth_submit_btn")
+        if !submit.isHittable { app.swipeUp() }
+        submit.tap()
+        _ = control("auth_error_banner")
+    }
+
     func testEachStudentOpensTheirOwnMathDetails() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["-OfflineSamples", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
 
         func openStudent(_ key: String, teacher: String, otherTeacher: String) {

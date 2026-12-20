@@ -2,8 +2,91 @@ package md.sime.opensime.core.portal
 
 import md.sime.opensime.PreviewTestCase
 import md.sime.opensime.core.model.StudentId
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 
 class PortalFixtureTest {
+    private class OfflineServices : AppleServices {
+        var requests = 0
+        var saved: StoredAccount? = null
+        var delayed: PortalResult? = null
+        var role = "1"
+        var outcome = "success"
+        override fun loadAccount() = saved
+        override fun saveAccount(account: StoredAccount): Boolean { saved = account; return true }
+        override fun clearAccount(): Boolean { saved = null; return true }
+        override fun resetSession() {}
+        override fun request(url: String, form: String?, referer: String?, result: PortalResult) {
+            val response = when (++requests) {
+                1 -> "public_entry_parent_and_student"
+                2 -> {
+                    check(url.contains("p101_user_type=$role"))
+                    "login_dialog_valid"
+                }
+                3 -> {
+                    check(url.endsWith("/ords/wwv_flow.accept") && referer != null)
+                    check(form != null && form.contains("p_request=LOGIN"))
+                    "login_response_$outcome"
+                }
+                4 -> "dashboard_student_a_sanitized"
+                else -> { delayed = result; return }
+            }
+            result.finish(200, fixture(response))
+        }
+    }
+
+    private fun <T> begin(block: suspend () -> T): () -> Result<T> {
+        var outcome: Result<T>? = null
+        block.startCoroutine(object : Continuation<T> {
+            override val context = EmptyCoroutineContext
+            override fun resumeWith(result: Result<T>) { outcome = result }
+        })
+        return { checkNotNull(outcome) }
+    }
+
+    @PreviewTestCase
+    fun remembersOnlyAfterVerifiedLoginAndDropsLateStudentResponses() {
+        val services = OfflineServices()
+        val portal = ApplePortal(services)
+        val account = StoredAccount("fixture", "fixture", false)
+        val page = begin { portal.login(account, remember = true) }().getOrThrow()
+        check(services.requests == 4 && services.saved === account)
+        check(page.snapshot.student.className == "10A")
+        val other = page.students.single { it.id != page.selected }
+        val result = begin { portal.switch(other.id) }
+        services.delayed!!.finish(200, fixture("dashboard_student_b_sanitized"))
+        val second = result().getOrThrow()
+        check(second.snapshot.student.className == "7B")
+        val first = second.students.single { it.id != second.selected }
+        val old = begin { portal.switch(first.id) }
+        portal.logout()
+        services.delayed!!.finish(200, fixture("dashboard_student_a_sanitized"))
+        check(old().isFailure && services.saved == null)
+    }
+
+    @PreviewTestCase
+    fun rejectsSwappedPagesAndRestrictsStudentSessions() {
+        val services = OfflineServices()
+        val portal = ApplePortal(services)
+        val page = begin { portal.login(StoredAccount("fixture", "fixture", false), false) }().getOrThrow()
+        check(services.saved == null)
+        val pending = begin { portal.switch(page.students.single { it.id != page.selected }.id) }
+        services.delayed!!.finish(200, fixture("dashboard_student_a_sanitized"))
+        check(pending().exceptionOrNull() is SimeStudentMismatchError)
+        val student = OfflineServices().apply { role = "2" }
+        val single = begin { ApplePortal(student).login(StoredAccount("fixture", "fixture", true), false) }().getOrThrow()
+        check(single.students.single().id == single.selected)
+    }
+
+    @PreviewTestCase
+    fun doesNotPersistOrContinueAfterBadCredentials() {
+        val services = OfflineServices().apply { outcome = "rejected" }
+        val result = begin { ApplePortal(services).login(StoredAccount("fixture", "fixture", false), true) }()
+        check(result.exceptionOrNull() is SimeLoginRejectedError)
+        check(services.saved == null && services.requests == 3)
+    }
+
     @PreviewTestCase
     fun calendarAndReportPreserveThesesAndQualifiers() {
         val report = SimePortalParser.parseSemesterReport(fixture("report_sem1_marks_theses_qualifiers"))

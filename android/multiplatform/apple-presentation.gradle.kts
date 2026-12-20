@@ -9,6 +9,7 @@ val adapted = listOf(
     "feature/home/HomeScreen.kt", "feature/timetable/TimetableScreen.kt",
 )
 val unchanged = listOf(
+    "feature/auth/SignedOutScreen.kt",
     "core/designsystem/OpenSimeComponents.kt", "navigation/OpenSimeAdaptiveShell.kt",
     "feature/profile/ProfileSheet.kt", "feature/marks/MarksScreen.kt",
     "feature/absences/AbsencesScreen.kt", "feature/homework/HomeworkScreen.kt",
