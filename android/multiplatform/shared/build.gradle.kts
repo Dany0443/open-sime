@@ -12,6 +12,13 @@ kotlin {
         compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21) }
     }
 
+    listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.binaries.framework {
+            baseName = "OpenSimeShared"
+            isStatic = true
+        }
+    }
+
     sourceSets {
         commonMain {
             kotlin.srcDir(tasks.named("prepareCommonSources"))
