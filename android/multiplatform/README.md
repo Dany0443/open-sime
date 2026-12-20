@@ -1,7 +1,7 @@
 # Open SIME mobile migration
 
 Run the commands below from `android/multiplatform`. This is a separate Gradle root using the
-existing Android wrapper and version catalog with Kotlin 2.3.21 for the Compose Native ABI. The ordinary Android build still runs from
+existing Android wrapper and version catalog with Kotlin 2.3.21. The ordinary Android build still runs from
 `android` and has no dependency on this directory.
 
 ## Android
@@ -34,8 +34,8 @@ suite on a fresh instance or restore a clean snapshot between runs.
   resources, manifest and tests from `../app`. Outputs stay under this Gradle root.
 - `:shared` compiles the AndroidX Compose design system, navigation, onboarding,
   five agenda screens, profile and subject sheets in `androidMain`. These screens
-  use the shipping BOM. The Compose compiler also targets iOS. Both targets compile the
-  same icon vectors, translation catalog, grade labels and date formatting in commonMain.
+  use the shipping BOM. The Compose icons stay in androidMain. Both targets share the
+  translation catalog, grade labels and date formatting in commonMain.
 - `commonMain` compiles the agenda repository interface, sample data, release-note
   formatter and subject details from the same source files as the shipping app.
   Edit the originals, never the generated copies.
@@ -51,12 +51,17 @@ suite on a fresh instance or restore a clean snapshot between runs.
 
 ## iOS preview
 
-The iOS app opens onboarding or a remembered session in Compose. The Debug launch
-argument `-OfflineSamples` opens a separate SwiftUI picker for synthetic students. Home, Grades,
-Timetable, Absences, Homework, profile, settings and subject details reuse Android's
-screen sources. The temporary `apple-presentation.gradle.kts` adapter removes
-Android-only services including the APK updater. Review those boundaries when changing
-the shipping screens. The sample clock uses each student's reference values.
+SwiftUI owns onboarding, login, the five tabs, profile, settings and subject sheets.
+The Kotlin `NativeSession` runs Keychain operations, parsing and student-specific
+presentation work on a background dispatcher. A mutex serializes requests across
+suspensions. SwiftUI consumes the verified result on the main actor. Switching
+tabs keeps the selected day and semester, while changing student resets both.
+The Debug argument `-OfflineSamples` runs the same tabs with synthetic students
+and a fixed school clock. On an iOS 26 device, run `testNativeNavigationPerformance`
+in Xcode to measure hitches across a scroll and a round trip through all five tabs.
+Compare on the same phone under the same conditions. Simulator timings cannot
+establish smoothness on a physical device.
+
 The live flow uses an ephemeral URLSession and optional device-only Keychain credentials.
 Login uses four requests before dashboard enrichment. After validating the selected
 student, the app requests up to two missing semester reports and one 21-day calendar

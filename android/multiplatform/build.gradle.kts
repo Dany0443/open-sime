@@ -10,8 +10,6 @@ plugins {
 
 // These Kotlin files already compile unchanged across platforms. Keep one source of truth.
 val portable = listOf(
-    "core/designsystem/OpenSimeIcons.kt",
-    "navigation/TopLevelDestination.kt",
     "core/data/AgendaRepository.kt",
     "core/data/SampleAgendaRepository.kt",
     "core/update/ReleaseNotes.kt",

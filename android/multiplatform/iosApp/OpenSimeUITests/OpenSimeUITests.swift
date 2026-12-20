@@ -20,10 +20,33 @@ final class OpenSimeUITests: XCTestCase {
         _ = control("auth_error_banner")
     }
 
+    func testNativeNavigationPerformance() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Hitch metrics require iOS 26") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-OfflineSamples", "-language", "en", "-simple", "NO"]
+        app.launch()
+        let student = app.buttons["student.sample-student-7a"]
+        XCTAssertTrue(student.waitForExistence(timeout: 15))
+        student.tap()
+        let tabs = app.tabBars.buttons
+        XCTAssertTrue(tabs["Grades"].waitForExistence(timeout: 10))
+        let options = XCTMeasureOptions()
+        options.iterationCount = 3
+        measure(metrics: [XCTHitchMetric(application: app)], options: options) {
+            tabs["Grades"].tap()
+            app.swipeUp()
+            app.swipeDown()
+            tabs["Timetable"].tap()
+            tabs["Absences"].tap()
+            tabs["Homework"].tap()
+            tabs["Home"].tap()
+        }
+    }
+
     func testEachStudentOpensTheirOwnMathDetails() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-OfflineSamples", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["-OfflineSamples", "-language", "en", "-simple", "NO", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
 
         func openStudent(_ key: String, teacher: String, otherTeacher: String) {
@@ -32,10 +55,21 @@ final class OpenSimeUITests: XCTestCase {
             student.tap()
 
             let elements = app.descendants(matching: .any)
-            for route in ["home", "marks", "timetable", "absences", "homework"] {
-                XCTAssertTrue(elements.matching(identifier: "nav_item_\(route)").firstMatch.waitForExistence(timeout: 10))
+            let tabs = app.tabBars.buttons
+            for title in ["Home", "Grades", "Timetable", "Absences", "Homework"] {
+                XCTAssertTrue(tabs[title].waitForExistence(timeout: 10))
             }
-            elements.matching(identifier: "nav_item_marks").firstMatch.tap()
+            tabs["Timetable"].tap()
+            let date = app.staticTexts["schedule_date"]
+            XCTAssertTrue(date.waitForExistence(timeout: 5))
+            let today = date.label
+            app.buttons["schedule_next"].tap()
+            let tomorrow = date.label
+            XCTAssertNotEqual(today, tomorrow)
+            tabs["Homework"].tap()
+            tabs["Timetable"].tap()
+            XCTAssertEqual(date.label, tomorrow)
+            tabs["Grades"].tap()
             let math = elements.matching(identifier: "subject_card_Matematica").firstMatch
             XCTAssertTrue(math.waitForExistence(timeout: 5))
             math.tap()
@@ -49,8 +83,8 @@ final class OpenSimeUITests: XCTestCase {
         openStudent("sample-student-7a", teacher: "Prof. Exemplu Rusu", otherTeacher: "Prof. Exemplu Bălan")
         let elements = app.descendants(matching: .any)
         elements.matching(identifier: "subject_details_close").firstMatch.tap()
-        XCTAssertTrue(elements.matching(identifier: "nav_item_marks").firstMatch.waitForExistence(timeout: 5))
-        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.tabBars.buttons["Grades"].waitForExistence(timeout: 5))
+        app.buttons["sample_close"].tap()
         openStudent("sample-student-11r", teacher: "Prof. Exemplu Bălan", otherTeacher: "Prof. Exemplu Rusu")
     }
 }

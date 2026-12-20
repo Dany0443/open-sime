@@ -189,4 +189,7 @@ class PreviewRow internal constructor(
     val detail: String,
     val caption: String? = null,
     val subjectRows: List<PreviewRow> = emptyList(),
-)
+) {
+    // Avoid bridging an entire Kotlin list to Swift just to draw a disclosure indicator.
+    val opensSubject = subjectRows.isNotEmpty()
+}

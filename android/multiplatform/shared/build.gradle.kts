@@ -5,7 +5,6 @@ plugins {
     id("com.android.lint")
 }
 
-apply(from = "../apple-presentation.gradle.kts")
 apply(from = "../apple-portal.gradle.kts")
 
 val ksoup = "com.fleeksoft.ksoup:ksoup:0.2.6"
@@ -39,8 +38,8 @@ kotlin {
         commonMain {
             kotlin.srcDir(tasks.named("prepareCommonSources"))
             dependencies {
-                implementation("org.jetbrains.compose.ui:ui:1.12.2")
-                implementation("org.jetbrains.compose.material3:material3:1.12.0-alpha03")
+                // Existing translation catalog uses Immutable and staticCompositionLocalOf.
+                implementation("org.jetbrains.compose.runtime:runtime:1.12.2")
             }
         }
         androidMain {
@@ -56,7 +55,6 @@ kotlin {
             }
         }
         iosMain {
-            kotlin.srcDir(tasks.named("prepareApplePresentation"))
             kotlin.srcDir(tasks.named("prepareApplePortal"))
             dependencies { implementation(ksoup) }
         }
