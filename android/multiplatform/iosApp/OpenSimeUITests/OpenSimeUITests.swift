@@ -5,7 +5,7 @@ final class OpenSimeUITests: XCTestCase {
     private func preview(_ name: String, in app: XCUIApplication) {
         #if targetEnvironment(simulator)
         let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = "SimePreview-" + name
+        image.name = "SimePreview-\(name)-\(Int(app.frame.width))"
         image.lifetime = .keepAlways
         add(image)
         #endif
@@ -112,6 +112,7 @@ final class OpenSimeUITests: XCTestCase {
             let teacherName = app.staticTexts["subject_teacher"]
             XCTAssertTrue(teacherName.waitForExistence(timeout: 5))
             XCTAssertEqual(teacherName.label, teacher)
+            XCTAssertTrue(app.staticTexts["subject_estimate"].exists)
             if key == "sample-student-7a" { preview("subject", in: app) }
             let unexpected = elements.matching(NSPredicate(format: "label CONTAINS %@", otherTeacher))
             XCTAssertFalse(unexpected.firstMatch.exists)
