@@ -64,3 +64,25 @@ jobs:
           path: android/multiplatform/build/ios/OpenSime-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
+      - name: Extract offline UI previews
+        working-directory: android/multiplatform/build/ios
+        run: |
+          results=(DerivedData/Logs/Test/*.xcresult)
+          xcrun xcresulttool export attachments --path "${results[0]}" --output-path attachments
+          python3 - <<'PY'
+          import json, re, shutil
+          from pathlib import Path
+          source = Path("attachments")
+          Path("previews").mkdir()
+          for case in json.loads((source / "manifest.json").read_text()):
+              for image in case["attachments"]:
+                  name = re.match(r"SimePreview-([a-z]+)", image["suggestedHumanReadableName"])
+                  if name:
+                      path = source / image["exportedFileName"]
+                      shutil.copyfile(path, Path("previews") / (name[1] + path.suffix))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenSime-ios-previews
+          path: android/multiplatform/build/ios/previews
+          retention-days: 7
