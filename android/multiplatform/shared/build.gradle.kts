@@ -5,10 +5,6 @@ plugins {
     id("com.android.lint")
 }
 
-composeCompiler {
-    targetKotlinPlatforms.set(setOf(org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.androidJvm))
-}
-
 // AGP lint reads generated sources independently of Kotlin compilation.
 tasks.matching { it.name == "preAndroidMainBuild" }.configureEach {
     dependsOn("prepareAndroidPresentation", "prepareCommonSources")
@@ -33,6 +29,10 @@ kotlin {
     sourceSets {
         commonMain {
             kotlin.srcDir(tasks.named("prepareCommonSources"))
+            dependencies {
+                implementation("org.jetbrains.compose.ui:ui:1.12.2")
+                implementation("org.jetbrains.compose.material3:material3:1.12.0-alpha03")
+            }
         }
         androidMain {
             kotlin.srcDir(tasks.named("prepareAndroidPresentation"))
@@ -45,9 +45,6 @@ kotlin {
                 implementation(libs.androidx.lifecycle.runtime.compose)
                 implementation(libs.androidx.activity.compose)
             }
-        }
-        iosMain {
-            kotlin.srcDir(tasks.named("preparePreviewCatalog"))
         }
         getByName("androidHostTest") {
             // Exercise the Swift-facing Kotlin presentation on hosts without Xcode.

@@ -1,7 +1,7 @@
 # Open SIME mobile migration
 
 Run the commands below from `android/multiplatform`. This is a separate Gradle root using the
-existing Android wrapper and version catalog. The ordinary Android build still runs from
+existing Android wrapper and version catalog with Kotlin 2.3.21 for the Compose Native ABI. The ordinary Android build still runs from
 `android` and has no dependency on this directory.
 
 ## Android
@@ -34,7 +34,8 @@ suite on a fresh instance or restore a clean snapshot between runs.
   resources, manifest and tests from `../app`. Outputs stay under this Gradle root.
 - `:shared` compiles the AndroidX Compose design system, navigation, onboarding,
   five agenda screens, profile and subject sheets in `androidMain`. These screens
-  still require Android. The Compose compiler is enabled only for that target.
+  use the shipping BOM. The Compose compiler also targets iOS. Both targets compile the
+  same icon vectors, translation catalog, grade labels and date formatting in commonMain.
 - `commonMain` compiles the agenda repository interface, sample data, release-note
   formatter and subject details from the same source files as the shipping app.
   Edit the originals, never the generated copies.
@@ -54,7 +55,7 @@ The SwiftUI host displays the two existing synthetic students. It has Home, Grad
 Timetable, Absences and Homework tabs. Home and Grades open subject details scoped
 to the selected student.
 It has no live sign-in, network access or local credential store. The build extracts
-the portable declarations, labels and plural forms from Android's `AppStrings.kt`.
+the shared catalog from Android's `AppStrings.kt`.
 The `splitStrings` task also keeps the Android exception mapper in `:app`. If the
 catalog is reorganized, review the boundaries in that task.
 The preview's Kotlin presentation and tests also run on the JVM through
@@ -85,7 +86,7 @@ Set `IOS_DESTINATION` to an installed simulator destination if the default iPhon
 unavailable. Use `xcrun simctl list devices available` to find one.
 
 The manual [Mobile multiplatform checks](../../.github/workflows/multiplatform.yml)
-workflow runs the Android comparison before the Mac check. It uses Xcode 16.4 and the
+workflow runs the Android comparison before the Mac check. It uses Xcode 26.0.1 and the
 iPhone 16 simulator on iOS 18.5 from the
 [macOS 15 runner image](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md).
 The workflow needs no signing secrets and publishes no artifacts. Device tests for

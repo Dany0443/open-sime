@@ -10,6 +10,8 @@ plugins {
 
 // These Kotlin files already compile unchanged across platforms. Keep one source of truth.
 val portable = listOf(
+    "core/designsystem/OpenSimeIcons.kt",
+    "navigation/TopLevelDestination.kt",
     "core/data/AgendaRepository.kt",
     "core/data/SampleAgendaRepository.kt",
     "core/update/ReleaseNotes.kt",
@@ -41,6 +43,7 @@ val splitStrings = tasks.register("splitStrings") {
     inputs.file(source)
     outputs.dir(catalogs)
     doLast {
+        catalogs.get().asFile.deleteRecursively()
         val text = source.asFile.readText()
         fun section(start: String, end: String): String {
             val from = text.indexOf(start)
@@ -62,36 +65,29 @@ val splitStrings = tasks.register("splitStrings") {
         }
         val packageLine = text.substringBefore("\n")
         write("app/$stringsPath", packageLine + "\n" + errorImports.joinToString("\n") + "\n" + text.substring(errors))
-        val android = section("enum class AppLanguage", errorFunction).trimEnd()
-        val body = if (android.endsWith("*/")) android.substringBeforeLast("/**") else android
-        write("android/AndroidStrings.kt", uiImports.joinToString("\n") + body)
-
-        // The preview uses the labels and plural forms without Android UI and java.time.
-        write("ios/$stringsPath", buildString {
-            appendLine("package md.sime.opensime.core.i18n")
-            appendLine("import md.sime.opensime.core.model.*")
-            appendLine("import kotlin.math.abs")
-            append("internal " + section("enum class AppLanguage", "@Immutable"))
-            append("internal " + section("data class AppStrings(", "    fun formatAverage("))
-            append(section("    fun formatMinutes(", "object AppStringCatalog"))
-            append("internal " + section("object AppStringCatalog", "val LocalAppStrings"))
-        })
+        val declarations = section("enum class AppLanguage", errorFunction).trimEnd()
+        val body = if (declarations.endsWith("*/")) declarations.substringBeforeLast("/**") else declarations
+        val average = section("        val locale = Locale.forLanguageTag", "    }\n")
+        val model = "md.sime.opensime.core.model"
+        write("common/SharedStrings.kt", uiImports.filterNot { it.startsWith("import java.") }.joinToString("\n") +
+            body.replace(average, "        return $model.formatAverage(value, $model.gradeLocale(language.localeTag))\n")
+                .replace("LocalDate.parse(", "parseSchoolDate(")
+                .replace("date.dayOfWeek.value", "date.isoWeekday")
+                .replace("ChronoUnit.DAYS.between(ref, target).toInt()", "target.epochDay - ref.epochDay"))
     }
 }
 
 project(":shared") {
     tasks.register<Sync>("prepareAndroidPresentation") {
-        dependsOn(splitStrings)
-        from(original) { include(presentation) }
-        from(catalogs.map { it.dir("android") })
+        from(original) {
+            include(presentation)
+            exclude(portable)
+        }
         into(layout.buildDirectory.dir("generated/androidPresentation"))
     }
-    tasks.register<Sync>("preparePreviewCatalog") {
-        dependsOn(splitStrings)
-        from(catalogs.map { it.dir("ios") })
-        into(layout.buildDirectory.dir("generated/previewCatalog"))
-    }
     tasks.register<Sync>("prepareCommonSources") {
+        dependsOn(splitStrings)
+        from(catalogs.map { it.dir("common") })
         from(original) { include(portable) }
         into(layout.buildDirectory.dir("generated/commonSources"))
     }

@@ -6,6 +6,17 @@ import md.sime.opensime.core.model.gradeLocale
 
 class PreviewTest {
     @PreviewTestCase
+    fun calendarLabelsHandleLeapDaysAndInvalidPortalDates() {
+        val en = AppStringCatalog.en
+        check(en.formatRelativeDay("2024-03-01", "2024-02-29") == en.tomorrow)
+        check(en.formatRelativeDay("2024-02-28", "2024-02-29") == en.yesterday)
+        check(en.formatLongDate("2024-02-29").startsWith(en.weekdaysLong[3]))
+        check(en.formatLongDate("2023-02-29") == "2023-02-29")
+        check(en.formatAverage(8.5) == "8.50")
+        check(AppStringCatalog.ro.formatAverage(8.5) == "8,50")
+    }
+
+    @PreviewTestCase
     fun studentsKeepTheirOwnSubjectsAndGrades() {
         val samples = SampleAgendaRepository.buildDefaultSampleSnapshots()
         val preview = PreviewAgenda("en")

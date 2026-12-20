@@ -1,6 +1,8 @@
 """Compare the shipping and multiplatform debug builds without installing either APK."""
 
 import os
+import re
+from collections import Counter
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -50,6 +52,16 @@ def compiled_classes(directory):
     return classes
 
 
+def class_inventory(names):
+    # Kotlin 2.3 renumbered nested lambdas from $lambda$7$lambda$6 to $lambda$4$0.
+    # Keep the enclosing method, nesting depth, inline operation and class count.
+    def normalize(match):
+        return "$lambda" * len(re.findall(r"\$\d+", match.group()))
+
+    return Counter(re.sub(r"\$lambda\$\d+(?:\$(?:lambda\$)?\d+)*(?=\$\$inlined\$)", normalize, name)
+                   for name in names)
+
+
 def main():
     run_build(ANDROID)
     run_build(HERE, ":shared:testAndroidHostTest", ":shared:lint")
@@ -92,8 +104,8 @@ def main():
             "core/model/SchoolDayKt$lessonsOn$$inlined$sortedBy$1.class",
     }
     expected = {moved.get(name, name) for name in shipping}
-    if missing := expected - host - library:
-        raise SystemExit(f"Missing Android classes: {sorted(missing)}")
+    if missing := class_inventory(expected) - class_inventory(host | library):
+        raise SystemExit(f"Missing Android classes: {sorted(missing.elements())}")
     migrated_classes = {
         "core/model/StudentAgendaSnapshot.class",
         "feature/home/HomeScreenKt.class",

@@ -19,7 +19,11 @@ dependencyResolutionManagement {
         mavenCentral()
     }
     versionCatalogs {
-        create("libs") { from(files("../gradle/libs.versions.toml")) }
+        create("libs") {
+            from(files("../gradle/libs.versions.toml"))
+            // The iOS Compose libraries require Kotlin/Native ABI 2.3.
+            version("kotlin", "2.3.21")
+        }
     }
 }
 
