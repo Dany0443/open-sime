@@ -28,9 +28,9 @@ class DebugInspectionUiTest {
     }
     @get:Rule val rule: RuleChain = RuleChain.outerRule(setup).around(compose)
 
-    @Test fun showsSelectedStudentAndWaitsForConfirmation() {
+    @Test fun hidesStudentNameAndWaitsForConfirmation() {
         compose.onNodeWithTag("debug_inspection_selected").assertExists()
-        compose.onNodeWithText("Synthetic Student", substring = true).assertExists()
+        compose.onNodeWithText("Synthetic Student", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("debug_inspection_confirm").assertDoesNotExist()
         compose.onNodeWithTag("debug_inspection_select").performClick()
         compose.onNodeWithTag("debug_inspection_confirm").assertExists()

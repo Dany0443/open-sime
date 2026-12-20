@@ -23,12 +23,17 @@ class LoginActivityRecreationTest {
     fun recreationClearsPasswordAndPreservesUncheckedChoice() {
         fun exists(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
         compose.waitUntil(5_000) {
-            exists("onboarding_action_continue") || exists("signed_out_action_signin") ||
+            exists("onboarding_action_next") || exists("onboarding_action_continue") ||
+                exists("signed_out_action_signin") ||
                 exists("auth_username_input") || exists("compact_bottom_nav")
+        }
+        if (exists("onboarding_action_next")) {
+            compose.onNodeWithTag("onboarding_action_next").performClick()
+            compose.waitUntil(5_000) { exists("onboarding_action_continue") }
         }
         // Preserve any authenticated debug session if this test is run on a developer's installation.
         assumeTrue(exists("onboarding_action_continue") || exists("signed_out_action_signin") || exists("auth_username_input"))
-        if (exists("onboarding_action_continue")) compose.onNodeWithTag("onboarding_action_continue").performScrollTo().performClick()
+        if (exists("onboarding_action_continue")) compose.onNodeWithTag("onboarding_action_continue").performClick()
         if (exists("signed_out_action_signin")) compose.onNodeWithTag("signed_out_action_signin").performClick()
         compose.onNodeWithTag("auth_username_input").performTextInput("synthetic-user")
         compose.onNodeWithTag("auth_password_input").performTextInput("synthetic-password")

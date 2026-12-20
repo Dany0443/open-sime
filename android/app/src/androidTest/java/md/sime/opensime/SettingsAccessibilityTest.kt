@@ -98,7 +98,8 @@ class SettingsAccessibilityTest {
             "A thesis now counts for half of the semester average.",
             "See what changed before opening the release page.",
         ) + (1..18).map { "Change $it" }
-        val update = AndroidUpdate("1.5.0", "https://github.com/Dany0443/open-sime/releases/tag/android-v1.5.0",
+        val nextVersion = "99.0.0"
+        val update = AndroidUpdate(nextVersion, "https://github.com/Dany0443/open-sime/releases/tag/android-v$nextVersion",
             notes.joinToString("\n"))
         compose.activityRule.scenario.onActivity { it.setContent {
             OpenSimeTheme(settings) {
@@ -106,13 +107,14 @@ class SettingsAccessibilityTest {
             }
         } }
         compose.onNodeWithTag("settings_check_updates").performScrollTo().performClick()
-        compose.onNodeWithText("1.5.0").assertIsDisplayed()
+        compose.onNodeWithText(BuildConfig.VERSION_NAME.removeSuffix("-debug")).assertIsDisplayed()
+        compose.onNodeWithText(nextVersion).assertIsDisplayed()
         compose.onNodeWithText("What’s new").assertIsDisplayed()
         compose.onNodeWithText(notes.first()).assertIsDisplayed()
         compose.onNodeWithText(notes.last()).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("View release").assertIsDisplayed()
         compose.onNodeWithText("Later").assertIsDisplayed().performClick()
-        compose.onNodeWithText("1.5.0").assertDoesNotExist()
+        compose.onNodeWithText(nextVersion).assertDoesNotExist()
     }
 
     @Test fun preferencesSurviveProcessRestartWithLegacyTextSize() {

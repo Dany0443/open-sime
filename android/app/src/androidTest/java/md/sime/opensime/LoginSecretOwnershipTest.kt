@@ -106,8 +106,10 @@ class LoginSecretOwnershipTest {
                     OpenSimeApp(authCoordinator = auth, credentialVault = vault)
                 }
             }
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("onboarding_action_next").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("onboarding_action_next").performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("onboarding_action_continue").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("onboarding_action_continue").performScrollTo().performClick()
+            compose.onNodeWithTag("onboarding_action_continue").performClick()
             compose.onNodeWithTag("auth_username_input").performTextInput("synthetic-user")
             compose.onNodeWithTag("auth_password_input").performTextInput("synthetic-password")
             compose.onNodeWithTag("auth_submit_btn").performScrollTo().performClick()
