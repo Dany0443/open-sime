@@ -9,17 +9,39 @@
 /* Begin PBXBuildFile section */
 		03ADE6EE93E14F3771445CCA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5A3F10B7EF4AAD1BE62ED327 /* Assets.xcassets */; };
 		0F008E418AFDE6D965E2A44A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21B7FAF787F53BCBED991914 /* Foundation.framework */; };
+		98AC438112E4646A8210881A /* OpenSimeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0FD8EDD1BDCCA4BF0F3D11F /* OpenSimeUITests.swift */; };
+		BBBC10E2FC047844D67124C1 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21B7FAF787F53BCBED991914 /* Foundation.framework */; };
 		D46D60CB1A9DE8090D31ED41 /* OpenSimeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 440BECBE8F914728BEDE5753 /* OpenSimeApp.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		5438EA0DAFF682DC7D231E38 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8E034B29DADBE42727078CDC /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9918D26E1C50CEC5B9972E56;
+			remoteInfo = OpenSime;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		21B7FAF787F53BCBED991914 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		440BECBE8F914728BEDE5753 /* OpenSimeApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OpenSimeApp.swift; sourceTree = "<group>"; };
 		5A3F10B7EF4AAD1BE62ED327 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		758CF762AEE542F3CEEEFCE0 /* OpenSimeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OpenSimeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C5FFEAB5F3F6D42DB6E20CE2 /* OpenSime.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenSime.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0FD8EDD1BDCCA4BF0F3D11F /* OpenSimeUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OpenSimeUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		1AAD41D39FB4FA0FF920433F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BBBC10E2FC047844D67124C1 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5AC993B7E948577E52D56693 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -37,6 +59,7 @@
 				C2726FF583E8D333A7604FF5 /* Products */,
 				FBA9510BA0FD530971A3F3FB /* Frameworks */,
 				2F4FE893EAE8B2E0BFBDE127 /* OpenSime */,
+				566C19FC2D8A06FEBFCEDB9A /* OpenSimeUITests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -50,10 +73,20 @@
 			path = OpenSime;
 			sourceTree = "<group>";
 		};
+		566C19FC2D8A06FEBFCEDB9A /* OpenSimeUITests */ = {
+			isa = PBXGroup;
+			children = (
+				F0FD8EDD1BDCCA4BF0F3D11F /* OpenSimeUITests.swift */,
+			);
+			name = OpenSimeUITests;
+			path = OpenSimeUITests;
+			sourceTree = "<group>";
+		};
 		C2726FF583E8D333A7604FF5 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				C5FFEAB5F3F6D42DB6E20CE2 /* OpenSime.app */,
+				758CF762AEE542F3CEEEFCE0 /* OpenSimeUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -77,6 +110,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		883116D54EDA3BFD8D251D05 /* OpenSimeUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A242A267A97742B936A5A28 /* Build configuration list for PBXNativeTarget "OpenSimeUITests" */;
+			buildPhases = (
+				646586CC63A01FABE897D5AF /* Sources */,
+				1AAD41D39FB4FA0FF920433F /* Frameworks */,
+				8D825B77F2B6977237410BF1 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C6E09AFA7357901A9E94F884 /* PBXTargetDependency */,
+			);
+			name = OpenSimeUITests;
+			productName = OpenSimeUITests;
+			productReference = 758CF762AEE542F3CEEEFCE0 /* OpenSimeUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		9918D26E1C50CEC5B9972E56 /* OpenSime */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 86278D6F52648BDE861FCA97 /* Build configuration list for PBXNativeTarget "OpenSime" */;
@@ -103,6 +154,11 @@
 			attributes = {
 				LastSwiftUpdateCheck = 1600;
 				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					883116D54EDA3BFD8D251D05 = {
+						TestTargetID = 9918D26E1C50CEC5B9972E56;
+					};
+				};
 			};
 			buildConfigurationList = 3A8872FF656C4B5817481740 /* Build configuration list for PBXProject "OpenSime" */;
 			compatibilityVersion = "Xcode 3.2";
@@ -122,6 +178,7 @@
 			projectRoot = "";
 			targets = (
 				9918D26E1C50CEC5B9972E56 /* OpenSime */,
+				883116D54EDA3BFD8D251D05 /* OpenSimeUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -132,6 +189,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				03ADE6EE93E14F3771445CCA /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8D825B77F2B6977237410BF1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -160,6 +224,14 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		646586CC63A01FABE897D5AF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				98AC438112E4646A8210881A /* OpenSimeUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E1FC4A0769A22679F964367B /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -170,7 +242,32 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		C6E09AFA7357901A9E94F884 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = OpenSime;
+			target = 9918D26E1C50CEC5B9972E56 /* OpenSime */;
+			targetProxy = 5438EA0DAFF682DC7D231E38 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		08C1FE2BF7E2ABE62D732710 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = md.sime.opensime.preview.uitests;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = OpenSime;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 		281A72C1618F9D2049E15B91 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -201,6 +298,21 @@
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		2B4EA8B70D40217E37698699 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = md.sime.opensime.preview.uitests;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = OpenSime;
 			};
 			name = Debug;
 		};
@@ -361,6 +473,15 @@
 			buildConfigurations = (
 				C68C42429873BBA700CE3C87 /* Debug */,
 				ECDFE4576C6E3F271BC05060 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5A242A267A97742B936A5A28 /* Build configuration list for PBXNativeTarget "OpenSimeUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				08C1FE2BF7E2ABE62D732710 /* Release */,
+				2B4EA8B70D40217E37698699 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

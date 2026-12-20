@@ -19,6 +19,7 @@ struct OpenSimeApp: App {
                         }
                         .frame(minHeight: 48)
                     }
+                    .accessibilityIdentifier("student.\(student.studentKey)")
                 }
                 .navigationTitle(agenda.title)
             }
@@ -46,6 +47,7 @@ private struct StudentAgenda: View {
                         } label: {
                             AgendaRow(row: row)
                         }
+                        .accessibilityIdentifier("subject.\(row.title)")
                     }
                 }
                 .tabItem { Label(section.title, systemImage: section.symbol) }
