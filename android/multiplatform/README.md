@@ -63,6 +63,10 @@ catalog is reorganized, review the boundaries in that task.
 The preview's Kotlin presentation and tests also run on the JVM through
 `:shared:testAndroidHostTest`. Foundation still needs testing on an Apple simulator.
 Login and onboarding compile on iOS, pending portal integration.
+The iOS parser uses Ksoup to run the existing Jsoup selectors on Kotlin/Native.
+The `apple-portal.gradle.kts` task adapts the Android parser sources and packages
+sanitized fixtures only in tests. Host tests use the Android school clock and
+normalizer. The simulator suite exercises the Foundation implementations.
 
 On Linux or macOS, compile the Kotlin libraries and test sources for both Apple targets.
 

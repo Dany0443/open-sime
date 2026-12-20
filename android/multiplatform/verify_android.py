@@ -74,13 +74,16 @@ def main():
     preview = {case for case in shared if case[0] == "md.sime.opensime.PreviewTest"}
     if not preview:
         raise SystemExit("No iOS presentation tests ran on the host")
+    portal = {case for case in shared if case[0] == "md.sime.opensime.core.portal.PortalFixtureTest"}
+    if not portal:
+        raise SystemExit("No iOS portal fixture tests ran on the host")
     suites = {
         "md.sime.opensime.NavigationAndLocalizationTest",
         "md.sime.opensime.core.model.AcademicAveragesTest",
         "md.sime.opensime.core.model.TimetableStateTest",
         "md.sime.opensime.feature.subjects.SubjectDetailsTest",
     }
-    expected_tests = {case for case in baseline if case[0] in suites} | preview
+    expected_tests = {case for case in baseline if case[0] in suites} | preview | portal
     if shared != expected_tests:
         raise SystemExit(f"Different shared test inventories: {shared ^ expected_tests}")
 
@@ -116,7 +119,7 @@ def main():
     }
     if outside := migrated_classes - library:
         raise SystemExit(f"Expected in the multiplatform module: {sorted(outside)}")
-    print(f"{len(baseline)} matching tests, {len(shared)} shared host tests (including {len(preview)} preview), "
+    print(f"{len(baseline)} matching tests, {len(shared)} shared host tests ({len(preview)} preview, {len(portal)} portal), "
           f"{len(shipping)} original classes accounted for, "
           f"{len(original)} identical Android package entries")
 

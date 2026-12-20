@@ -6,10 +6,17 @@ plugins {
 }
 
 apply(from = "../apple-presentation.gradle.kts")
+apply(from = "../apple-portal.gradle.kts")
+
+val ksoup = "com.fleeksoft.ksoup:ksoup:0.2.6"
 
 // AGP lint reads generated sources independently of Kotlin compilation.
 tasks.matching { it.name == "preAndroidMainBuild" }.configureEach {
     dependsOn("prepareAndroidPresentation", "prepareCommonSources")
+}
+
+tasks.matching { it.name == "preAndroidHostTestBuild" }.configureEach {
+    dependsOn("prepareApplePortal", "preparePortalFixtures")
 }
 
 kotlin {
@@ -50,21 +57,33 @@ kotlin {
         }
         iosMain {
             kotlin.srcDir(tasks.named("prepareApplePresentation"))
+            kotlin.srcDir(tasks.named("prepareApplePortal"))
+            dependencies { implementation(ksoup) }
+        }
+        iosTest {
+            kotlin.srcDir(tasks.named("preparePortalFixtures"))
         }
         getByName("androidHostTest") {
             // Exercise the Swift-facing Kotlin presentation on hosts without Xcode.
             kotlin.srcDir("src/iosMain/kotlin")
             kotlin.srcDir("src/iosTest/kotlin")
-            dependencies { implementation(libs.junit) }
-            kotlin.srcDir("../../app/src/test/java")
+            kotlin.exclude("**/ChisinauTime.ios.kt")
+            kotlin.srcDir(tasks.named("prepareApplePortal"))
+            kotlin.srcDir(tasks.named("preparePortalFixtures"))
+            dependencies {
+                implementation(libs.junit)
+                implementation(ksoup)
+            }
+            kotlin.srcDir("../../app/src/test/java/md/sime/opensime")
             kotlin.include(
+                "md/sime/opensime/core/portal/*.kt",
                 "md/sime/opensime/PreviewAgenda.kt",
                 "md/sime/opensime/PreviewTest.kt",
                 "md/sime/opensime/PreviewTestCase.kt",
-                "md/sime/opensime/NavigationAndLocalizationTest.kt",
-                "md/sime/opensime/core/model/AcademicAveragesTest.kt",
-                "md/sime/opensime/core/model/TimetableStateTest.kt",
-                "md/sime/opensime/feature/subjects/SubjectDetailsTest.kt",
+                "NavigationAndLocalizationTest.kt",
+                "core/model/AcademicAveragesTest.kt",
+                "core/model/TimetableStateTest.kt",
+                "feature/subjects/SubjectDetailsTest.kt",
             )
         }
     }
