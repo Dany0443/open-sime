@@ -63,6 +63,7 @@ def main():
     if not preview:
         raise SystemExit("No iOS presentation tests ran on the host")
     suites = {
+        "md.sime.opensime.NavigationAndLocalizationTest",
         "md.sime.opensime.core.model.AcademicAveragesTest",
         "md.sime.opensime.core.model.TimetableStateTest",
         "md.sime.opensime.feature.subjects.SubjectDetailsTest",
@@ -93,8 +94,16 @@ def main():
     expected = {moved.get(name, name) for name in shipping}
     if missing := expected - host - library:
         raise SystemExit(f"Missing Android classes: {sorted(missing)}")
-    if "core/model/StudentAgendaSnapshot.class" not in library:
-        raise SystemExit("The app is missing the shared agenda model")
+    migrated_classes = {
+        "core/model/StudentAgendaSnapshot.class",
+        "feature/home/HomeScreenKt.class",
+        "feature/marks/MarksScreenKt.class",
+        "feature/timetable/TimetableScreenKt.class",
+        "feature/absences/AbsencesScreenKt.class",
+        "feature/homework/HomeworkScreenKt.class",
+    }
+    if outside := migrated_classes - library:
+        raise SystemExit(f"Expected in the multiplatform module: {sorted(outside)}")
     print(f"{len(baseline)} matching tests, {len(shared)} shared host tests (including {len(preview)} preview), "
           f"{len(shipping)} original classes accounted for, "
           f"{len(original)} identical Android package entries")

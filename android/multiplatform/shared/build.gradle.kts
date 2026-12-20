@@ -1,41 +1,17 @@
 plugins {
     kotlin("multiplatform")
+    alias(libs.plugins.kotlin.compose)
     id("com.android.kotlin.multiplatform.library")
+    id("com.android.lint")
 }
 
-// Reuse the language definitions, string data, labels and plural forms. The Android
-// composition local, java.time formatters and portal exception mapping stay in :app.
-val preparePreviewCatalog by tasks.registering {
-    val path = "md/sime/opensime/core/i18n/AppStrings.kt"
-    val source = layout.projectDirectory.file("../../app/src/main/java/$path")
-    val output = layout.buildDirectory.dir("generated/previewCatalog")
-    inputs.file(source)
-    outputs.dir(output)
-    doLast {
-        val text = source.asFile.readText()
-        fun section(start: String, end: String): String {
-            val from = text.indexOf(start)
-            val to = text.indexOf(end, from)
-            check(from >= 0 && to > from) { "Check AppStrings.kt boundaries: $start to $end" }
-            return text.substring(from, to)
-        }
-        val file = output.get().file(path).asFile
-        file.parentFile.mkdirs()
-        file.writeText(buildString {
-            appendLine("package md.sime.opensime.core.i18n")
-            appendLine("import md.sime.opensime.core.model.*")
-            appendLine("import kotlin.math.abs")
-            append("internal " + section("enum class AppLanguage", "@Immutable"))
-            append("internal " + section("data class AppStrings(", "    fun formatAverage("))
-            append(section("    fun formatMinutes(", "object AppStringCatalog"))
-            append("internal " + section("object AppStringCatalog", "val LocalAppStrings"))
-        })
-    }
+composeCompiler {
+    targetKotlinPlatforms.set(setOf(org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.androidJvm))
 }
 
 // AGP lint reads generated sources independently of Kotlin compilation.
-tasks.matching { it.name == "preAndroidHostTestBuild" }.configureEach {
-    dependsOn(preparePreviewCatalog)
+tasks.matching { it.name == "preAndroidMainBuild" }.configureEach {
+    dependsOn("prepareAndroidPresentation", "prepareCommonSources")
 }
 
 kotlin {
@@ -58,12 +34,23 @@ kotlin {
         commonMain {
             kotlin.srcDir(tasks.named("prepareCommonSources"))
         }
+        androidMain {
+            kotlin.srcDir(tasks.named("prepareAndroidPresentation"))
+            dependencies {
+                implementation(project.dependencies.platform(libs.androidx.compose.bom))
+                implementation(libs.androidx.compose.ui)
+                implementation(libs.androidx.compose.ui.graphics)
+                implementation(libs.androidx.compose.material3)
+                implementation(libs.androidx.core.ktx)
+                implementation(libs.androidx.lifecycle.runtime.compose)
+                implementation(libs.androidx.activity.compose)
+            }
+        }
         iosMain {
-            kotlin.srcDir(preparePreviewCatalog)
+            kotlin.srcDir(tasks.named("preparePreviewCatalog"))
         }
         getByName("androidHostTest") {
             // Exercise the Swift-facing Kotlin presentation on hosts without Xcode.
-            kotlin.srcDir(preparePreviewCatalog)
             kotlin.srcDir("src/iosMain/kotlin")
             kotlin.srcDir("src/iosTest/kotlin")
             dependencies { implementation(libs.junit) }
@@ -72,7 +59,7 @@ kotlin {
                 "md/sime/opensime/PreviewAgenda.kt",
                 "md/sime/opensime/PreviewTest.kt",
                 "md/sime/opensime/PreviewTestCase.kt",
-                "md/sime/opensime/core/i18n/AppStrings.kt",
+                "md/sime/opensime/NavigationAndLocalizationTest.kt",
                 "md/sime/opensime/core/model/AcademicAveragesTest.kt",
                 "md/sime/opensime/core/model/TimetableStateTest.kt",
                 "md/sime/opensime/feature/subjects/SubjectDetailsTest.kt",

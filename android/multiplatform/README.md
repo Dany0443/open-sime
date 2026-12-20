@@ -30,11 +30,14 @@ suite on a fresh instance or restore a clean snapshot between runs.
 
 ### Source ownership
 
-- `:app` uses the shipping Compose screens, Android resources, manifest, portal code,
-  credential storage, settings and tests from `../app`. Outputs stay under this Gradle root.
-- `:shared` compiles the agenda repository interface, sample data, release-note formatter
-  and subject details from the same source files as the shipping app. The root build
-  assigns each Kotlin file to one module. Edit the originals, never the generated copies.
+- `:app` keeps the entry point, login, session and portal code, settings, Android
+  resources, manifest and tests from `../app`. Outputs stay under this Gradle root.
+- `:shared` compiles the AndroidX Compose design system, navigation, onboarding,
+  five agenda screens, profile and subject sheets in `androidMain`. These screens
+  still require Android. The Compose compiler is enabled only for that target.
+- `commonMain` compiles the agenda repository interface, sample data, release-note
+  formatter and subject details from the same source files as the shipping app.
+  Edit the originals, never the generated copies.
 - The agenda model is a separate port under `shared/src/commonMain`. Keep it aligned with
   `../app/src/main/java/md/sime/opensime/core/model/AgendaModels.kt` during migration.
   Android uses its original Java decimal, locale and normalization behavior. iOS uses Foundation.
@@ -47,10 +50,13 @@ suite on a fresh instance or restore a clean snapshot between runs.
 
 ## iOS preview
 
-The SwiftUI host displays the two existing synthetic students and their agenda data.
+The SwiftUI host displays the two existing synthetic students. It has Home, Grades,
+Timetable, Absences and Homework tabs. Home and Grades open subject details scoped
+to the selected student.
 It has no live sign-in, network access or local credential store. The build extracts
 the portable declarations, labels and plural forms from Android's `AppStrings.kt`.
-If that file is reorganized, review the boundaries in `preparePreviewCatalog`.
+The `splitStrings` task also keeps the Android exception mapper in `:app`. If the
+catalog is reorganized, review the boundaries in that task.
 The preview's Kotlin presentation and tests also run on the JVM through
 `:shared:testAndroidHostTest`. Foundation still needs testing on an Apple simulator.
 The Android Compose UI, portal client and secure session handling still need to be
