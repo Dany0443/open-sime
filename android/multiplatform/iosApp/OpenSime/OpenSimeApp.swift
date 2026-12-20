@@ -164,10 +164,11 @@ private struct BrandMark: View {
 
     var body: some View {
         ZStack {
-            ForEach(0..<6, id: \.self) { step in
-                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                    .fill(Sime.tint).frame(width: size * 0.82, height: size * 0.82)
-                    .rotationEffect(.degrees(Double(step) * 15))
+            Circle().fill(Sime.tint).frame(width: size * 0.85, height: size * 0.85)
+            ForEach(0..<12, id: \.self) { step in
+                Circle().fill(Sime.tint).frame(width: size * 0.31, height: size * 0.31)
+                    .offset(y: -size * 0.345)
+                    .rotationEffect(.degrees(Double(step) * 30))
             }
             Text("OS").font(.system(size: size * 0.36, weight: .heavy, design: .rounded))
                 .foregroundStyle(Sime.ink)
@@ -292,7 +293,7 @@ private struct SignIn: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
                         Image(systemName: "person.fill").frame(width: 22).foregroundStyle(Sime.muted)
-                        TextField(s.usernameLabel, text: $username)
+                        TextField(s.usernameLabel, text: $username, prompt: Text(s.usernameLabel).foregroundColor(Sime.muted))
                             .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
                             .submitLabel(.next).onSubmit { passwordFocused = true }
                     }.frame(minHeight: 56)
@@ -300,8 +301,8 @@ private struct SignIn: View {
                     HStack(spacing: 12) {
                         Image(systemName: "lock.fill").frame(width: 22).foregroundStyle(Sime.muted)
                         Group {
-                            if visible { TextField(s.passwordLabel, text: $password) }
-                            else { SecureField(s.passwordLabel, text: $password) }
+                            if visible { TextField(s.passwordLabel, text: $password, prompt: Text(s.passwordLabel).foregroundColor(Sime.muted)) }
+                            else { SecureField(s.passwordLabel, text: $password, prompt: Text(s.passwordLabel).foregroundColor(Sime.muted)) }
                         }.textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
                             .focused($passwordFocused).submitLabel(.go).onSubmit(submit)
                         Button { visible.toggle() } label: {

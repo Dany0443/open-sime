@@ -65,19 +65,7 @@ struct NativeAgenda: View {
         }
         .sheet(item: $detail) { subject in
             NavigationStack {
-                let details = subject.row.subjectRows
-                List {
-                    if let teacher = details.first, teacher.title == s.subjectTeacherLabel {
-                        Section(teacher.title) {
-                            Text(verbatim: teacher.detail)
-                                .font(.headline)
-                                .accessibilityIdentifier("subject_teacher")
-                        }
-                        rows(Array(details.dropFirst()), empty: s.subjectNoRelatedData)
-                    } else {
-                        rows(details, empty: s.subjectNoRelatedData)
-                    }
-                }
+                SubjectList(details: subject.row.subjectRows, s: s)
                 .scrollContentBackground(.hidden).background(Sime.canvas)
                 .navigationTitle(subject.row.title)
                 .toolbar {
@@ -90,8 +78,20 @@ struct NativeAgenda: View {
         .sheet(isPresented: $profile) {
             NavigationStack {
                 List {
-                    Section(student.name) { rows(student.profile, empty: s.subjectDataUnavailable) }
-                    Section(s.teachersSection) { rows(student.teachers, empty: s.noTeachersTitle) }
+                    let profileRows = student.profile
+                    let teachers = student.teachers
+                    Section(student.name) {
+                        if profileRows.isEmpty { Text(s.subjectDataUnavailable) }
+                        ForEach(profileRows.indices, id: \.self) { index in
+                            AgendaRow(row: profileRows[index])
+                        }
+                    }
+                    Section(s.teachersSection) {
+                        if teachers.isEmpty { Text(s.noTeachersTitle) }
+                        ForEach(teachers.indices, id: \.self) { index in
+                            AgendaRow(row: teachers[index])
+                        }
+                    }
                 }
                 .scrollContentBackground(.hidden).background(Sime.canvas)
                 .navigationTitle(s.tabProfile)
@@ -146,7 +146,9 @@ struct NativeAgenda: View {
                 SchoolDayCard(day: student.day(offset: 0), s: s)
             }.buttonStyle(.plain).accessibilityIdentifier("today_lessons")
         }
-        if student.average != nil || !simple { average }
+        if student.average != nil {
+            Button { tab = 1 } label: { average }.buttonStyle(.plain)
+        }
         layout {
             Button { tab = 3 } label: {
                 metric(s.tabAbsences, "person.badge.minus", Sime.ochre,
@@ -203,19 +205,17 @@ struct NativeAgenda: View {
     }
 
     private var average: some View {
-        Button { tab = 1 } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "chart.bar.fill").foregroundStyle(Sime.accent)
-                    .frame(width: 42, height: 42).background(Sime.tint, in: Circle())
-                Text(student.average == nil ? s.generalAverageUnavailable : s.generalAverageEstimated)
-                    .font(.subheadline.weight(.semibold))
-                Spacer(minLength: 0)
-                if let value = student.average {
-                    Text(value).font(.system(.title, design: .rounded).bold().monospacedDigit())
-                        .foregroundStyle(Sime.accent)
-                }
-            }.panel()
-        }.buttonStyle(.plain).disabled(tab == 1)
+        HStack(spacing: 12) {
+            Image(systemName: "chart.bar.fill").foregroundStyle(Sime.accent)
+                .frame(width: 42, height: 42).background(Sime.tint, in: Circle())
+            Text(student.average == nil ? s.generalAverageUnavailable : s.generalAverageEstimated)
+                .font(.subheadline.weight(.semibold))
+            Spacer(minLength: 0)
+            if let value = student.average {
+                Text(value).font(.system(.title, design: .rounded).bold().monospacedDigit())
+                    .foregroundStyle(Sime.accent)
+            }
+        }.panel()
     }
 
     @ViewBuilder private func grades(_ values: [PreviewRow]) -> some View {
@@ -351,15 +351,44 @@ struct NativeAgenda: View {
             }
         }
     }
+}
 
-    @ViewBuilder private func rows(_ values: [PreviewRow], empty: String) -> some View {
-        if values.isEmpty { Text(empty) }
-        ForEach(values.indices, id: \.self) { index in
-            let row = values[index]
-            if row.badges.isEmpty {
-                AgendaRow(row: row)
-            } else {
-                GradeLine(row: row, s: s)
+private struct SubjectList: View {
+    let details: [PreviewRow]
+    let s: AppStrings
+
+    var body: some View {
+        let groups = Dictionary(grouping: details, by: \.title)
+        let headings = details.reduce(into: [String]()) { titles, item in
+            if !titles.contains(item.title) { titles.append(item.title) }
+        }
+        List {
+            if details.isEmpty { Text(s.subjectNoRelatedData) }
+            ForEach(headings, id: \.self) { heading in
+                let items = groups[heading] ?? []
+                Section(heading) {
+                    ForEach(items.indices, id: \.self) { position in
+                        let item = items[position]
+                        if heading == s.subjectTeacherLabel {
+                            Text(verbatim: item.detail).font(.headline).accessibilityIdentifier("subject_teacher")
+                        } else if heading == s.subjectAverageEstimate {
+                            Text(item.detail).font(.system(.title, design: .rounded).bold().monospacedDigit())
+                                .foregroundStyle(Sime.accent).accessibilityIdentifier("subject_estimate")
+                        } else if let mark = item.badges.first {
+                            HStack(spacing: 14) {
+                                GradeToken(mark: mark, s: s, prominent: true)
+                                Text(item.caption ?? "").font(.subheadline)
+                            }.accessibilityElement(children: .combine)
+                        } else if !item.detail.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.detail)
+                                if let caption = item.caption, !caption.isEmpty {
+                                    Text(caption).font(.subheadline).foregroundStyle(Sime.muted)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
