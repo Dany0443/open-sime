@@ -1,0 +1,54 @@
+name: Mobile multiplatform checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: multiplatform-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Compare Android builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK 37
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
+      - name: Check both apps, shared tests and packaged resources
+        run: python3 android/multiplatform/verify_android.py
+
+  ios:
+    name: Run iOS tests and archive the iPhone app
+    needs: android
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      IOS_DESTINATION: platform=iOS Simulator,name=iPhone 16,OS=18.5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Confirm Apple toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available
+      - name: Test the simulator and verify the unsigned ARM64 archive
+        working-directory: android/multiplatform
+        run: ./build_ios.sh check

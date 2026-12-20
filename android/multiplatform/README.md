@@ -76,9 +76,28 @@ The Xcode build phase calls Kotlin's
 [direct integration task](https://kotlinlang.org/docs/multiplatform/multiplatform-direct-integration.html)
 before compiling Swift.
 
+### Verify on a Mac
+
+Run `./build_ios.sh check` on Apple Silicon. This runs the Kotlin simulator tests, opens
+the SwiftUI app in an Xcode UI test, and verifies that two students see different teachers
+for the same subject. It then builds an unsigned device archive and checks its ARM64 executable.
+Set `IOS_DESTINATION` to an installed simulator destination if the default iPhone 16 is
+unavailable. Use `xcrun simctl list devices available` to find one.
+
+The manual [Mobile multiplatform checks](../../.github/workflows/multiplatform.yml)
+workflow runs the Android comparison before the Mac check. It uses Xcode 16.4 and the
+iPhone 16 simulator on iOS 18.5 from the
+[macOS 15 runner image](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md).
+The workflow needs no signing secrets and publishes no artifacts. Device tests for
+Android still run separately.
+
+### Export an IPA
+
 To export a signed IPA on a configured Mac, set `DEVELOPMENT_TEAM` and set
 `EXPORT_OPTIONS_PLIST` to an absolute path to a local Xcode export options file
 configured for local export. Set `PRODUCT_BUNDLE_IDENTIFIER` if your provisioning profile
 uses a different identifier from `md.sime.opensime.preview`. Keep signing materials outside
-the repository. Run `./build_ios.sh ipa`. The archive and export directory are under
-`build/ios/`. The IPA contains only the offline preview.
+the repository. Run `./build_ios.sh ipa`. Each export gets its own folder below
+`build/ios/export/`. The script checks the app executable, Info.plist and signature
+resources in the archive and prints the resulting IPA path. The IPA contains only
+the offline preview.
