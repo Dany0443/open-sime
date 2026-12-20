@@ -28,6 +28,7 @@ kotlin {
             kotlin.srcDir("../../app/src/test/java")
             kotlin.include(
                 "md/sime/opensime/core/model/AcademicAveragesTest.kt",
+                "md/sime/opensime/core/model/TimetableStateTest.kt",
                 "md/sime/opensime/feature/subjects/SubjectDetailsTest.kt",
             )
         }

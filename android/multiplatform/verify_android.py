@@ -76,7 +76,13 @@ def main():
     library = compiled_classes(HERE / "shared/build/classes/kotlin/android/main")
     if duplicates := host & library:
         raise SystemExit(f"Duplicate shared classes: {sorted(duplicates)}")
-    if missing := shipping - host - library:
+    # Kotlin names the generated comparator after the function containing sortedBy.
+    moved = {
+        "core/model/TimetableState$Companion$derive$day$$inlined$sortedBy$1.class":
+            "core/model/SchoolDayKt$lessonsOn$$inlined$sortedBy$1.class",
+    }
+    expected = {moved.get(name, name) for name in shipping}
+    if missing := expected - host - library:
         raise SystemExit(f"Missing Android classes: {sorted(missing)}")
     if "core/model/StudentAgendaSnapshot.class" not in library:
         raise SystemExit("The app is missing the shared agenda model")

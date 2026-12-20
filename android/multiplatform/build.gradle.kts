@@ -39,6 +39,7 @@ project(":app") {
             from(original) {
                 exclude(portable)
                 exclude("md/sime/opensime/core/model/AgendaModels.kt")
+                exclude("md/sime/opensime/core/model/TimetableState.kt")
             }
             into(androidDir)
         }
