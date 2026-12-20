@@ -5,6 +5,8 @@ plugins {
     id("com.android.lint")
 }
 
+apply(from = "../apple-presentation.gradle.kts")
+
 // AGP lint reads generated sources independently of Kotlin compilation.
 tasks.matching { it.name == "preAndroidMainBuild" }.configureEach {
     dependsOn("prepareAndroidPresentation", "prepareCommonSources")
@@ -45,6 +47,9 @@ kotlin {
                 implementation(libs.androidx.lifecycle.runtime.compose)
                 implementation(libs.androidx.activity.compose)
             }
+        }
+        iosMain {
+            kotlin.srcDir(tasks.named("prepareApplePresentation"))
         }
         getByName("androidHostTest") {
             // Exercise the Swift-facing Kotlin presentation on hosts without Xcode.

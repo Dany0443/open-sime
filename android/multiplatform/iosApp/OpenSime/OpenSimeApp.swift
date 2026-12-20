@@ -11,7 +11,9 @@ struct OpenSimeApp: App {
             NavigationStack {
                 List(agenda.students, id: \.studentKey) { student in
                     NavigationLink {
-                        StudentAgenda(student: student, title: agenda.title)
+                        StudentAgenda(student: student)
+                            .navigationTitle(student.name)
+                            .navigationBarTitleDisplayMode(.inline)
                     } label: {
                         VStack(alignment: .leading) {
                             Text(student.name).font(.headline)
@@ -27,50 +29,15 @@ struct OpenSimeApp: App {
     }
 }
 
-private struct StudentAgenda: View {
+private struct StudentAgenda: UIViewControllerRepresentable {
     let student: PreviewStudent
-    let title: String
 
-    var body: some View {
-        TabView {
-            ForEach(student.sections, id: \.title) { section in
-                List(section.rows.indices, id: \.self) { index in
-                    let row = section.rows[index]
-                    if row.subjectRows.isEmpty {
-                        AgendaRow(row: row)
-                    } else {
-                        NavigationLink {
-                            List(row.subjectRows.indices, id: \.self) { subjectIndex in
-                                AgendaRow(row: row.subjectRows[subjectIndex])
-                            }
-                            .navigationTitle(row.title)
-                        } label: {
-                            AgendaRow(row: row)
-                        }
-                        .accessibilityIdentifier("subject.\(row.title)")
-                    }
-                }
-                .tabItem { Label(section.title, systemImage: section.symbol) }
-            }
-        }
-        .navigationTitle(student.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Text(title).font(.caption) } }
+    func makeUIViewController(context: Context) -> UIViewController {
+        AgendaControllerKt.sampleController(
+            language: Locale.current.language.languageCode?.identifier ?? "ro",
+            studentKey: student.studentKey
+        )
     }
-}
 
-private struct AgendaRow: View {
-    let row: PreviewRow
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(row.title).font(.headline)
-            Text(row.detail)
-            if let caption = row.caption {
-                Text(caption).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .frame(minHeight: 48)
-        .accessibilityElement(children: .combine)
-    }
+    func updateUIViewController(_ controller: UIViewController, context: Context) {}
 }

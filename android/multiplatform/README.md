@@ -51,17 +51,18 @@ suite on a fresh instance or restore a clean snapshot between runs.
 
 ## iOS preview
 
-The SwiftUI host displays the two existing synthetic students. It has Home, Grades,
-Timetable, Absences and Homework tabs. Home and Grades open subject details scoped
-to the selected student.
+SwiftUI opens the selected sample student in a Compose view controller. Home, Grades,
+Timetable, Absences, Homework, profile, settings and subject details reuse Android's
+screen sources. The temporary `apple-presentation.gradle.kts` adapter removes
+Android-only services including the APK updater. Review those boundaries when changing
+the shipping screens. The sample clock uses each student's reference values.
 It has no live sign-in, network access or local credential store. The build extracts
 the shared catalog from Android's `AppStrings.kt`.
 The `splitStrings` task also keeps the Android exception mapper in `:app`. If the
 catalog is reorganized, review the boundaries in that task.
 The preview's Kotlin presentation and tests also run on the JVM through
 `:shared:testAndroidHostTest`. Foundation still needs testing on an Apple simulator.
-The Android Compose UI, portal client and secure session handling still need to be
-migrated for full iOS support.
+Login and onboarding compile on iOS, pending portal integration.
 
 On Linux or macOS, compile the Kotlin libraries and test sources for both Apple targets.
 
