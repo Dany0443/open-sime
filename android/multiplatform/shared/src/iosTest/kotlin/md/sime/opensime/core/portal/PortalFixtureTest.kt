@@ -2,12 +2,16 @@ package md.sime.opensime.core.portal
 
 import md.sime.opensime.PreviewTestCase
 import md.sime.opensime.core.model.StudentId
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 
 class PortalFixtureTest {
     private class OfflineServices : AppleServices {
+        val nextPage = CompletableDeferred<PortalResult>()
         var requests = 0
         val ajaxStudents = mutableListOf<String>()
         var saved: StoredAccount? = null
@@ -43,9 +47,38 @@ class PortalFixtureTest {
                     "login_response_$outcome"
                 }
                 4 -> "dashboard_student_a_sanitized"
-                else -> { delayed = result; return }
+                else -> { delayed = result; nextPage.complete(result); return }
             }
             result.finish(200, fixture(response))
+        }
+    }
+
+    @PreviewTestCase
+    fun nativeWorkerPublishesOnlyVerifiedSnapshotsAndRelabelsWithoutNetwork() = runBlocking {
+        withTimeout(20_000) {
+            val services = OfflineServices()
+            val worker = NativeSession(services)
+            val first = CompletableDeferred<NativeResult>()
+            worker.login(StoredAccount("fixture", "fixture", false), false, "en") { first.complete(it) }
+            val initial = checkNotNull(first.await().page)
+            check(initial.student.classLabel == "10A")
+            val other = initial.choices.single { it.key != initial.selected }
+            val second = CompletableDeferred<NativeResult>()
+            worker.select(other.key, "en") { second.complete(it) }
+            services.nextPage.await().finish(200, fixture("dashboard_student_b_sanitized"))
+            val switched = checkNotNull(second.await().page)
+            check(switched.student.classLabel == "7B" && switched.selected == other.key)
+            check(initial.student.studentKey != switched.student.studentKey)
+            val requests = services.requests to services.ajaxStudents.size
+            val localized = CompletableDeferred<NativeResult>()
+            worker.relabel("ro") { localized.complete(it) }
+            val current = checkNotNull(localized.await().page)
+            check(current.student.sections[1].title == "Reușita")
+            check(current.student.studentKey == switched.student.studentKey)
+            check(requests == services.requests to services.ajaxStudents.size)
+            val end = CompletableDeferred<NativeResult>()
+            worker.logout("ro") { end.complete(it) }
+            check(end.await().page == null)
         }
     }
 

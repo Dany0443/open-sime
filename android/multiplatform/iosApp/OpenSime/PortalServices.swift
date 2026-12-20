@@ -19,18 +19,62 @@ private func portalURL(_ value: String) -> URL? {
     return url
 }
 
-private final class RedirectPolicy: NSObject, URLSessionTaskDelegate {
-    private var remaining = 5
+// URLSession serializes callbacks on its delegate queue. Keep each response
+// on that queue, including UTF-8 decoding and the handoff to the Kotlin worker.
+private final class PortalTransport: NSObject, URLSessionDataDelegate {
+    private final class Response {
+        let result: PortalResult
+        var remaining = 5
+        var data = Data()
+
+        init(_ result: PortalResult) { self.result = result }
+    }
+
+    private var responses: [Int: Response] = [:]
+    private let limit = 8 * 1024 * 1024
+
+    func start(_ task: URLSessionDataTask, result: PortalResult) {
+        responses[task.taskIdentifier] = Response(result)
+        task.resume()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              response.expectedContentLength <= Int64(limit) else {
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard let response = responses[dataTask.taskIdentifier],
+              data.count <= limit - response.data.count else {
+            dataTask.cancel()
+            return
+        }
+        response.data.append(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let response = responses.removeValue(forKey: task.taskIdentifier) else { return }
+        let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        let body = error == nil ? String(data: response.data, encoding: .utf8) : nil
+        response.result.finish(status: Int32(status), body: body)
+    }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         // A login submission returns JSON. Never replay the form on a redirect.
         guard task.originalRequest?.httpMethod == "GET", request.httpMethod == "GET",
-              remaining > 0, let destination = request.url,
+              let pending = responses[task.taskIdentifier], pending.remaining > 0,
+              let destination = request.url,
               portalURL(destination.absoluteString) != nil
         else { completionHandler(nil); return }
-        remaining -= 1
+        pending.remaining -= 1
         completionHandler(request)
     }
 }
@@ -97,32 +141,14 @@ final class PortalServices: AppleServices {
             config.urlCache = nil
             config.urlCredentialStorage = nil
             config.timeoutIntervalForResource = 30
-            session = URLSession(configuration: config)
+            session = URLSession(configuration: config, delegate: PortalTransport(), delegateQueue: nil)
         }
-        guard let session else { result.finish(status: 0, body: nil); return }
-        Task { @MainActor in
-            do {
-                let (bytes, response) = try await session.bytes(for: request, delegate: RedirectPolicy())
-                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-                guard (200..<300).contains(http.statusCode) else {
-                    bytes.task.cancel()
-                    result.finish(status: Int32(http.statusCode), body: nil)
-                    return
-                }
-                let limit = 8 * 1024 * 1024
-                var data = Data()
-                for try await byte in bytes {
-                    guard data.count < limit else {
-                        bytes.task.cancel()
-                        throw URLError(.dataLengthExceedsMaximum)
-                    }
-                    data.append(byte)
-                }
-                result.finish(status: Int32(http.statusCode), body: String(data: data, encoding: .utf8))
-            } catch {
-                result.finish(status: 0, body: nil)
-            }
+        guard let session, let transport = session.delegate as? PortalTransport else {
+            result.finish(status: 0, body: nil)
+            return
         }
+        let task = session.dataTask(with: request)
+        session.delegateQueue.addOperation { transport.start(task, result: result) }
     }
 
     deinit { session?.invalidateAndCancel() }

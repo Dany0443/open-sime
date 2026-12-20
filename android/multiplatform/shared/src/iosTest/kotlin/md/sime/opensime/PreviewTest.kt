@@ -84,6 +84,18 @@ class PreviewTest {
     }
 
     @PreviewTestCase
+    fun daySelectionAndProfileStayWithTheirOwner() {
+        for (student in PreviewAgenda("en").students) {
+            val today = student.day(0)
+            check(today.rows.map { it.detail } == student.sections[2].rows.map { it.detail })
+            check(today.date != student.day(1).date)
+            check(student.day(90).unavailable)
+            check(student.profile.any { it.detail == student.classLabel })
+            check(student.absencePeriods.sumOf { it.rows.size } == student.sections[3].rows.size)
+        }
+    }
+
+    @PreviewTestCase
     fun defaultsToRomanianAndMarksTheses() {
         val preview = PreviewAgenda("fr")
         val grades = preview.students.flatMap { student -> student.sections.single { it.title == "Reușita" }.rows }

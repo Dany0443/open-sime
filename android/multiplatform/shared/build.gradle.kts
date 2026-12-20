@@ -77,6 +77,7 @@ kotlin {
             kotlin.srcDir("../../app/src/test/java/md/sime/opensime")
             kotlin.include(
                 "md/sime/opensime/core/portal/*.kt",
+                "md/sime/opensime/core/i18n/PortalErrors.kt",
                 "md/sime/opensime/PreviewAgenda.kt",
                 "md/sime/opensime/PreviewTest.kt",
                 "md/sime/opensime/PreviewTestCase.kt",
