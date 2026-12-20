@@ -1,6 +1,16 @@
 import XCTest
 
 final class OpenSimeUITests: XCTestCase {
+    // Capture only the empty onboarding flow and the bundled offline students.
+    private func preview(_ name: String, in app: XCUIApplication) {
+        #if targetEnvironment(simulator)
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "SimePreview-" + name
+        image.lifetime = .keepAlways
+        add(image)
+        #endif
+    }
+
     func testOnboardingReachesLoginAndRejectsEmptyInput() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -11,13 +21,28 @@ final class OpenSimeUITests: XCTestCase {
             XCTAssertTrue(element.waitForExistence(timeout: 15))
             return element
         }
-        control("onboarding_action_next").tap()
+        let next = control("onboarding_action_next")
+        preview("welcome", in: app)
+        next.tap()
         control("onboarding_action_continue").tap()
         XCTAssertLessThan(control("auth_role_PARENT").frame.midX, control("auth_role_STUDENT").frame.midX)
+        XCTAssertTrue(control("auth_role_PARENT").isSelected)
+        preview("login", in: app)
         let submit = control("auth_submit_btn")
         if !submit.isHittable { app.swipeUp() }
         submit.tap()
         _ = control("auth_error_banner")
+    }
+
+    func testRomanianDarkHome() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-OfflineSamples", "-language", "ro", "-theme", "DARK"]
+        app.launch()
+        let student = app.buttons["student.sample-student-11r"]
+        XCTAssertTrue(student.waitForExistence(timeout: 15))
+        student.tap()
+        XCTAssertTrue(app.buttons["today_lessons"].waitForExistence(timeout: 10))
+        preview("dark", in: app)
     }
 
     func testNativeNavigationPerformance() throws {
@@ -59,25 +84,35 @@ final class OpenSimeUITests: XCTestCase {
             for title in ["Home", "Grades", "Timetable", "Absences", "Homework"] {
                 XCTAssertTrue(tabs[title].waitForExistence(timeout: 10))
             }
+            XCTAssertTrue(app.buttons["today_lessons"].waitForExistence(timeout: 5))
+            if key == "sample-student-7a" { preview("home", in: app) }
             tabs["Timetable"].tap()
             let date = app.staticTexts["schedule_date"]
             XCTAssertTrue(date.waitForExistence(timeout: 5))
+            if key == "sample-student-7a" { preview("timetable", in: app) }
             let today = date.label
             app.buttons["schedule_next"].tap()
             let tomorrow = date.label
             XCTAssertNotEqual(today, tomorrow)
             tabs["Homework"].tap()
+            if key == "sample-student-7a" {
+                preview("homework", in: app)
+                tabs["Absences"].tap()
+                preview("absences", in: app)
+            }
             tabs["Timetable"].tap()
             XCTAssertEqual(date.label, tomorrow)
             tabs["Grades"].tap()
             let math = app.buttons["subject_card_Matematica"]
             XCTAssertTrue(math.waitForExistence(timeout: 5))
+            if key == "sample-student-7a" { preview("grades", in: app) }
             math.tap()
 
             XCTAssertTrue(app.buttons["subject_details_close"].waitForExistence(timeout: 5))
             let teacherName = app.staticTexts["subject_teacher"]
             XCTAssertTrue(teacherName.waitForExistence(timeout: 5))
             XCTAssertEqual(teacherName.label, teacher)
+            if key == "sample-student-7a" { preview("subject", in: app) }
             let unexpected = elements.matching(NSPredicate(format: "label CONTAINS %@", otherTeacher))
             XCTAssertFalse(unexpected.firstMatch.exists)
         }

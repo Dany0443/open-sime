@@ -113,6 +113,7 @@ private struct MobileRoot: View {
         }
         .sheet(isPresented: $store.settings) { Preferences() }
         .environmentObject(store)
+        .tint(Sime.accent)
         .preferredColorScheme(theme == "SYSTEM" ? nil : (theme == "DARK" ? .dark : .light))
         .fontWeight(contrast ? .medium : nil)
         .transaction { transaction in
@@ -158,6 +159,23 @@ private struct MobileRoot: View {
     }
 }
 
+private struct BrandMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<6, id: \.self) { step in
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                    .fill(Sime.tint).frame(width: size * 0.82, height: size * 0.82)
+                    .rotationEffect(.degrees(Double(step) * 15))
+            }
+            Text("OS").font(.system(size: size * 0.36, weight: .heavy, design: .rounded))
+                .foregroundStyle(Sime.ink)
+        }
+        .frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
+
 private struct Welcome: View {
     @EnvironmentObject private var store: AgendaStore
     @State private var second = false
@@ -165,31 +183,46 @@ private struct Welcome: View {
 
     var body: some View {
         let s = store.labels
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                Image(systemName: second ? "calendar" : "book.fill")
-                    .font(.system(size: 58)).foregroundStyle(.tint).accessibilityHidden(true)
-                Text(signedOut ? s.signedOutHeroTitle : (second ? s.onboardingPage2Title : s.onboardingTitle))
-                    .font(.largeTitle.bold())
-                Text(signedOut ? s.signedOutHeroSubtitle : (second ? s.onboardingPage2Subtitle : s.onboardingSubtitle))
-                    .font(.title3)
-                if second {
-                    Label(s.onboardingPointAgenda, systemImage: "graduationcap")
-                    Label(s.onboardingPointPortal, systemImage: "network")
-                    Label(s.onboardingPointSecurity, systemImage: "lock.shield")
-                } else if signedOut {
-                    Label(s.signedOutNoticeTitle, systemImage: "lock.shield").font(.headline)
-                    Text(s.signedOutNoticeDesc)
-                } else {
-                    Label(s.onboardingFeatureDirectTitle, systemImage: "network")
-                    Label(s.onboardingFeaturePrivacyTitle, systemImage: "lock.shield")
-                    Label(s.onboardingFeatureCleanTitle, systemImage: "rectangle.stack")
+        GeometryReader { bounds in
+            ScrollView {
+                VStack(spacing: 16) {
+                    Spacer(minLength: 12)
+                    if second {
+                        HStack(alignment: .bottom, spacing: 12) {
+                            feature("clock", s.tabTimetable)
+                            feature("star.fill", s.tabMarks, featured: true)
+                            feature("calendar.badge.minus", s.tabAbsences)
+                        }.padding(.bottom, 18)
+                    } else {
+                        BrandMark(size: 128).padding(.bottom, 16)
+                        if !signedOut {
+                            Text(s.onboardingBadge).font(.subheadline.weight(.semibold)).foregroundStyle(Sime.accent)
+                        }
+                    }
+                    Text(signedOut ? s.signedOutHeroTitle : (second ? s.onboardingPage2Title : s.onboardingTitle))
+                        .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text(signedOut ? s.signedOutHeroSubtitle : (second ? s.onboardingPage2Subtitle : s.onboardingSubtitle))
+                        .font(.body).foregroundStyle(Sime.muted)
+                    if signedOut {
+                        Label(s.signedOutNoticeTitle, systemImage: "lock.shield").font(.headline)
+                        Text(s.signedOutNoticeDesc).font(.subheadline)
+                    }
+                    Spacer(minLength: 24)
                 }
-                Link(s.onboardingGithubLabel, destination: URL(string: "https://github.com/Dany0443/open-sime")!)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
+                .multilineTextAlignment(.center).frame(maxWidth: 480, minHeight: bounds.size.height)
+                .padding(.horizontal, 24).frame(maxWidth: .infinity)
+            }
         }
         .safeAreaInset(edge: .bottom) {
-            VStack {
+            VStack(spacing: 18) {
+                if !signedOut {
+                    HStack(spacing: 6) {
+                        ForEach([false, true], id: \.self) { page in
+                            Capsule().fill(page == second ? Sime.accent : Sime.muted.opacity(0.3))
+                                .frame(width: page == second ? 24 : 8, height: 8)
+                        }
+                    }.accessibilityHidden(true)
+                }
                 Button {
                     if signedOut || second {
                         UserDefaults.standard.set(true, forKey: "onboarded")
@@ -198,16 +231,38 @@ private struct Welcome: View {
                         second = true
                     }
                 } label: {
-                    Text(signedOut ? s.signedOutActionSignIn : (second ? s.onboardingActionContinue : s.onboardingActionNext))
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                    Text(signedOut ? s.signedOutActionSignIn : (second ? s.onboardingActionStart : s.onboardingActionNext))
+                        .pageButton()
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large)
                 .accessibilityIdentifier(second ? "onboarding_action_continue" : "onboarding_action_next")
-                if signedOut {
-                    Button(s.onboardingActionStart) { store.route = .welcome }
-                }
-            }.padding().background(.bar)
+                if signedOut { Button(s.onboardingActionStart) { store.route = .welcome } }
+            }.frame(maxWidth: 480).padding(20)
         }
+        .background(Sime.canvas.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                if second {
+                    Button { second = false } label: { Image(systemName: "chevron.left") }
+                } else {
+                    Link(destination: URL(string: "https://github.com/Dany0443/open-sime")!) {
+                        Label(s.onboardingGithubLabel, systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                }
+            }
+        }
+    }
+
+    private func feature(_ symbol: String, _ title: String, featured: Bool = false) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol).font(.title)
+                .foregroundStyle(featured ? Sime.ochre : Sime.ink)
+                .frame(width: featured ? 88 : 72, height: featured ? 88 : 72)
+                .background(featured ? Sime.ochre.opacity(0.15) : Sime.tint,
+                            in: RoundedRectangle(cornerRadius: featured ? 26 : 36))
+                .accessibilityHidden(true)
+            Text(title).font(.caption.weight(.semibold))
+        }.frame(maxWidth: .infinity)
     }
 }
 
@@ -218,43 +273,58 @@ private struct SignIn: View {
     @State private var username = ""
     @State private var password = ""
     @State private var visible = false
+    @FocusState private var passwordFocused: Bool
 
     var body: some View {
         let s = store.labels
-        Form {
-            Section {
-                HStack {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                BrandMark(size: 64)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(s.authTitle).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text(s.authLead).foregroundStyle(Sime.muted)
+                }
+                HStack(spacing: 0) {
                     role(s.roleParent, isStudent: false)
                     role(s.roleStudent, isStudent: true)
+                }.padding(4).background(Sime.tint, in: Capsule())
+
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "person.fill").frame(width: 22).foregroundStyle(Sime.muted)
+                        TextField(s.usernameLabel, text: $username)
+                            .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .submitLabel(.next).onSubmit { passwordFocused = true }
+                    }.frame(minHeight: 56)
+                    Divider().padding(.leading, 34)
+                    HStack(spacing: 12) {
+                        Image(systemName: "lock.fill").frame(width: 22).foregroundStyle(Sime.muted)
+                        Group {
+                            if visible { TextField(s.passwordLabel, text: $password) }
+                            else { SecureField(s.passwordLabel, text: $password) }
+                        }.textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .focused($passwordFocused).submitLabel(.go).onSubmit(submit)
+                        Button { visible.toggle() } label: {
+                            Label(visible ? s.hidePassword : s.showPassword, systemImage: visible ? "eye.slash" : "eye")
+                                .labelStyle(.iconOnly).frame(width: 48, height: 48)
+                        }
+                    }.frame(minHeight: 56)
+                }.padding(.vertical, -12).panel()
+
+                Toggle(s.rememberMeLabel, isOn: $remember).font(.body.weight(.medium))
+                    .accessibilityHint(s.rememberMeDesc)
+                if let error = store.error {
+                    Label(error, systemImage: "exclamationmark.circle.fill").foregroundStyle(Sime.rose)
+                        .accessibilityIdentifier("auth_error_banner")
                 }
-                TextField(s.usernameLabel, text: $username)
-                    .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                HStack {
-                    Group {
-                        if visible { TextField(s.passwordLabel, text: $password) }
-                        else { SecureField(s.passwordLabel, text: $password) }
-                    }.textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button { visible.toggle() } label: {
-                        Label(visible ? s.hidePassword : s.showPassword, systemImage: visible ? "eye.slash" : "eye")
-                            .labelStyle(.iconOnly).frame(width: 48, height: 48)
-                    }.buttonStyle(.borderless)
-                }
-                Toggle(s.rememberMeLabel, isOn: $remember)
-            } header: { Text(s.authLead).textCase(nil) } footer: { Text(s.rememberMeDesc) }
-            if let error = store.error {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .accessibilityIdentifier("auth_error_banner")
-            }
-            Button {
-                Task { await store.login(username: username, password: password, student: student, remember: remember) }
-            } label: {
-                Text(s.loginSubmit).font(.headline).frame(maxWidth: .infinity, minHeight: 32)
-            }
-            .accessibilityIdentifier("auth_submit_btn")
-            .buttonStyle(.borderedProminent).controlSize(.large)
-            .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                Button(action: submit) { Text(s.loginSubmit).pageButton() }
+                    .accessibilityIdentifier("auth_submit_btn")
+                Label(s.rememberMeDesc, systemImage: "lock.shield")
+                    .font(.footnote).foregroundStyle(Sime.muted)
+            }.frame(maxWidth: 480).padding(20).frame(maxWidth: .infinity)
         }
-        .navigationTitle(s.authTitle)
+        .background(Sime.canvas.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
@@ -266,13 +336,21 @@ private struct SignIn: View {
         }
     }
 
-    private func role(_ text: String, isStudent: Bool) -> some View {
-        Button { student = isStudent } label: {
-            Label(text, systemImage: student == isStudent ? "checkmark.circle.fill" : "circle")
+    private func submit() {
+        passwordFocused = false
+        Task { await store.login(username: username, password: password, student: student, remember: remember) }
+    }
+
+    private func role(_ title: String, isStudent: Bool) -> some View {
+        let selected = student == isStudent
+        return Button { student = isStudent } label: {
+            Label(title, systemImage: isStudent ? "graduationcap.fill" : "person.fill")
+                .font(.subheadline.weight(selected ? .bold : .regular))
+                .foregroundStyle(selected ? Sime.accent : Sime.ink)
                 .frame(maxWidth: .infinity, minHeight: 48)
+                .background(selected ? Sime.surface : Color.clear, in: Capsule()).contentShape(Capsule())
         }
-        .buttonStyle(.borderless)
-        .accessibilityAddTraits(student == isStudent ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(isStudent ? "auth_role_STUDENT" : "auth_role_PARENT")
     }
 }
@@ -302,14 +380,25 @@ private struct Preferences: View {
                     Text(s.settingsThemeDark).tag("DARK")
                 }
                 Section(s.settingsA11yTitle) {
-                    Toggle(s.simpleModeTitle, isOn: $simple)
-                    Toggle(s.contrastTitle, isOn: $contrast)
-                    Toggle(s.reduceMotionTitle, isOn: $motion)
+                    Toggle(isOn: $simple) {
+                        Text(s.simpleModeTitle)
+                        Text(s.simpleModeDesc).font(.caption).foregroundStyle(Sime.muted)
+                    }
+                    Toggle(isOn: $contrast) {
+                        Text(s.contrastTitle)
+                        Text(s.contrastDesc).font(.caption).foregroundStyle(Sime.muted)
+                    }
+                    Toggle(isOn: $motion) {
+                        Text(s.reduceMotionTitle)
+                        Text(s.reduceMotionDesc).font(.caption).foregroundStyle(Sime.muted)
+                    }
                 }
                 if store.page != nil {
                     Button(s.logoutAction, role: .destructive) { Task { await store.logout() } }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Sime.canvas)
             .disabled(store.busy)
             .navigationTitle(s.settingsTitle)
             .toolbar {
@@ -324,7 +413,7 @@ private struct Preferences: View {
 #if DEBUG
 private struct Samples: View {
     @State private var selected: PreviewStudent?
-    @State private var samples = PreviewAgenda(language: "en")
+    @State private var samples = PreviewAgenda(language: UserDefaults.standard.string(forKey: "language") ?? "ro")
 
     var body: some View {
         if let student = selected {

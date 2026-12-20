@@ -6,6 +6,7 @@ struct NativeAgenda: View {
     var close: (() -> Void)?
     @EnvironmentObject private var store: AgendaStore
     @AppStorage("simple") private var simple = false
+    @Environment(\.dynamicTypeSize) private var size
     @State private var tab = 0
     @State private var profile = false
     @State private var detail: Subject?
@@ -29,16 +30,21 @@ struct NativeAgenda: View {
         TabView(selection: $tab) {
             ForEach(sections.indices, id: \.self) { index in
                 NavigationStack {
-                    List {
-                        switch index {
-                        case 0: home(sections)
-                        case 1: rows(sections[1].rows, empty: s.noDisciplinesTitle)
-                        case 2: timetable
-                        case 3: absences
-                        default: rows(sections[4].rows, empty: s.noHomeworkTitle)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: Sime.gap) {
+                            switch index {
+                            case 0: home(sections)
+                            case 1: grades(sections[1].rows)
+                            case 2: Schedule(student: student, s: s, offset: $offset)
+                            case 3: absences
+                            default: assignments(sections[4].rows)
+                            }
                         }
+                        .frame(maxWidth: 680)
+                        .padding(.horizontal, Sime.inset).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity)
                     }
-                    .listStyle(.insetGrouped)
+                    .background(Sime.canvas.ignoresSafeArea())
                     .refreshable {
                         if let key = store.page?.selected { await store.select(key) }
                     }
@@ -72,6 +78,7 @@ struct NativeAgenda: View {
                         rows(details, empty: s.subjectNoRelatedData)
                     }
                 }
+                .scrollContentBackground(.hidden).background(Sime.canvas)
                 .navigationTitle(subject.row.title)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -86,6 +93,7 @@ struct NativeAgenda: View {
                     Section(student.name) { rows(student.profile, empty: s.subjectDataUnavailable) }
                     Section(s.teachersSection) { rows(student.teachers, empty: s.noTeachersTitle) }
                 }
+                .scrollContentBackground(.hidden).background(Sime.canvas)
                 .navigationTitle(s.tabProfile)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -117,140 +125,230 @@ struct NativeAgenda: View {
                 }
             }
         } label: {
-            Label(student.name, systemImage: "person.crop.circle").font(.title2)
+            HStack(spacing: 8) {
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(student.name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                    if !student.classLabel.isEmpty {
+                        Text(student.classLabel).font(.caption).foregroundStyle(Sime.muted)
+                    }
+                }.lineLimit(1)
+                Monogram(name: student.name)
+            }.frame(minHeight: 48)
         }
     }
 
     @ViewBuilder private func home(_ sections: [PreviewSection]) -> some View {
-        let recent = Array(sections[0].rows.dropFirst(student.average == nil ? 0 : 1))
-        Section {
-            Button { profile = true } label: {
-                HStack {
-                    Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(.tint)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(student.name).font(.headline)
-                        Text(student.classLabel).font(.subheadline)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption)
-                }.frame(minHeight: 48)
-            }.buttonStyle(.plain)
-            if let average = student.average {
-                Button { tab = 1 } label: {
-                    ViewThatFits(in: .horizontal) {
-                        HStack {
-                            Text(s.generalAverageEstimated)
-                            Spacer()
-                            Text(average).font(.title.bold().monospacedDigit())
-                        }
-                        VStack(alignment: .leading) {
-                            Text(s.generalAverageEstimated)
-                            Text(average).font(.title.bold())
-                        }
-                    }.frame(minHeight: 48)
+        let recent = student.recent
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Sime.gap))
+                                              : AnyLayout(HStackLayout(alignment: .top, spacing: Sime.gap))
+        TimelineView(.everyMinute) { _ in
+            Button { offset = 0; tab = 2 } label: {
+                SchoolDayCard(day: student.day(offset: 0), s: s)
+            }.buttonStyle(.plain).accessibilityIdentifier("today_lessons")
+        }
+        if student.average != nil || !simple { average }
+        layout {
+            Button { tab = 3 } label: {
+                metric(s.tabAbsences, "person.badge.minus", Sime.ochre,
+                       String(student.absenceTotal), s.inThisSchoolYear)
+            }
+            Button {
+                if let last = recent.first, last.opensSubject { detail = Subject(row: last) }
+                else { tab = 1 }
+            } label: {
+                metric(s.lastGrade, "star.fill", Sime.forest, recent.first?.detail ?? "—",
+                       recent.first?.title ?? s.noGradesYetShort)
+            }
+        }.buttonStyle(.plain)
+
+        heading(s.recentGrades, action: s.allMarks) { tab = 1 }
+        if recent.isEmpty {
+            EmptyPanel(symbol: "graduationcap", title: s.noGradesTitle, message: s.noGradesSub)
+        } else {
+            let preview = Array(recent.prefix(simple ? 3 : 5))
+            VStack(spacing: 10) {
+                ForEach(preview.indices, id: \.self) { index in
+                    let row = preview[index]
+                    if index > 0 { Divider() }
+                    Button { detail = Subject(row: row) } label: {
+                        GradeLine(row: row, s: s)
+                    }.buttonStyle(.plain).disabled(!row.opensSubject)
                 }
-            } else if !simple {
-                Text(s.generalAverageUnavailable)
-            }
-        }
-        Section(s.todaysLessons) {
-            TimelineView(.everyMinute) { _ in
-                let day = student.day(offset: 0)
-                Button { offset = 0; tab = 2 } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if day.stale { Label(s.timetableStale, systemImage: "clock.arrow.circlepath") }
-                        if let lesson = day.focus {
-                            AgendaRow(row: lesson)
-                        } else {
-                            Text(day.unavailable ? s.timetableDayUnavailable :
-                                    (day.rows.isEmpty ? s.noLessonsTodayTitle : s.lessonsFinishedToday))
-                        }
-                    }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                }.buttonStyle(.plain)
-            }
-        }
-        Section(s.recentGrades) {
-            rows(Array(recent.prefix(simple ? 3 : 5)), empty: s.noGradesTitle)
-            Button(s.allMarks) { tab = 1 }
+            }.panel()
         }
         if !simple {
-            Section(s.homeworkPreview) {
-                rows(Array(sections[4].rows.prefix(2)), empty: s.noHomeworkTitle)
-                Button(s.allHomework) { tab = 4 }
-            }
-        }
-        Button { tab = 3 } label: {
-            Label(s.absencesLabel(simpleMode: simple), systemImage: "person.badge.minus")
+            heading(s.homeworkPreview, action: s.allHomework) { tab = 4 }
+            assignments(Array(sections[4].rows.prefix(2)))
         }
     }
 
-    @ViewBuilder private var timetable: some View {
-        Section {
-            HStack {
-                Button { offset -= 1 } label: {
-                    Label(s.prevDay, systemImage: "chevron.left").labelStyle(.iconOnly)
-                        .frame(width: 48, height: 48)
+    private func heading(_ title: String, action: String, go: @escaping () -> Void) -> some View {
+        HStack {
+            Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            Button(action: go) {
+                Image(systemName: "chevron.right.circle.fill").font(.title2).symbolRenderingMode(.hierarchical)
+                    .frame(width: 48, height: 48)
+            }.accessibilityLabel(action)
+        }.padding(.bottom, -8)
+    }
+
+    private func metric(_ title: String, _ icon: String, _ color: Color,
+                        _ value: String, _ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label(title, systemImage: icon).font(.subheadline.weight(.semibold)).foregroundStyle(color)
+            Text(value).font(.system(.largeTitle, design: .rounded).bold().monospacedDigit())
+            Text(subtitle).font(.footnote).foregroundStyle(Sime.muted).lineLimit(2, reservesSpace: true)
+        }.panel()
+    }
+
+    private var average: some View {
+        Button { tab = 1 } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "chart.bar.fill").foregroundStyle(Sime.accent)
+                    .frame(width: 42, height: 42).background(Sime.tint, in: Circle())
+                Text(student.average == nil ? s.generalAverageUnavailable : s.generalAverageEstimated)
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                if let value = student.average {
+                    Text(value).font(.system(.title, design: .rounded).bold().monospacedDigit())
+                        .foregroundStyle(Sime.accent)
                 }
-                Spacer()
-                Button(s.today) { offset = 0 }.frame(minHeight: 48)
-                Spacer()
-                Button { offset += 1 } label: {
-                    Label(s.nextDay, systemImage: "chevron.right").labelStyle(.iconOnly)
-                        .frame(width: 48, height: 48)
-                }.accessibilityIdentifier("schedule_next")
-            }.buttonStyle(.borderless)
+            }.panel()
+        }.buttonStyle(.plain).disabled(tab == 1)
+    }
+
+    @ViewBuilder private func grades(_ values: [PreviewRow]) -> some View {
+        if student.average != nil || !simple { average }
+        if values.isEmpty {
+            EmptyPanel(symbol: "graduationcap", title: s.noDisciplinesTitle, message: s.noDisciplinesSub)
+        } else {
+            if student.semester == 1 || student.semester == 2 {
+                Text(student.semester == 1 ? s.semester1 : s.semester2)
+                    .font(.title3.bold()).padding(.top, 6).accessibilityAddTraits(.isHeader)
+            }
+            ForEach(values.indices, id: \.self) { index in
+                let row = values[index]
+                Button { detail = Subject(row: row) } label: {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text(row.title).font(.headline)
+                            Spacer(minLength: 0)
+                            if row.opensSubject {
+                                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Sime.muted)
+                            }
+                        }
+                        let badges = row.badges
+                        if badges.isEmpty {
+                            Text(row.detail).font(.subheadline).foregroundStyle(Sime.muted)
+                        } else {
+                            MarkFlow {
+                                ForEach(badges.indices, id: \.self) { number in
+                                    GradeToken(mark: badges[number], s: s)
+                                }
+                            }
+                        }
+                    }.panel()
+                }
+                .accessibilityIdentifier("subject_card_\(row.title)")
+                .buttonStyle(.plain).disabled(!row.opensSubject)
+            }
         }
-        TimelineView(.everyMinute) { _ in
-            let day = student.day(offset: offset)
-            VStack(alignment: .leading, spacing: 14) {
-                Text(day.date).font(.headline).accessibilityIdentifier("schedule_date")
-                if day.stale { Label(s.timetableStale, systemImage: "clock.arrow.circlepath").font(.footnote) }
-                if day.unavailable {
-                    Text(s.timetableDayUnavailable)
-                    Text(s.timetableDayUnavailableDesc).font(.footnote)
-                } else if day.rows.isEmpty {
-                    Text(s.noLessonsTitle)
-                } else {
-                    let lessons = day.rows
-                    ForEach(lessons.indices, id: \.self) { index in
-                        Divider()
-                        AgendaRow(row: lessons[index])
+    }
+
+    @ViewBuilder private func assignments(_ values: [PreviewRow]) -> some View {
+        if values.isEmpty {
+            EmptyPanel(symbol: "checkmark.circle", title: s.noHomeworkTitle, message: s.noHomeworkListSub)
+        }
+        ForEach(values.indices, id: \.self) { index in
+            let task = values[index]
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    Text(task.title).font(.headline)
+                    Spacer()
+                    if let date = task.caption {
+                        Label(s.formatShortDate(isoDate: date), systemImage: "calendar")
+                            .font(.caption.bold()).foregroundStyle(Sime.accent)
+                            .padding(.horizontal, 10).padding(.vertical, 6).background(Sime.tint, in: Capsule())
                     }
                 }
-            }.padding(.vertical, 6)
+                Text(task.detail).font(.body).textSelection(.enabled)
+            }.panel()
         }
     }
 
     @ViewBuilder private var absences: some View {
-        let periods = student.absencePeriods
         let selection = Binding<Int>(
             get: { period ?? (student.semester == 2 ? 1 : 0) },
             set: { period = $0 }
         )
-        let current = periods[selection.wrappedValue]
+        let current = student.absencePeriods[selection.wrappedValue]
         let records = current.rows
-        Section {
-            Picker(s.tabAbsences, selection: selection) {
-                Text(s.semester1).tag(0)
-                Text(s.semester2).tag(1)
-            }.pickerStyle(.segmented)
-            LabeledContent(s.absTotal, value: String(current.total)).font(.headline)
-            LabeledContent(s.absExcused, value: String(current.excused))
-            LabeledContent(s.absUnexcused, value: String(current.unexcused))
-            if !records.isEmpty {
-                Picker(s.tabAbsences, selection: $grouped) {
-                    Text(s.absChronological).tag(false)
-                    Text(s.absBySubject).tag(true)
+        Picker(s.tabAbsences, selection: selection) {
+            Text(s.semester1).tag(0)
+            Text(s.semester2).tag(1)
+        }.pickerStyle(.segmented).frame(minHeight: 48)
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 4))
+        layout {
+            count(s.absTotal, current.total, Sime.accent)
+            count(s.absExcused, current.excused, Sime.forest)
+            count(s.absUnexcused, current.unexcused, Sime.rose)
+        }.panel()
+        if records.isEmpty {
+            EmptyPanel(symbol: "calendar.badge.checkmark",
+                       title: current.total > 0 ? s.absencesNoDetailsTitle : s.noAbsencesTitle)
+        } else {
+            Picker(s.tabAbsences, selection: $grouped) {
+                Text(s.absChronological).tag(false)
+                Text(s.absBySubject).tag(true)
+            }.pickerStyle(.segmented).frame(minHeight: 48)
+            if grouped {
+                let groups = Dictionary(grouping: records, by: \.title)
+                ForEach(groups.keys.sorted(), id: \.self) { name in
+                    let group = groups[name] ?? []
+                    DisclosureGroup {
+                        attendance(group, showSubject: false)
+                    } label: {
+                        HStack {
+                            Text(name).font(.headline)
+                            Spacer()
+                            Text(String(group.count)).font(.headline.monospacedDigit()).foregroundStyle(Sime.accent)
+                        }.frame(minHeight: 48)
+                    }.panel()
                 }
+            } else {
+                attendance(records, showSubject: true).panel()
             }
         }
-        if grouped && !records.isEmpty {
-            let groups = Dictionary(grouping: records, by: \.title)
-            ForEach(groups.keys.sorted(), id: \.self) { name in
-                Section(name) { rows(groups[name] ?? [], empty: s.absencesNoDetailsTitle) }
+    }
+
+    private func count(_ label: String, _ value: Int32, _ color: Color) -> some View {
+        VStack(spacing: 4) {
+            Text(String(value)).font(.system(.title, design: .rounded).bold()).foregroundStyle(color)
+            Text(label).font(.caption.weight(.medium)).multilineTextAlignment(.center)
+        }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+    }
+
+    private func attendance(_ records: [PreviewRow], showSubject: Bool) -> some View {
+        VStack(spacing: 12) {
+            ForEach(records.indices, id: \.self) { index in
+                let row = records[index]
+                if index > 0 { Divider() }
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if showSubject { Text(row.title).font(.headline) }
+                        Text(s.formatShortDate(isoDate: row.detail)).font(.subheadline).foregroundStyle(Sime.muted)
+                    }
+                    Spacer()
+                    if let status = row.caption {
+                        let excused = status == s.absStatusExcused
+                        let unknown = status == s.subjectUnknownStatus
+                        Label(status, systemImage: unknown ? "questionmark.circle" :
+                                (excused ? "checkmark.circle.fill" : "minus.circle.fill"))
+                            .font(.caption.bold()).foregroundStyle(unknown ? Sime.muted : (excused ? Sime.forest : Sime.rose))
+                    }
+                }.frame(minHeight: 48).accessibilityElement(children: .combine)
             }
-        } else {
-            rows(records, empty: current.total > 0 ? s.absencesNoDetailsTitle : s.noAbsencesTitle)
         }
     }
 
@@ -258,18 +356,10 @@ struct NativeAgenda: View {
         if values.isEmpty { Text(empty) }
         ForEach(values.indices, id: \.self) { index in
             let row = values[index]
-            Group {
-                if row.opensSubject {
-                    Button { detail = Subject(row: row) } label: {
-                        HStack {
-                            AgendaRow(row: row).foregroundStyle(.primary)
-                            Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
-                        }.contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("subject_card_\(row.title)")
-                } else {
-                    AgendaRow(row: row)
-                }
+            if row.badges.isEmpty {
+                AgendaRow(row: row)
+            } else {
+                GradeLine(row: row, s: s)
             }
         }
     }
@@ -277,8 +367,6 @@ struct NativeAgenda: View {
 
 private struct AgendaRow: View {
     let row: PreviewRow
-    @AppStorage("contrast") private var contrast = false
-    @Environment(\.colorSchemeContrast) private var systemContrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -286,7 +374,7 @@ private struct AgendaRow: View {
             if !row.detail.isEmpty { Text(row.detail).font(.body.monospacedDigit()) }
             if let caption = row.caption, !caption.isEmpty {
                 Text(caption).font(.subheadline)
-                    .foregroundColor(contrast || systemContrast == .increased ? .primary : .secondary)
+                    .foregroundStyle(Sime.muted)
             }
         }
         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)

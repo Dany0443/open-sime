@@ -96,6 +96,30 @@ class PreviewTest {
     }
 
     @PreviewTestCase
+    fun cardsKeepGradeFlagsAndCalendarLabelsWithoutParsingDisplayText() {
+        val samples = SampleAgendaRepository.buildDefaultSampleSnapshots()
+        for (language in listOf("ro", "ru", "en")) {
+            val students = PreviewAgenda(language).students
+            for (student in students) {
+                val source = samples.values.single { it.studentId.value == student.studentKey }
+                check(student.absenceTotal == source.absenceSummary.totalCount)
+                val recent = student.recent.map { it.badges.single() }
+                check(recent.map { it.value } == source.recentMarks.map { it.value.displayText })
+                check(recent.map { it.thesis } == source.recentMarks.map { it.isThesis })
+                val today = student.day(0)
+                check(today.week.map { it.offset } == (-1..5).toList())
+                check(today.week[1].label == today.date)
+                check(student.day(-2).week.last().offset == -2)
+                check(today.focus?.lesson?.startTime == "08:55")
+                check(!today.countdown.isNullOrBlank())
+                check(student.day(1).countdown == null)
+                check(student.day(1).focus == null)
+            }
+            check(students.flatMap { it.sections[1].rows }.flatMap { it.badges }.any { it.thesis })
+        }
+    }
+
+    @PreviewTestCase
     fun defaultsToRomanianAndMarksTheses() {
         val preview = PreviewAgenda("fr")
         val grades = preview.students.flatMap { student -> student.sections.single { it.title == "Reușita" }.rows }

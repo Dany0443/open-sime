@@ -11,6 +11,8 @@
 		09E986BB9C365BBD35D7380E /* NativeAgenda.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0751305BADD6259AC18A9CDC /* NativeAgenda.swift */; };
 		0F008E418AFDE6D965E2A44A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21B7FAF787F53BCBED991914 /* Foundation.framework */; };
 		75124A927DA2802A09D9C9A0 /* PortalServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = A43E174A53ACEB5019C9BBE8 /* PortalServices.swift */; };
+		752C3D340F7B2BF53280E3B3 /* SimeStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD0225673B381E6CE8995B98 /* SimeStyle.swift */; };
+		908438516D798174782CAEA9 /* Schedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 176E1B12FFD401C52A968B3E /* Schedule.swift */; };
 		98AC438112E4646A8210881A /* OpenSimeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0FD8EDD1BDCCA4BF0F3D11F /* OpenSimeUITests.swift */; };
 		BBBC10E2FC047844D67124C1 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 21B7FAF787F53BCBED991914 /* Foundation.framework */; };
 		D46D60CB1A9DE8090D31ED41 /* OpenSimeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 440BECBE8F914728BEDE5753 /* OpenSimeApp.swift */; };
@@ -28,11 +30,13 @@
 
 /* Begin PBXFileReference section */
 		0751305BADD6259AC18A9CDC /* NativeAgenda.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeAgenda.swift; sourceTree = "<group>"; };
+		176E1B12FFD401C52A968B3E /* Schedule.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Schedule.swift; sourceTree = "<group>"; };
 		21B7FAF787F53BCBED991914 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		440BECBE8F914728BEDE5753 /* OpenSimeApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OpenSimeApp.swift; sourceTree = "<group>"; };
 		5A3F10B7EF4AAD1BE62ED327 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		758CF762AEE542F3CEEEFCE0 /* OpenSimeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OpenSimeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A43E174A53ACEB5019C9BBE8 /* PortalServices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PortalServices.swift; sourceTree = "<group>"; };
+		AD0225673B381E6CE8995B98 /* SimeStyle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SimeStyle.swift; sourceTree = "<group>"; };
 		C5FFEAB5F3F6D42DB6E20CE2 /* OpenSime.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenSime.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F0FD8EDD1BDCCA4BF0F3D11F /* OpenSimeUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OpenSimeUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -74,6 +78,8 @@
 				5A3F10B7EF4AAD1BE62ED327 /* Assets.xcassets */,
 				A43E174A53ACEB5019C9BBE8 /* PortalServices.swift */,
 				0751305BADD6259AC18A9CDC /* NativeAgenda.swift */,
+				AD0225673B381E6CE8995B98 /* SimeStyle.swift */,
+				176E1B12FFD401C52A968B3E /* Schedule.swift */,
 			);
 			name = OpenSime;
 			path = OpenSime;
@@ -245,6 +251,8 @@
 				D46D60CB1A9DE8090D31ED41 /* OpenSimeApp.swift in Sources */,
 				75124A927DA2802A09D9C9A0 /* PortalServices.swift in Sources */,
 				09E986BB9C365BBD35D7380E /* NativeAgenda.swift in Sources */,
+				752C3D340F7B2BF53280E3B3 /* SimeStyle.swift in Sources */,
+				908438516D798174782CAEA9 /* Schedule.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -283,7 +291,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -332,7 +340,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",

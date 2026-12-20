@@ -4,7 +4,10 @@ import md.sime.opensime.core.data.SampleAgendaRepository
 import md.sime.opensime.core.i18n.AppLanguage
 import md.sime.opensime.core.i18n.AppStringCatalog
 import md.sime.opensime.core.i18n.AppStrings
+import md.sime.opensime.core.i18n.parseSchoolDate
 import md.sime.opensime.core.model.AbsenceStatus
+import md.sime.opensime.core.model.GradeBand
+import md.sime.opensime.core.model.LessonItem
 import md.sime.opensime.core.model.DataSourceMode
 import md.sime.opensime.core.model.ThesisRequirement
 import md.sime.opensime.core.model.TimetablePhase
@@ -37,6 +40,7 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
     val name = snapshot.student.fullName
     val classLabel = snapshot.student.className
     val semester = snapshot.student.currentSemester
+    val absenceTotal = snapshot.absenceSummary.totalCount
     val profile = with(snapshot.student) {
         listOfNotNull(
             labels.subjectClassLabel to className,
@@ -57,6 +61,7 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
             subject.subject,
             marks.joinToString(" · ") { markLabel(it) }.ifEmpty { labels.emptyMarkText(subject.scale) },
             subjectRows = subjectDetailsFor(snapshot, key)?.let { subjectRows(it) }.orEmpty(),
+            badges = marks.map(::GradeBadge),
         )
     }
 
@@ -88,16 +93,13 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
     }
 
     val average = readyAverage()
+    val recent = snapshot.recentMarks.map { mark ->
+        val subject = grades.singleOrNull { it.title == mark.subject && it.title.isNotBlank() }
+        PreviewRow(mark.subject, markLabel(mark), labels.formatShortDate(mark.isoDate),
+            subject?.subjectRows.orEmpty(), listOf(GradeBadge(mark)))
+    }
     val sections = listOf(
-        PreviewSection(labels.tabHome, "house", buildList {
-            average?.let {
-                add(PreviewRow(labels.generalAverageEstimated, it, snapshot.referenceIsoDate))
-            }
-            for (mark in snapshot.recentMarks) {
-                val subject = grades.singleOrNull { it.title == mark.subject && it.title.isNotBlank() }
-                add(PreviewRow(mark.subject, markLabel(mark), mark.isoDate, subject?.subjectRows.orEmpty()))
-            }
-        }),
+        PreviewSection(labels.tabHome, "house", recent),
         PreviewSection(labels.tabMarks, "graduationcap", grades),
         PreviewSection(labels.tabTimetable, "calendar", day(0).rows),
         PreviewSection(labels.tabAbsences, "person.badge.minus", absences.map { it.second }),
@@ -120,8 +122,8 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
             labels.unknownSemesterMarks to subject.unidentifiedPeriodGrades,
         )) {
             for (mark in marks) {
-                val caption = listOfNotNull(mark.isoDate, mark.topic).joinToString(" · ")
-                add(PreviewRow(period, markLabel(mark), caption))
+                val caption = listOfNotNull(labels.formatShortDate(mark.isoDate), mark.topic).joinToString(" · ")
+                add(PreviewRow(period, markLabel(mark), caption, badges = listOf(GradeBadge(mark))))
             }
         }
         if (subject.stale) add(PreviewRow(labels.subjectSavedDataStale, ""))
@@ -163,20 +165,44 @@ class PreviewStudent internal constructor(private val snapshot: StudentAgendaSna
             val interval = "${lesson.startTime} – ${lesson.endTime}"
             PreviewRow(lesson.subject, listOfNotNull(interval, lesson.room.takeIf { it.isNotBlank() }, status)
                 .joinToString(" · "), listOfNotNull(lesson.teacherName, lesson.topic, lesson.homeworkSummary)
-                .filter { it.isNotBlank() }.joinToString(" · "))
+                .filter { it.isNotBlank() }.joinToString(" · "), lesson = lesson)
         }
         val sync = snapshot.successfulSyncMillis["timetable"]
         val stale = snapshot.stale || live && (sync == null || now < sync || now - sync >= 900_000)
-        val focus = day.active ?: day.next
+        val focus = if (offset == 0) day.active ?: day.next else null
+        val countdown = if (focus == null) null else day.remainingMinutes?.let {
+            val template = if (day.active != null) labels.timeLeftTemplate else labels.startsAtInTemplate
+            template.replace("{time}", labels.formatMinutes(it)).replace("{start}", focus.startTime)
+        }
+        val selected = parseSchoolDate(date)
+        val week = (1..7).map { weekday ->
+            val distance = weekday - selected.isoWeekday
+            val cell = selected.plusDays(distance.toLong())
+            val short = labels.weekdaysShort.getOrNull(weekday - 1) ?: labels.weekdaysLong[weekday - 1].take(3)
+            WeekDate(offset + distance, short,
+                cell.dayOfMonth.toString(), labels.formatLongDate(cell.toString()))
+        }
         return AgendaDay(labels.formatLongDate(date), day.phase == TimetablePhase.UNAVAILABLE,
-            stale, rows, rows.getOrNull(day.lessons.indexOfFirst { it.id == focus?.id }))
+            stale, rows, rows.getOrNull(day.lessons.indexOfFirst { it.id == focus?.id }),
+            week, countdown)
     }
 }
 
 class AgendaDay internal constructor(
     val date: String, val unavailable: Boolean, val stale: Boolean,
     val rows: List<PreviewRow>, val focus: PreviewRow?,
+    val week: List<WeekDate>, val countdown: String?,
 )
+
+class WeekDate internal constructor(
+    val offset: Int, val weekday: String, val number: String, val label: String,
+)
+
+class GradeBadge internal constructor(mark: MarkItem) {
+    val value = mark.value.displayText
+    val thesis = mark.isThesis
+    val band = GradeBand.fromMark(mark)
+}
 
 class AbsencePeriod internal constructor(
     val total: Int, val excused: Int, val unexcused: Int, val rows: List<PreviewRow>,
@@ -189,7 +215,11 @@ class PreviewRow internal constructor(
     val detail: String,
     val caption: String? = null,
     val subjectRows: List<PreviewRow> = emptyList(),
+    val badges: List<GradeBadge> = emptyList(),
+    val lesson: LessonItem? = null,
 ) {
     // Avoid bridging an entire Kotlin list to Swift just to draw a disclosure indicator.
     val opensSubject = subjectRows.isNotEmpty()
+    val live = lesson?.status == LessonStatus.LIVE_NOW
+    val next = lesson?.status == LessonStatus.NEXT_UP
 }
