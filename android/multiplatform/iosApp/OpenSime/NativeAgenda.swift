@@ -6,12 +6,12 @@ struct NativeAgenda: View {
     var close: (() -> Void)?
     @EnvironmentObject private var store: AgendaStore
     @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .largeTitle) private var homeAverageSize: CGFloat = 44
     @State private var tab = 0
     @State private var profile = false
     @State private var detail: Subject?
     @State private var offset: Int32 = 0
     @State private var period: Int?
-    @State private var grouped = false
 
     private struct Subject: Identifiable {
         let row: PreviewRow
@@ -66,14 +66,14 @@ struct NativeAgenda: View {
         .background(Sime.canvas.ignoresSafeArea())
         .sheet(item: $detail) { subject in
             NavigationStack {
-                SubjectList(details: subject.row.subjectRows, s: s)
-                .scrollContentBackground(.hidden).background(Sime.canvas)
-                .navigationTitle(subject.row.title)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(s.actionClose) { detail = nil }.accessibilityIdentifier("subject_details_close")
+                SubjectList(name: subject.row.title, details: subject.row.subjectRows, s: s)
+                    .scrollContentBackground(.hidden).background(Sime.canvas)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(s.actionClose) { detail = nil }.accessibilityIdentifier("subject_details_close")
+                        }
                     }
-                }
             }.presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $profile) {
@@ -145,12 +145,27 @@ struct NativeAgenda: View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Sime.gap))
                                               : AnyLayout(HStackLayout(alignment: .top, spacing: Sime.gap))
         TimelineView(.everyMinute) { _ in
-            Button { offset = 0; tab = 2 } label: {
-                SchoolDayCard(day: student.day(offset: 0), s: s)
+            let day = student.day(offset: 0)
+            Button { offset = day.tomorrow == nil ? 0 : 1; tab = 2 } label: {
+                SchoolDayCard(day: day, s: s)
             }.buttonStyle(.plain).accessibilityIdentifier("today_lessons")
         }
-        if student.average != nil {
-            Button { tab = 1 } label: { average }.buttonStyle(.plain)
+        if let value = student.average {
+            Button { tab = 1 } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(s.generalAverage).font(.headline)
+                        Text(value).font(.system(size: homeAverageSize, weight: .bold, design: .rounded).monospacedDigit())
+                    }
+                    Spacer(minLength: 0)
+                    if !size.isAccessibilitySize {
+                        Image(systemName: "chart.bar.fill").font(.title)
+                            .frame(width: 56, height: 56)
+                            .background(Sime.canvas.opacity(0.16), in: Circle())
+                    }
+                    Image(systemName: "chevron.right").font(.subheadline.bold())
+                }.foregroundStyle(Sime.canvas).padding(4).panel(Sime.accent)
+            }.buttonStyle(.plain).accessibilityIdentifier("home_average")
         }
         layout {
             Button { tab = 3 } label: {
@@ -182,7 +197,7 @@ struct NativeAgenda: View {
             }.panel()
         }
         heading(s.homeworkPreview, action: s.allHomework) { tab = 4 }
-        assignments(Array(sections[4].rows.prefix(2)))
+        assignments(sections[4].rows)
     }
 
     private func heading(_ title: String, action: String, go: @escaping () -> Void) -> some View {
@@ -278,6 +293,7 @@ struct NativeAgenda: View {
                     }
                 }
                 Text(task.detail).font(.body).textSelection(.enabled)
+                    .accessibilityIdentifier("assignment_\(index)")
             }.panel()
         }
     }
@@ -303,26 +319,23 @@ struct NativeAgenda: View {
             EmptyPanel(symbol: "calendar.badge.checkmark",
                        title: current.total > 0 ? s.absencesNoDetailsTitle : s.noAbsencesTitle)
         } else {
-            Picker(s.tabAbsences, selection: $grouped) {
-                Text(s.absChronological).tag(false)
-                Text(s.absBySubject).tag(true)
-            }.pickerStyle(.segmented).frame(minHeight: 48)
-            if grouped {
-                ForEach(current.groups, id: \.title) { subject in
-                    let group = subject.rows
-                    DisclosureGroup {
-                        attendance(group, showSubject: false)
-                    } label: {
-                        HStack {
-                            Text(subject.title).font(.headline)
-                            Spacer()
-                            Text(String(group.count)).font(.headline.monospacedDigit()).foregroundStyle(Sime.accent)
-                        }.frame(minHeight: 48)
-                    }.panel()
-                }
-            } else {
-                attendance(records, showSubject: true).panel()
+            Text(s.absBySubject).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("absence_groups")
+            ForEach(current.groups, id: \.title) { subject in
+                let group = subject.rows
+                DisclosureGroup {
+                    attendance(group, showSubject: false)
+                } label: {
+                    HStack {
+                        Text(subject.title).font(.headline)
+                        Spacer()
+                        Text(String(group.count)).font(.headline.monospacedDigit()).foregroundStyle(Sime.accent)
+                    }.frame(minHeight: 48)
+                }.panel()
             }
+            Text(s.absChronological).font(.title3.bold()).padding(.top, 10)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("absence_history")
+            attendance(records, showSubject: true).panel()
         }
     }
 
@@ -373,7 +386,10 @@ private struct TabEntrance: ViewModifier {
 }
 
 private struct SubjectList: View {
+    let name: String
     let details: [PreviewRow]
+    @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .largeTitle) private var averageSize: CGFloat = 42
     let s: AppStrings
 
     var body: some View {
@@ -381,31 +397,37 @@ private struct SubjectList: View {
         let teacher = groups[s.subjectTeacherLabel]?.first
         let average = groups[s.subjectAverageEstimate]?.first
         let periods = [s.semester1Marks, s.semester2Marks, s.unknownSemesterMarks]
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                                              : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
         List {
-            if teacher != nil || average != nil {
-                Section {
-                    HStack(alignment: .top, spacing: 16) {
-                        if let teacher {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(s.subjectTeacherLabel).font(.caption).foregroundStyle(Sime.muted)
-                                Text(verbatim: teacher.detail).font(.headline).accessibilityIdentifier("subject_teacher")
+            Section {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(name).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                    if teacher != nil || average != nil {
+                        layout {
+                            if let average {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(s.subjectAverageTitle).font(.subheadline.weight(.medium))
+                                    Text(average.detail)
+                                        .font(.system(size: averageSize, weight: .bold, design: .rounded).monospacedDigit())
+                                        .foregroundStyle(Sime.accent).accessibilityIdentifier("subject_average")
+                                }.layoutPriority(1)
+                            }
+                            if let teacher {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Label(s.subjectTeacherLabel, systemImage: "person.fill")
+                                        .font(.caption).foregroundStyle(Sime.muted)
+                                    Text(verbatim: teacher.detail).font(.headline).accessibilityIdentifier("subject_teacher")
+                                }
                             }
                         }
-                        Spacer(minLength: 0)
-                        if let average {
-                            VStack(alignment: .trailing, spacing: 4) {
-                                Text(s.subjectAverageTitle).font(.caption).foregroundStyle(Sime.muted)
-                                Text(average.detail).font(.title2.bold().monospacedDigit())
-                                    .foregroundStyle(Sime.accent).accessibilityIdentifier("subject_average")
-                            }
-                        }
-                    }.padding(.vertical, 4)
-                }
-            }
+                    }
+                }.padding(.vertical, 6)
+            }.listRowBackground(Sime.tint)
             ForEach(periods, id: \.self) { period in
                 if let marks = groups[period] {
                     Section(period) {
-                        GradeTable(marks: marks, s: s).listRowInsets(EdgeInsets())
+                        GradeTable(marks: marks, s: s)
                     }
                 }
             }
@@ -443,45 +465,41 @@ private struct SubjectList: View {
 private struct GradeTable: View {
     let marks: [PreviewRow]
     let s: AppStrings
-    @ScaledMetric(relativeTo: .body) private var columnWidth: CGFloat = 82
     @State private var selected: Int?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    ForEach(marks.indices, id: \.self) { index in
-                        if index > 0 { Divider() }
-                        if let mark = marks[index].badges.first {
-                            let hasTopic = !(marks[index].caption ?? "").isEmpty
-                            let column = VStack(spacing: 10) {
-                                GradeToken(mark: mark, s: s, prominent: true)
-                                HStack(spacing: 4) {
-                                    Text(mark.date)
-                                    if hasTopic {
-                                        Image(systemName: selected == index ? "chevron.up" : "chevron.down")
-                                            .font(.caption2.bold())
-                                    }
-                                }.font(.caption.weight(.medium)).foregroundStyle(Sime.muted)
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 14)
-                            .frame(minWidth: columnWidth)
-                            .background(selected == index ? Sime.tint : Color.clear)
-                            .contentShape(Rectangle())
-                            if hasTopic {
-                                Button { selected = selected == index ? nil : index } label: { column }
-                                    .buttonStyle(.plain)
-                            } else {
-                                column.accessibilityElement(children: .combine)
-                            }
+        VStack(alignment: .leading, spacing: 12) {
+            MarkFlow {
+                ForEach(marks.indices, id: \.self) { index in
+                    if let mark = marks[index].badges.first {
+                        let hasTopic = !(marks[index].caption ?? "").isEmpty
+                        let chip = VStack(spacing: 5) {
+                            GradeToken(mark: mark, s: s)
+                            HStack(spacing: 2) {
+                                Text(mark.date)
+                                if hasTopic {
+                                    Image(systemName: selected == index ? "chevron.up" : "chevron.down")
+                                        .font(.caption2.bold())
+                                }
+                            }.font(.caption2.weight(.medium)).foregroundStyle(Sime.muted)
+                        }
+                        .frame(minWidth: 48).padding(.vertical, 4)
+                        .background(selected == index ? Sime.tint : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                        .contentShape(Rectangle())
+                        if hasTopic {
+                            Button { selected = selected == index ? nil : index } label: { chip }
+                                .buttonStyle(.plain)
+                        } else {
+                            chip.accessibilityElement(children: .combine)
                         }
                     }
                 }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("grade_table")
             if let selected, marks.indices.contains(selected), let topic = marks[selected].caption {
                 Divider()
-                Text(topic).font(.subheadline).padding(14)
+                Text(topic).font(.subheadline).padding(.vertical, 4)
             }
         }
     }

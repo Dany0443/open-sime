@@ -4,60 +4,116 @@ import OpenSimeShared
 struct SchoolDayCard: View {
     let day: AgendaDay
     let s: AppStrings
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let lessons = day.rows
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label(s.todaysLessons, systemImage: "calendar")
-                Spacer()
-                Text(s.formatLessonCount(count: Int32(lessons.count)))
-                    .opacity(day.unavailable ? 0 : 1)
-                    .accessibilityHidden(day.unavailable)
-                Image(systemName: "chevron.right").accessibilityHidden(true)
-            }.font(.subheadline.weight(.semibold)).foregroundStyle(Sime.accent)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(s.todaysLessons).font(.title3.bold())
+                    Text(day.date).font(.subheadline).foregroundStyle(Sime.muted)
+                }
+                Spacer(minLength: 0)
+                if !day.unavailable && !lessons.isEmpty {
+                    Text(s.formatLessonCount(count: Int32(lessons.count)))
+                        .font(.caption.bold()).foregroundStyle(Sime.accent)
+                }
+                Image(systemName: "chevron.right").font(.caption.bold())
+                    .foregroundStyle(Sime.muted).accessibilityHidden(true)
+            }
 
-            if let focus = day.focus, let lesson = focus.lesson {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Label(focus.live ? s.liveBadge : s.nextBadge, systemImage: focus.live ? "waveform" : "clock")
-                            .font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 5)
-                            .foregroundStyle(Sime.canvas).background(Sime.accent, in: Capsule())
-                        if let countdown = day.countdown {
-                            Text(countdown).font(.subheadline.weight(.medium).monospacedDigit())
-                        }
-                    }
-                    Text(focus.title).font(.title.bold())
-                    Text(["\(lesson.startTime) – \(lesson.endTime)", lesson.room]
-                        .filter { !$0.isEmpty }.joined(separator: "  ·  ")).font(.subheadline.monospacedDigit())
-                }
-                HStack(spacing: 5) {
-                    ForEach(lessons.indices, id: \.self) { index in
-                        let row = lessons[index]
-                        let passed = (row.lesson?.startTime ?? "") < lesson.startTime
-                        Capsule().fill(Sime.accent.opacity(row.live ? 1 : (passed ? 0.65 : 0.19)))
-                            .frame(height: 6)
-                    }
-                }.accessibilityHidden(true)
-                if focus.live, let next = lessons.first(where: { $0.next }) {
-                    HStack(spacing: 6) {
-                        Text(s.nextBadge)
-                        Image(systemName: "arrow.right").font(.caption)
-                        Text(next.title).fontWeight(.semibold)
-                        Spacer(minLength: 0)
-                        Text(next.lesson?.startTime ?? "").monospacedDigit()
-                    }.font(.subheadline)
-                }
-            } else {
-                Text(day.unavailable ? s.timetableDayUnavailable :
-                        (lessons.isEmpty ? s.noLessonsTodayTitle : s.lessonsFinishedToday))
-                    .font(.title3.bold())
-                Text(day.date).font(.subheadline)
+            if day.unavailable {
+                Label(s.timetableUnknown, systemImage: "calendar.badge.exclamationmark")
+                    .foregroundStyle(Sime.muted)
+            } else if let tomorrow = day.tomorrow {
+                Label(lessons.isEmpty ? s.noLessonsTodayTitle : s.lessonsFinishedToday,
+                      systemImage: lessons.isEmpty ? "sun.max.fill" : "checkmark.circle.fill")
+                    .font(.headline).foregroundStyle(Sime.ink).panel(Sime.tint)
+                tomorrowPreview(tomorrow)
+            } else if let focus = day.focus, let lesson = focus.lesson {
+                focusPanel(focus, lesson: lesson)
+                progress(lessons)
+                lessonList(lessons, tomorrow: false)
             }
             if day.stale { Label(s.timetableStale, systemImage: "clock.arrow.circlepath").font(.footnote) }
+        }.panel()
+    }
+
+    private func focusPanel(_ focus: PreviewRow, lesson: LessonItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label(focus.live ? s.liveBadge : s.nextBadge, systemImage: focus.live ? "waveform" : "clock")
+                    .font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 5)
+                    .foregroundStyle(Sime.canvas).background(Sime.accent, in: Capsule())
+                Spacer(minLength: 0)
+                Text("\(lesson.startTime) – \(lesson.endTime)").font(.footnote.weight(.semibold).monospacedDigit())
+            }
+            Text(focus.title).font(.title2.bold())
+            let meta = [lesson.teacherName, lesson.room].filter { !$0.isEmpty }.joined(separator: "  ·  ")
+            if !meta.isEmpty { Text(meta).font(.subheadline) }
+            if let countdown = day.countdown {
+                Label(countdown, systemImage: "timer").font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(Sime.accent)
+            }
+        }.foregroundStyle(Sime.ink).panel(Sime.tint)
+    }
+
+    private func progress(_ rows: [PreviewRow]) -> some View {
+        let duration = rows.reduce(0) { $0 + Int($1.duration) }
+        return GeometryReader { bounds in
+            let width = max(0, bounds.size.width - CGFloat(rows.count - 1) * 4)
+            HStack(spacing: 4) {
+                ForEach(rows.indices, id: \.self) { index in
+                    let row = rows[index]
+                    let segment = width * CGFloat(row.duration) / CGFloat(max(1, duration))
+                    Capsule().fill(Sime.tint)
+                        .frame(width: segment)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Sime.accent).frame(width: segment * CGFloat(row.progress))
+                        }
+                }
+            }
+        }.frame(height: 7).accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func tomorrowPreview(_ tomorrow: AgendaDay) -> some View {
+        Text(s.tomorrow).font(.headline)
+        if tomorrow.unavailable {
+            Text(s.tomorrowUnknown).font(.subheadline).foregroundStyle(Sime.muted)
+        } else if tomorrow.rows.isEmpty {
+            Label(s.tomorrowFree, systemImage: "sun.max").foregroundStyle(Sime.forest)
+        } else {
+            lessonList(tomorrow.rows, tomorrow: true)
         }
-        .foregroundStyle(Sime.ink)
-        .padding(4).panel(Sime.tint)
+    }
+
+    private func lessonList(_ rows: [PreviewRow], tomorrow: Bool) -> some View {
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                                              : AnyLayout(HStackLayout(spacing: 10))
+        return VStack(spacing: 10) {
+            ForEach(rows.indices, id: \.self) { index in
+                let row = rows[index]
+                if let lesson = row.lesson {
+                    let live = !tomorrow && row.live
+                    let next = !tomorrow && row.next
+                    layout {
+                        Text(tomorrow ? "\(lesson.startTime) – \(lesson.endTime)" : lesson.startTime)
+                            .font(.footnote.monospacedDigit()).foregroundStyle(live ? Sime.accent : Sime.muted)
+                        Text(row.title).font(.subheadline.weight(live || next ? .bold : .regular))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if live {
+                            Image(systemName: "waveform").accessibilityLabel(s.liveBadge)
+                        } else if next {
+                            Text(s.nextBadge).font(.caption.bold()).foregroundStyle(Sime.accent)
+                        } else if !lesson.room.isEmpty && !tomorrow {
+                            Text(lesson.room).font(.caption).foregroundStyle(Sime.muted)
+                        }
+                    }
+                    .foregroundStyle(live ? Sime.accent : Color.primary)
+                }
+            }
+        }
     }
 }
 

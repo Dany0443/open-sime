@@ -11,6 +11,16 @@ final class OpenSimeUITests: XCTestCase {
         #endif
     }
 
+    func testRestorationDoesNotExposeLoginOrWelcome() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-HoldStartup", "-onboarded", "YES"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["startup_title"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["auth_submit_btn"].exists)
+        XCTAssertFalse(app.buttons["onboarding_action_next"].exists)
+        preview("startup", in: app)
+    }
+
     func testOnboardingReachesLoginAndRejectsEmptyInput() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -98,7 +108,17 @@ final class OpenSimeUITests: XCTestCase {
             }
             checkHeader("Home")
             XCTAssertTrue(app.buttons["today_lessons"].waitForExistence(timeout: 5))
-            if key == "sample-student-7a" { preview("home", in: app) }
+            if key == "sample-student-7a" {
+                XCTAssertTrue(app.buttons["home_average"].exists)
+                preview("home", in: app)
+                let lastTask = elements.matching(identifier: "assignment_2").firstMatch
+                for _ in 0..<6 {
+                    if lastTask.exists && lastTask.isHittable { break }
+                    app.swipeUp()
+                }
+                XCTAssertTrue(lastTask.isHittable)
+                preview("tasks", in: app)
+            }
             tabs["Timetable"].tap()
             let date = app.staticTexts["schedule_date"]
             XCTAssertTrue(date.waitForExistence(timeout: 5))
@@ -112,9 +132,14 @@ final class OpenSimeUITests: XCTestCase {
             if key == "sample-student-7a" {
                 preview("homework", in: app)
                 tabs["Absences"].tap()
+                let groups = app.staticTexts["absence_groups"]
+                let history = app.staticTexts["absence_history"]
+                XCTAssertTrue(groups.waitForExistence(timeout: 5))
+                XCTAssertFalse(app.buttons["By subject"].exists)
                 preview("absences", in: app)
-                app.buttons["By subject"].tap()
-                preview("grouped", in: app)
+                if !history.exists || !history.isHittable { app.swipeUp() }
+                XCTAssertTrue(history.waitForExistence(timeout: 5))
+                preview("history", in: app)
             }
             tabs["Timetable"].tap()
             XCTAssertEqual(date.label, tomorrow)
@@ -129,7 +154,9 @@ final class OpenSimeUITests: XCTestCase {
             let teacherName = app.staticTexts["subject_teacher"]
             XCTAssertTrue(teacherName.waitForExistence(timeout: 5))
             XCTAssertEqual(teacherName.label, teacher)
-            XCTAssertTrue(app.staticTexts["subject_average"].exists)
+            let average = app.staticTexts["subject_average"]
+            XCTAssertTrue(average.exists)
+            XCTAssertLessThan(average.frame.midX, teacherName.frame.midX)
             XCTAssertTrue(elements.matching(identifier: "grade_table").firstMatch.exists)
             XCTAssertFalse(app.staticTexts["Estimate"].exists)
             if key == "sample-student-7a" { preview("subject", in: app) }

@@ -43,6 +43,7 @@ final class AgendaStore: ObservableObject {
     @Published private(set) var busy = false
     @Published var error: String?
     @Published var settings = false
+    @Published private(set) var starting = true
     private var started = false
     private(set) var language: String
     var languages: [AppLanguage] { ["ro", "ru", "en"].map { session.strings(language: $0).language } }
@@ -58,11 +59,12 @@ final class AgendaStore: ObservableObject {
     func start() async {
         guard !started else { return }
         started = true
+        defer { starting = false }
         if defaults.bool(forKey: "signedOut") {
             await logout()
         } else if defaults.bool(forKey: "onboarded") {
-            route = .login
             await load { session.restore(language: language, completion: $0) }
+            if page == nil { route = .login }
         }
     }
 
@@ -145,7 +147,16 @@ private struct MobileRoot: View {
 
     private var live: some View {
         Group {
-            if let page = store.page {
+            if store.starting {
+                VStack(spacing: 20) {
+                    BrandMark(size: 96)
+                    Text(store.labels.appTitle).font(.largeTitle.bold())
+                        .accessibilityIdentifier("startup_title")
+                    ProgressView().tint(Sime.accent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Sime.canvas.ignoresSafeArea())
+            } else if let page = store.page {
                 NativeAgenda(student: page.student)
                     .id(page.student.studentKey)
             } else {
@@ -169,11 +180,16 @@ private struct MobileRoot: View {
         }
         .disabled(store.busy)
         .overlay {
-            if store.busy {
+            if store.busy && !store.starting {
                 ProgressView().padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
             }
         }
-        .task { await store.start() }
+        .task {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-HoldStartup") { return }
+            #endif
+            await store.start()
+        }
         .alert(store.error ?? "", isPresented: Binding(
             get: { store.error != nil && (store.page != nil || store.route == .signedOut) },
             set: { if !$0 { store.error = nil } }
