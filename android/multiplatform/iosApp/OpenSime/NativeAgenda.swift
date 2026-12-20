@@ -59,8 +59,18 @@ struct NativeAgenda: View {
         }
         .sheet(item: $detail) { subject in
             NavigationStack {
+                let details = subject.row.subjectRows
                 List {
-                    rows(subject.row.subjectRows, empty: s.subjectNoRelatedData)
+                    if let teacher = details.first, teacher.title == s.subjectTeacherLabel {
+                        Section(teacher.title) {
+                            Text(verbatim: teacher.detail)
+                                .font(.headline)
+                                .accessibilityIdentifier("subject_teacher")
+                        }
+                        rows(Array(details.dropFirst()), empty: s.subjectNoRelatedData)
+                    } else {
+                        rows(details, empty: s.subjectNoRelatedData)
+                    }
                 }
                 .navigationTitle(subject.row.title)
                 .toolbar {
@@ -248,18 +258,18 @@ struct NativeAgenda: View {
         if values.isEmpty { Text(empty) }
         ForEach(values.indices, id: \.self) { index in
             let row = values[index]
-            if !row.opensSubject {
-                AgendaRow(row: row)
-            } else {
-                Button { detail = Subject(row: row) } label: {
-                    HStack {
-                        AgendaRow(row: row)
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tint)
+            Group {
+                if row.opensSubject {
+                    Button { detail = Subject(row: row) } label: {
+                        HStack {
+                            AgendaRow(row: row).foregroundStyle(.primary)
+                            Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
+                        }.contentShape(Rectangle())
                     }
+                    .accessibilityIdentifier("subject_card_\(row.title)")
+                } else {
+                    AgendaRow(row: row)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("subject_card_\(row.title)")
             }
         }
     }

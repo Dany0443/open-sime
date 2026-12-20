@@ -70,13 +70,15 @@ final class OpenSimeUITests: XCTestCase {
             tabs["Timetable"].tap()
             XCTAssertEqual(date.label, tomorrow)
             tabs["Grades"].tap()
-            let math = elements.matching(identifier: "subject_card_Matematica").firstMatch
+            let math = app.buttons["subject_card_Matematica"]
             XCTAssertTrue(math.waitForExistence(timeout: 5))
             math.tap()
 
-            let expected = elements.matching(NSPredicate(format: "label CONTAINS %@", teacher))
+            XCTAssertTrue(app.buttons["subject_details_close"].waitForExistence(timeout: 5))
+            let teacherName = app.staticTexts["subject_teacher"]
+            XCTAssertTrue(teacherName.waitForExistence(timeout: 5))
+            XCTAssertEqual(teacherName.label, teacher)
             let unexpected = elements.matching(NSPredicate(format: "label CONTAINS %@", otherTeacher))
-            XCTAssertTrue(expected.firstMatch.waitForExistence(timeout: 5))
             XCTAssertFalse(unexpected.firstMatch.exists)
         }
 

@@ -74,7 +74,7 @@ final class AgendaStore: ObservableObject {
         await load { session.logout(language: language, completion: $0) }
     }
 
-    private func load(_ operation: (@escaping (NativeResult) -> Void) -> Void) async {
+    private func load(_ operation: (@escaping @Sendable (NativeResult) -> Void) -> Void) async {
         guard !busy else { return }
         busy = true
         error = nil
