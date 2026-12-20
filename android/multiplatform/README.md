@@ -51,18 +51,20 @@ suite on a fresh instance or restore a clean snapshot between runs.
 
 ## iOS preview
 
-SwiftUI opens the selected sample student in a Compose view controller. Home, Grades,
+The iOS app opens onboarding or a remembered session in Compose. The Debug launch
+argument `-OfflineSamples` opens a separate SwiftUI picker for synthetic students. Home, Grades,
 Timetable, Absences, Homework, profile, settings and subject details reuse Android's
 screen sources. The temporary `apple-presentation.gradle.kts` adapter removes
 Android-only services including the APK updater. Review those boundaries when changing
 the shipping screens. The sample clock uses each student's reference values.
-It has no live sign-in, network access or local credential store. The build extracts
+The live flow uses an ephemeral URLSession and optional device-only Keychain credentials.
+Only verified dashboard content is mapped into the app. Missing semester reports and
+calendar ranges still require the Android client's additional AJAX steps. The build extracts
 the shared catalog from Android's `AppStrings.kt`.
 The `splitStrings` task also keeps the Android exception mapper in `:app`. If the
 catalog is reorganized, review the boundaries in that task.
 The preview's Kotlin presentation and tests also run on the JVM through
 `:shared:testAndroidHostTest`. Foundation still needs testing on an Apple simulator.
-Login and onboarding compile on iOS, pending portal integration.
 The iOS parser uses Ksoup to run the existing Jsoup selectors on Kotlin/Native.
 The `apple-portal.gradle.kts` task adapts the Android parser sources and packages
 sanitized fixtures only in tests. Host tests use the Android school clock and
@@ -86,7 +88,8 @@ before compiling Swift.
 
 Run `./build_ios.sh check` on Apple Silicon. This runs the Kotlin simulator tests, opens
 the SwiftUI app in an Xcode UI test, and verifies that two students see different teachers
-for the same subject. It then builds an unsigned device archive and checks its ARM64 executable.
+for the same subject. It then checks the ARM64 device archive and packages
+`build/ios/OpenSime-unsigned.ipa` for inspection. Installation requires signing.
 Set `IOS_DESTINATION` to an installed simulator destination if the default iPhone 16 is
 unavailable. Use `xcrun simctl list devices available` to find one.
 

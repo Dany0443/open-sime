@@ -33,7 +33,7 @@ jobs:
     name: Run iOS tests and archive the iPhone app
     needs: android
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 65
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
       IOS_DESTINATION: platform=iOS Simulator,name=iPhone 16,OS=18.5
@@ -45,6 +45,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Allocate heap for Kotlin Native release linking
+        run: |
+          mkdir -p "$HOME/.gradle"
+          echo 'org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8' >> "$HOME/.gradle/gradle.properties"
+          echo 'org.gradle.workers.max=2' >> "$HOME/.gradle/gradle.properties"
       - name: Confirm Apple toolchain
         run: |
           xcodebuild -version

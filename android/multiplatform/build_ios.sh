@@ -32,6 +32,13 @@ case "${1:-simulator}" in
             -destination "${IOS_DESTINATION:-platform=iOS Simulator,name=iPhone 16,OS=latest}" \
             -parallel-testing-enabled NO test
         device_archive "$out/Unsigned.xcarchive" CODE_SIGNING_ALLOWED=NO
+        # Exercise the IPA layout on CI without an Apple signing identity.
+        stage=$(mktemp -d "$out/unsigned.XXXXXX")
+        mkdir "$stage/Payload"
+        ditto "$out/Unsigned.xcarchive/Products/Applications/OpenSime.app" "$stage/Payload/OpenSime.app"
+        ditto -c -k --keepParent "$stage/Payload" "$stage/OpenSime-unsigned.ipa"
+        unzip -tqq "$stage/OpenSime-unsigned.ipa" 'Payload/OpenSime.app/Info.plist' 'Payload/OpenSime.app/OpenSime'
+        mv "$stage/OpenSime-unsigned.ipa" "$out/OpenSime-unsigned.ipa"
         ;;
     ipa)
         : "${DEVELOPMENT_TEAM:?Set the Apple developer team identifier}"
