@@ -6,7 +6,8 @@ import md.sime.opensime.core.portal.SimpleJson
 /** Versioned explicit schema; no reflection or executable object deserialization. */
 internal object SnapshotCodec {
     fun encode(snapshot: StudentAgendaSnapshot): ByteArray = json(encodeStudentAgendaSnapshot(snapshot)).toByteArray(Charsets.UTF_8)
-    fun decode(bytes: ByteArray): StudentAgendaSnapshot = decodeStudentAgendaSnapshot(SimpleJson.parse(bytes.toString(Charsets.UTF_8)))
+    fun decode(bytes: ByteArray): StudentAgendaSnapshot =
+        decodeStudentAgendaSnapshot(SimpleJson.parse(bytes.toString(Charsets.UTF_8))).withClassDescriptors()
     private fun json(value: Any?): String = when (value) {
         null -> "null"
         is String -> SimpleJson.quoteString(value)

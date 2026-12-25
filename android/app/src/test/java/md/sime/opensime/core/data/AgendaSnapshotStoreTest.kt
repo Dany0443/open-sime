@@ -31,6 +31,24 @@ class AgendaSnapshotStoreTest {
     )
 
     @Test
+    fun `legacy numeric personal development codes do not change the restored average`() {
+        val math = snapshot.subjectSummaries.first()
+        val name = "Dezvoltare Personala"
+        val codes = listOf(1, 5, 8).mapIndexed { index, value ->
+            math.marks.first().copy(id = "code-$index", subject = name, value = MarkValue.Numeric(value))
+        }
+        val legacy = snapshot.copy(
+            student = snapshot.student.copy(className = "12A"),
+            recentMarks = codes,
+            subjectSummaries = listOf(math, math.copy(subject = name, marks = codes)),
+        )
+        val restored = SnapshotCodec.decode(SnapshotCodec.encode(legacy))
+        assertEquals(math.resolveProvisionalSemesterAverage(1), restored.resolveProvisionalGeneralAverage())
+        assertTrue(restored.recentMarks.all { it.value is MarkValue.Other })
+        assertNull(restored.subjectSummaries.last().resolveProvisionalSemesterAverage(1))
+    }
+
+    @Test
     fun `legacy snapshots retain grades but do not gain academic evidence`() {
         val encoded = SnapshotCodec.encode(snapshot).toString(Charsets.UTF_8)
         val legacy = encoded.replace(",\"semesterEvidence\":{}", "")

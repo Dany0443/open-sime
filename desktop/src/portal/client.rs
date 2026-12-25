@@ -653,7 +653,9 @@ impl<H: PortalHttp, D: GradeDocuments> PortalClient<H, D> {
             ReportSource::Inline(rows) => rows,
             ReportSource::Ajax(fields) => {
                 let response = self.ajax(page, &fields, AjaxKind::Report)?;
-                self.documents.report_rows(&response.body, period)?
+                let mut rows = self.documents.report_rows(&response.body, period)?;
+                super::documents::classify_ajax_subjects(&page.response.body, &mut rows);
+                rows
             }
             ReportSource::Unavailable => return Err(SessionError::IncompleteDashboard),
         };

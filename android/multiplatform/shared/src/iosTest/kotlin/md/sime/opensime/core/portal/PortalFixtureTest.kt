@@ -1,6 +1,9 @@
 package md.sime.opensime.core.portal
 
+import md.sime.opensime.PreviewStudent
 import md.sime.opensime.PreviewTestCase
+import md.sime.opensime.core.i18n.AppStringCatalog
+import md.sime.opensime.core.model.GradeBand
 import md.sime.opensime.core.model.StudentId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -10,6 +13,26 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 
 class PortalFixtureTest {
+    @PreviewTestCase
+    fun personalDevelopmentDescriptorsRemainVisibleWithoutAnAverage() {
+        val dashboard = fixture("dashboard_student_a_sanitized")
+            .replace("Matematica", "DEZVOLTARE  PERSONALA")
+        for (group in listOf("9B", "12A")) {
+            val snapshot = SimePortalParser.toStudentAgendaSnapshot(
+                SimePortalParser.parseFullPortal(dashboard.replace("10A", group), "2026-10-26"),
+                "2026-10-26", "08:55", StudentId("ID_101"),
+            )
+            check(snapshot.resolveProvisionalGeneralAverage() == null)
+            val labels = AppStringCatalog.ro
+            val student = PreviewStudent(snapshot.copy(gradesCoverageComplete = true), labels)
+            check(student.average == null)
+            val subject = student.sections.single { it.title == labels.tabMarks }.rows.single()
+            check(subject.subjectRows.none { it.title == labels.subjectAverageEstimate })
+            check(subject.badges.map { it.value }.toSet() == setOf("10", "8"))
+            check(subject.badges.all { it.band == GradeBand.NONE })
+        }
+    }
+
     private class OfflineServices : AppleServices {
         val nextPage = CompletableDeferred<PortalResult>()
         var requests = 0

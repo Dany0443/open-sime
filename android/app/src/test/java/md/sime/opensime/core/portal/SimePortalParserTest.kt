@@ -22,6 +22,29 @@ import org.junit.Test
  */
 class SimePortalParserTest {
 
+    @Test fun `personal development codes are descriptors only for grades nine and twelve`() {
+        val html = SimePortalFixtures.readFixture(SimePortalFixtures.DASHBOARD_STUDENT_A_HTML)
+            .replace("Matematica", "Dezvoltare personală")
+            .replace(">10</span>", ">1</span>")
+        fun read(group: String) = SimePortalParser.toStudentAgendaSnapshot(
+            SimePortalParser.parseFullPortal(html.replace("10A", group), "2026-10-26"),
+            "2026-10-26", "08:55", StudentId("ID_101"),
+        )
+        for (group in listOf("9A", "12 B", "IX-a", "Clasa a XII-a")) {
+            val snapshot = read(group)
+            assertNull(snapshot.resolveProvisionalGeneralAverage())
+            val subject = snapshot.subjectSummaries.single()
+            assertEquals(SubjectScale.DESCRIPTOR, subject.scale)
+            assertNull(subject.resolveProvisionalSemesterAverage(1))
+            assertEquals(setOf("1", "8"), subject.marks.map { it.value.displayText }.toSet())
+            assertTrue(subject.marks.all { it.value is MarkValue.Other })
+            assertTrue(snapshot.recentMarks.first().value is MarkValue.Other)
+        }
+        for (group in listOf("8A", "10A", "11B", "19A", "XIII", "")) {
+            assertEquals(4.5, read(group).resolveProvisionalGeneralAverage()!!.value, 0.0)
+        }
+    }
+
     @Test fun `unscoped marks remain unknown when dashboard has current semester`() {
         val page = SimePortalParser.parseFullPortal("""
             <input id="P1_SEMESTER_NUMBER" value="2">

@@ -12,6 +12,7 @@ plugins {
 val portable = listOf(
     "core/data/AgendaRepository.kt",
     "core/data/SampleAgendaRepository.kt",
+    "core/model/ClassDescriptors.kt",
     "core/update/ReleaseNotes.kt",
     "feature/subjects/SubjectDetailsData.kt",
 ).map { "md/sime/opensime/$it" }

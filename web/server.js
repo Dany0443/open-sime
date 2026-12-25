@@ -586,9 +586,13 @@ function normalizeSubjectName(raw) {
   return s;
 }
 
-function getSubjectScale(subjectName) {
+function getSubjectScale(subjectName, className = null) {
   const norm = normalizeSubjectName(subjectName);
   if (!norm) return null;
+  if (/^dezvoltarea? personala:?$/.test(norm) &&
+      /^(?:clasa\s+)?(?:a\s+)?(?:(?:9|12)(?![0-9])|(?:ix|xii)(?![0-9ivx]))/i.test((className || "").trim())) {
+    return "descriptor";
+  }
   for (const entry of SUBJECT_SCALE_REGISTRY) {
     if (norm.includes(entry.stem)) {
       return entry.scale;
@@ -776,8 +780,16 @@ function parseCombinedReportFromRoot($, root, annualMap = new Map()) {
   return { sem1, sem2, annualMap };
 }
 
+function descriptorMark(mark) {
+  return { ...mark, label: mark.label || String(mark.value ?? mark.raw ?? ""), kind: "descriptor", value: null };
+}
+
+function classifyRecentGrades(grades, className) {
+  return grades.map(mark => getSubjectScale(mark.subject, className) === "descriptor" ? descriptorMark(mark) : mark);
+}
+
 // Merges per-semester reports into a full gradebook ("Reusita") with discipline marks, Sem 1/Sem 2 averages, and annual average
-function buildCatalog(reports, annualMap = new Map()) {
+function buildCatalog(reports, annualMap = new Map(), className = null) {
   const subjects = new Map();
   for (const { semester, report } of reports) {
     for (const [name, entry] of report) {
@@ -808,6 +820,14 @@ function buildCatalog(reports, annualMap = new Map()) {
     }
   }
   const list = [...subjects.values()].map((s) => {
+    const scale = getSubjectScale(s.subject, className);
+    if (scale === "descriptor") {
+      for (const semester of s.semesters) {
+        semester.marks = semester.marks.map(descriptorMark);
+        semester.average = null;
+        semester.officialAverage = null;
+      }
+    }
     s.semesters.sort((a, b) => a.semester - b.semester);
     const sem1 = s.semesters.find((x) => x.semester === 1) || null;
     const sem2 = s.semesters.find((x) => x.semester === 2) || null;
@@ -830,11 +850,10 @@ function buildCatalog(reports, annualMap = new Map()) {
     const marks = numericMarks.length ? numericMarks : markDetails.map((m) => m.label || m.value);
     const official = s.semesters.map((x) => x.officialAverage).filter((v) => v !== null);
     const computedAverage = numericMarks.length ? mean(numericMarks) : (official.length ? mean(official) : null);
-    const explicitAnnual = annualMap instanceof Map ? (annualMap.get(s.subject) ?? null) : null;
+    const explicitAnnual = scale !== "descriptor" && annualMap instanceof Map ? (annualMap.get(s.subject) ?? null) : null;
     const annualAverage =
       explicitAnnual ?? (sem1Average !== null && sem2Average !== null ? mean([sem1Average, sem2Average]) : computedAverage);
     const average = computedAverage ?? annualAverage;
-    const scale = getSubjectScale(s.subject);
     return {
       ...s,
       discipline: s.subject,
@@ -1464,7 +1483,7 @@ function parseFullPortal(html, today = todayChisinau(), { extraReports = [], ext
     }
     for (const [semester, report] of bySem) reports.push({ semester, report });
   }
-  const catalog = buildCatalog(reports, annualMap);
+  const catalog = buildCatalog(reports, annualMap, metadata.className);
   const averages = catalog.subjects
     .filter((s) => s.average !== null)
     .map((s) => ({ subject: s.subject, average: s.average }));
@@ -1486,7 +1505,7 @@ function parseFullPortal(html, today = todayChisinau(), { extraReports = [], ext
     student,
     students,
     metadata,
-    grades,
+    grades: classifyRecentGrades(grades, metadata.className),
     reusita: catalog,
     catalog,
     averages,
@@ -2478,7 +2497,8 @@ class SimeClient {
   getLatestGrades(studentId) {
     return this.withRetry(async () => {
       const page = await this.loadStudent(studentId);
-      return parseRecentGrades(getInputValue(page.$, ITEM_LAST_EVALS), parseCurrentSemester(page.$));
+      const grades = parseRecentGrades(getInputValue(page.$, ITEM_LAST_EVALS), parseCurrentSemester(page.$));
+      return classifyRecentGrades(grades, parseStudentMetadata(page.$).className);
     });
   }
 
@@ -2502,7 +2522,7 @@ class SimeClient {
         reports.push({ semester: region.semester, report: parseSemesterReport(await this.ajax(page, ajaxId)) });
       }
       if (!reports.length) throw new SimeParseError("Semester report regions not found on the dashboard");
-      return buildCatalog(reports);
+      return buildCatalog(reports, new Map(), data.metadata.className);
     });
   }
 

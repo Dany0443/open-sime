@@ -15,6 +15,7 @@ import md.sime.opensime.core.model.SubjectMarksSummary
 import md.sime.opensime.core.model.SubjectScale
 import md.sime.opensime.core.model.TeacherItem
 import md.sime.opensime.core.model.parseHmToMinutes
+import md.sime.opensime.core.model.withClassDescriptors
 import md.sime.opensime.core.portal.SimeDomHelpers.getInputValue
 import md.sime.opensime.core.portal.SimeDomHelpers.parseFragment
 import md.sime.opensime.core.portal.SimeDomHelpers.parseHtml
@@ -229,7 +230,7 @@ internal object SimePortalSnapshotMapper {
             },
             sem1AbsenceSummary = sem1Summary,
             sem2AbsenceSummary = sem2Summary,
-        )
+        ).withClassDescriptors()
         return if (expectedStudentId != null) {
             snapshot.verifyStudentOwnership(expectedStudentId)
         } else {

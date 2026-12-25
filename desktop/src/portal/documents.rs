@@ -792,6 +792,48 @@ fn report(
     }
 }
 
+fn personal_development(subject: &str) -> bool {
+    let label = subject.trim().trim_end_matches(':').to_lowercase();
+    let mut words = label.split_whitespace();
+    matches!(words.next(), Some("dezvoltare" | "dezvoltarea"))
+        && matches!(words.next(), Some("personală" | "personala"))
+        && words.next().is_none()
+}
+
+fn uses_personal_descriptors(doc: &Html) -> bool {
+    let Some(class) = input(doc, "P1_CLASS_NAME") else {
+        return false;
+    };
+    let class = class.trim().to_ascii_lowercase();
+    let class = class.strip_prefix("clasa ").unwrap_or(&class).trim_start();
+    let class = class.strip_prefix("a ").unwrap_or(class).trim_start();
+    let numeric = class.split(|c: char| !c.is_ascii_digit()).next();
+    let roman = class
+        .split(|c: char| !matches!(c, 'i' | 'v' | 'x' | '0'..='9'))
+        .next();
+    matches!(numeric, Some("9" | "12")) || matches!(roman, Some("ix" | "xii"))
+}
+
+fn classify_subjects(doc: &Html, rows: &mut [Subject]) {
+    if !uses_personal_descriptors(doc) {
+        return;
+    }
+    for subject in rows.iter_mut().filter(|s| personal_development(&s.label)) {
+        subject.scale = Scale::Descriptor;
+        subject.reported_average = None;
+        for mark in &mut subject.marks {
+            mark.value = Grade::Other;
+        }
+    }
+}
+
+// AJAX rows carry no class. Use the verified dashboard that supplied this report.
+pub(super) fn classify_ajax_subjects(dashboard: &str, rows: &mut [Subject]) {
+    if rows.iter().any(|s| personal_development(&s.label)) {
+        classify_subjects(&Html::parse_document(dashboard), rows);
+    }
+}
+
 fn inline_report(doc: &Html, period: Period, number: u8) -> Option<Vec<Subject>> {
     // UNVERIFIED alternate IDs match the explicit semester regions in Android.
     for id in [
@@ -870,9 +912,10 @@ impl GradeDocuments for Documents {
     fn semester_sources(&self, body: &str) -> [Result<ReportSource, SessionError>; 2] {
         let doc = Html::parse_document(body);
         [(Period::First, 1), (Period::Second, 2)].map(|(period, number)| {
-            if let Some(rows) = inline_report(&doc, period, number)
+            if let Some(mut rows) = inline_report(&doc, period, number)
                 .or_else(|| unique_report(&doc, period, &COMBINED_COLUMNS[usize::from(number - 1)]))
             {
+                classify_subjects(&doc, &mut rows);
                 return Ok(ReportSource::Inline(rows));
             }
             match report_plugin(&doc, number) {
@@ -885,7 +928,9 @@ impl GradeDocuments for Documents {
     fn unassigned_report(&self, body: &str) -> Option<Vec<Subject>> {
         let doc = Html::parse_document(body);
         // A unique grade table without period evidence can still supply marks.
-        unique_report(&doc, Period::Unknown, &SEMESTER_COLUMNS)
+        let mut rows = unique_report(&doc, Period::Unknown, &SEMESTER_COLUMNS)?;
+        classify_subjects(&doc, &mut rows);
+        Some(rows)
     }
 
     fn report_rows(&self, body: &str, period: Period) -> Result<Vec<Subject>, SessionError> {
@@ -931,6 +976,13 @@ impl OverviewDocuments for Documents {
             rows: input(&doc, "P1_JSON_ABSENCES").and_then(absences),
         };
         attendance.assign_unambiguous_period();
+        let mut inline_grades = [
+            inline_report(&doc, Period::First, 1),
+            inline_report(&doc, Period::Second, 2),
+        ];
+        for rows in inline_grades.iter_mut().flatten() {
+            classify_subjects(&doc, rows);
+        }
         Ok(ParsedOverview {
             raw_student: field("P1_ELEVE_ID").ok_or(INCOMPLETE)?,
             data: Overview {
@@ -948,11 +1000,9 @@ impl OverviewDocuments for Documents {
                     enrollment_status: field("P1_STATUS").or_else(|| field("P1_ELEVE_STATUS")),
                 },
                 current_period: period,
-                inline_grades: [
-                    inline_report(&doc, Period::First, 1),
-                    inline_report(&doc, Period::Second, 2),
-                ],
-                recent_grades: input(&doc, "P1_LAST_3_EVAL_LIST").and_then(recent),
+                inline_grades,
+                recent_grades: input(&doc, "P1_LAST_3_EVAL_LIST")
+                    .and_then(|raw| recent(raw, uses_personal_descriptors(&doc))),
                 homework: input(&doc, "P1_HOMEWORK").and_then(homework),
                 attendance,
                 has_cached_sections: false,
@@ -996,7 +1046,7 @@ fn homework(raw: &str) -> Option<Vec<Homework>> {
     (!rows.is_empty()).then_some(rows)
 }
 
-fn recent(raw: &str) -> Option<Vec<RecentGrade>> {
+fn recent(raw: &str, personal_descriptors: bool) -> Option<Vec<RecentGrade>> {
     let doc = Html::parse_fragment(raw);
     let rows = doc
         .select(&selector("li"))
@@ -1025,7 +1075,9 @@ fn recent(raw: &str) -> Option<Vec<RecentGrade>> {
                 }
             };
             let token = parse_token(&value)?;
-            let value = if descriptor_subject(&subject) {
+            let value = if descriptor_subject(&subject)
+                || (personal_descriptors && personal_development(&subject))
+            {
                 Grade::Other
             } else {
                 token.value

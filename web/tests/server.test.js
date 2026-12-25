@@ -458,6 +458,32 @@ const SAMPLE_PORTAL_HTML =
   ]) +
   "</script>";
 
+test("Personal development descriptors stay visible but never lower averages in grades 9 and 12", () => {
+  const subject = "Dezvoltare personală";
+  const report = parseSemesterReport(SAMPLE_PORTAL_HTML.replaceAll("Matematica", subject)
+    .replace(">10</span>", ">1</span>").replace("10,00", "1,00"));
+  const read = (group) => parseFullPortal(SAMPLE_PORTAL_HTML.replace("11B", group)
+    .replace("Matematica: 10", "DEZVOLTARE  PERSONALA: 5"), TODAY, {
+    extraReports: [{ semester: 1, report }, { semester: 2, report }],
+  });
+  for (const group of ["9A", "12 B", "IX-a", "Clasa a XII-a"]) {
+    const data = read(group);
+    assert.equal(data.generalAverage, 10);
+    assert.equal(data.catalog.sem1GeneralAverage, 10);
+    assert.equal(data.catalog.sem2GeneralAverage, null);
+    assert.equal(data.catalog.annualGeneralAverage, 10);
+    const row = data.catalog.subjects.find(s => s.subject === subject);
+    assert.equal(row.scale, "descriptor");
+    assert.equal(row.average, null);
+    assert.deepEqual(row.marks, ["1", "1"]);
+    assert.equal(data.grades[0].kind, "descriptor");
+    assert.equal(data.grades[0].label, "5");
+  }
+  for (const group of ["8A", "10A", "11B", "19A", "XIII", ""]) {
+    assert.equal(read(group).generalAverage, 5.5);
+  }
+});
+
 test("parseFullPortal bundles all portal sections in a single Cheerio pass", () => {
   const full = parseFullPortal(SAMPLE_PORTAL_HTML, TODAY);
   assert.equal(full.student.id, "101");

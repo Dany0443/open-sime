@@ -499,6 +499,49 @@ fn timetable_and_grade_fixtures_retain_details() {
 }
 
 #[test]
+fn personal_development_depends_on_the_students_class() {
+    let dashboard = fixture!("dashboard_student_a_sanitized.html")
+        .replace("Matematica", "Dezvoltare personală")
+        .replace(">10</span>", ">1</span>");
+    for class in ["9A", "12 B", "IX-a", "Clasa a XII-a"] {
+        let page = dashboard.replace("10A", class);
+        let overview = Documents.overview(&page).unwrap().data;
+        let recent = overview.recent_grades.unwrap();
+        assert!(matches!(recent[0].mark.value, Grade::Other));
+        let [Ok(ReportSource::Inline(rows)), _] = Documents.semester_sources(&page) else {
+            panic!("missing first semester");
+        };
+        for subjects in [&rows, overview.inline_grades[0].as_ref().unwrap()] {
+            assert!(matches!(subjects[0].scale, Scale::Descriptor));
+            assert!(
+                subjects[0]
+                    .marks
+                    .iter()
+                    .all(|m| matches!(m.value, Grade::Other))
+            );
+            assert!(subjects[0].marks.iter().any(|m| m.label == "1"));
+            assert!(
+                open_sime_desktop::subject::provisional_general_average(
+                    Period::First,
+                    [Some(subjects), None, None]
+                )
+                .is_none()
+            );
+        }
+    }
+    for class in ["8A", "10A", "11B", "19A", "XIII", ""] {
+        let data = Documents
+            .overview(&dashboard.replace("10A", class))
+            .unwrap()
+            .data;
+        assert!(matches!(
+            data.inline_grades[0].as_ref().unwrap()[0].scale,
+            Scale::Numeric
+        ));
+    }
+}
+
+#[test]
 fn descriptor_codes_stay_neutral_even_when_they_fit_the_numeric_scale() {
     let html = fixture!("report_sem1_marks_theses_qualifiers.html")
         .replace("Educație pentru societate", "EDUCAŢIA  PENTRU SOCIETATE")
@@ -904,6 +947,7 @@ fn check_two_student_dashboards(friendly: bool) {
     let one_absence = serde_json::json!([events[1]]).to_string();
     let teachers_next_week = calendar.replace("2026-10-24", "2026-11-02");
     let a_dashboard = fixture!("dashboard_student_a_sanitized.html")
+        .replace("10A", "12A")
         .replace(
             "id=\"pFlowId\" name=\"p_flow_id\" value=\"104\"",
             "name=\"p_flow_id\" value=\"105\"",
@@ -920,7 +964,10 @@ fn check_two_student_dashboards(friendly: bool) {
         .collect::<Vec<_>>()
         .join("\n");
     let semester_report = fixture!("report_sem1_marks_theses_qualifiers.html");
-    let second_report = semester_report
+    let personal_report = semester_report
+        .replace("Educație pentru societate", "DEZVOLTARE  PERSONALA")
+        .replace(">25</span>", ">5</span>");
+    let second_report = personal_report
         .replace("Fizica", "Matematica")
         .replace(">8</span>", ">7</span>")
         .replace("headers=\"DISCIPLINA\"", "headers=\"DISCIPLINA_835\"")
@@ -928,7 +975,7 @@ fn check_two_student_dashboards(friendly: bool) {
             "headers=\"LISTA_EVALUATION\"",
             "headers=\"LISTA_EVALUATION_835\"",
         );
-    let b_report = semester_report
+    let b_report = personal_report
         .replace("Fizica", "Istoria")
         .replace(">8</span>", ">6</span>");
     let unassigned_dashboard = fixture!("dashboard_student_a_sanitized.html")
@@ -1050,6 +1097,8 @@ fn check_two_student_dashboards(friendly: bool) {
     let second_term = a.second.unwrap();
     assert_eq!(first.len(), 3);
     assert_eq!(second_term.len(), 3);
+    assert!(matches!(second_term[2].scale, Scale::Descriptor));
+    assert!(matches!(second_term[2].marks[0].value, Grade::Other));
     assert_eq!(first[0].label, "Fizica");
     assert_eq!(first[0].marks.len(), 3);
     assert_eq!(second_term[0].label, "Matematica");
@@ -1065,6 +1114,7 @@ fn check_two_student_dashboards(friendly: bool) {
     assert_eq!(b.first.unwrap()[0].label, "Istoria");
     let b_second = b.second.unwrap();
     assert_eq!(b_second[0].label, "Istoria");
+    assert!(matches!(b_second[2].marks[0].value, Grade::Numeric(500)));
     assert_eq!(b_second[0].marks[0].label, "6");
     let unassigned = grades(&signed.initial_student);
     assert!(!unassigned.fresh());
