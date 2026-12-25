@@ -46,7 +46,7 @@ android {
         applicationId = "md.sime.opensime"
         minSdk = 26
         targetSdk = 37
-        versionName = "1.5.0"
+        versionName = "1.5.1"
         val (major, minor, patch) = requireNotNull(
             Regex("""(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})""")
                 .matchEntire(requireNotNull(versionName))
