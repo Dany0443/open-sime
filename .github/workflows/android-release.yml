@@ -14,10 +14,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Test, build and sign Android
+  validate:
+    name: Validate mobile tag and version
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +28,19 @@ jobs:
         id: version
         run: bash .github/scripts/release.sh validate android
 
+  ios:
+    needs: validate
+    uses: ./.github/workflows/multiplatform.yml
+
+  build:
+    name: Test, build and sign Android
+    needs: validate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Validate release secrets
         id: check-secrets
         env:
@@ -80,7 +94,7 @@ jobs:
 
       - name: Stage and verify signed release assets
         env:
-          ANDROID_VER: ${{ steps.version.outputs.version }}
+          ANDROID_VER: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p release-dist/android
@@ -110,8 +124,8 @@ jobs:
           if-no-files-found: error
 
   draft:
-    name: Prepare Android draft
-    needs: build
+    name: Prepare Android and iOS draft
+    needs: [build, ios]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -124,6 +138,12 @@ jobs:
         with:
           name: open-sime-android-release
           path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenSime-unsigned-ios-arm64
+          path: ios-archive
+      - name: Stage unsigned iPhone package
+        run: mv ios-archive/OpenSime-unsigned.ipa "release-assets/Open-SIME-iOS-v${GITHUB_REF_NAME#android-v}-unsigned.ipa"
       - name: Check packages and prepare draft
         env:
           GH_TOKEN: ${{ github.token }}

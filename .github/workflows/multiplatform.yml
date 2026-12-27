@@ -1,6 +1,7 @@
 name: Mobile multiplatform checks
 
 on:
+  workflow_call:
   workflow_dispatch:
 
 permissions:

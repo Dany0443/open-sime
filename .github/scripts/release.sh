@@ -11,7 +11,7 @@ track=${2:-}
 tag=${GITHUB_REF_NAME:-}
 case "$track" in
   desktop) title='Open SIME Desktop'; source_dir=desktop ;;
-  android) title='Open SIME Android'; source_dir=android ;;
+  android) title='Open SIME Android & iOS'; source_dir=android/app ;;
   *) fail 'Expected the desktop or android release track.' ;;
 esac
 
@@ -72,12 +72,28 @@ case "$track" in
     )
     ;;
   android)
-    artifacts=("Open-Sime-Android-v$version.apk" "Open-SIME-v$version.aab")
+    ipa="Open-SIME-iOS-v$version-unsigned.ipa"
+    artifacts=("Open-Sime-Android-v$version.apk" "Open-SIME-v$version.aab" "$ipa")
     ;;
 esac
 for file in "${artifacts[@]}"; do
   [[ -f $file && -s $file ]] || fail "Missing or empty $track asset: $file"
 done
+if [[ $track == android ]]; then
+  python3 - "$ipa" "$version" <<'PY'
+import plistlib, sys, zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    app = "Payload/OpenSime.app/"
+    info = plistlib.loads(archive.read(app + "Info.plist"))
+    if info.get("CFBundleShortVersionString") != sys.argv[2]:
+        sys.exit("IPA version does not match the mobile release tag")
+    if info.get("CFBundleIdentifier") != "md.sime.opensime.preview" or not archive.getinfo(app + "OpenSime").file_size:
+        sys.exit("Invalid Open SIME iPhone app")
+    if archive.testzip() is not None:
+        sys.exit("Corrupt IPA")
+PY
+fi
 checksums="checksums-$track.txt"
 sha256sum "${artifacts[@]}" > "$checksums"
 artifacts+=("$checksums")
@@ -105,6 +121,13 @@ else
     if [[ -n $previous ]]; then
       printf '\n### Changes since %s\n\n' "$previous"
       git log --format='- %s (%h)' "$previous..$commit" -- "$source_dir"
+    fi
+    if [[ $track == android ]]; then
+      printf '\n### Downloads\n\nAndroid users can install the signed APK. The AAB is for Google Play.\n\nThe unsigned iPhone IPA requires signing before installation.\n'
+      if [[ -n $previous ]]; then
+        printf '\n### iOS\n\n'
+        git log --format='- %s (%h)' "$previous..$commit" -- android/multiplatform
+      fi
     fi
   } > "$notes"
   gh release create "$tag" "${artifacts[@]}" --verify-tag --target "$commit" \

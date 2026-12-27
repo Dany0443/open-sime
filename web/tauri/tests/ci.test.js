@@ -95,8 +95,18 @@ print(json.dumps(data))
   assert.match(mountedMacApp.run, /lipo -create/);
   assert.match(mountedMacApp.run, /lipo "\$bundle\/Contents\/MacOS\/open-sime-desktop" -verify_arch x86_64 arm64/);
   assert.ok(mountedMacApp["timeout-minutes"] > 0);
-  assert.equal(workflows["android-release.yml"].jobs.draft.needs, "build");
-  assert.ok(workflows["android-release.yml"].jobs.build.steps.some((step) =>
+  const mobile = workflows["android-release.yml"].jobs;
+  assert.deepEqual(mobile.draft.needs, ["build", "ios"]);
+  assert.equal(mobile.ios.uses, "./.github/workflows/multiplatform.yml");
+  assert.ok(Object.hasOwn(workflows["multiplatform.yml"].on, "workflow_call"));
+  assert.equal(mobile.ios.secrets, undefined);
+  assert.equal(mobile.ios.needs, "validate");
+  assert.equal(mobile.build.needs, "validate");
+  const ipa = workflows["multiplatform.yml"].jobs.ios.steps.find(step => step.with?.path?.endsWith(".ipa"));
+  assert.ok(ipa);
+  assert.ok(mobile.draft.steps.some(step => step.uses?.startsWith("actions/download-artifact@") &&
+    step.with.name === ipa.with.name));
+  assert.ok(mobile.build.steps.some((step) =>
     step.run?.includes("assembleRelease bundleRelease")));
 });
 
@@ -256,6 +266,20 @@ esac
   });
 
   assert.match(run(undefined, "another-commit").stderr, /no longer points/);
+  const ipa = "Open-SIME-iOS-v2.0.0-unsigned.ipa";
+  assert.ok(run(undefined).stderr.includes(ipa));
+  const packageIpa = (version) => execFileSync("python3", ["-c", `
+import plistlib, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as archive:
+    archive.writestr('Payload/OpenSime.app/Info.plist', plistlib.dumps({
+        'CFBundleShortVersionString': sys.argv[2],
+        'CFBundleIdentifier': 'md.sime.opensime.preview',
+    }))
+    archive.writestr('Payload/OpenSime.app/OpenSime', b'test executable')
+`, path.join(cwd, "assets", ipa), version]);
+  packageIpa("1.9.0");
+  assert.match(run(undefined).stderr, /IPA version/);
+  packageIpa("2.0.0");
   assert.match(run({ isDraft: false }).stderr, /already published/);
   assert.match(run({ isDraft: true, body: "<!-- open-sime-source: another-commit -->" }).stderr, /cannot be verified/);
   assert.equal(fs.existsSync(writes), false);
@@ -264,6 +288,8 @@ esac
   assert.match(create, /release create android-v2\.0\.0/);
   assert.match(create, /--verify-tag.*--draft --latest=false/);
   assert.match(create, /assets\/checksums-android\.txt/);
+  assert.ok(create.includes(`assets/${ipa}`));
+  assert.ok(fs.readFileSync(path.join(cwd, "assets/checksums-android.txt"), "utf8").includes(ipa));
   assert.doesNotMatch(create, /unrelated\.zip/);
 
   const retry = run({ isDraft: true, body: `Notes\n\n<!-- open-sime-source: ${sha} -->\n` });
